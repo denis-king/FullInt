@@ -1,0 +1,157 @@
+# Tune: the thresholds measured on GitHub's runners (docs/TUNING.md), by hand. Each runner builds
+# fullint_tune (C++) and FullInt.Benchmarks tune (.NET), runs both into one profile and uploads it
+# with the logs (artifact tune-<runner>); the last job puts every profile side by side in the run's
+# summary. The runners are shared virtual machines: their profiles show the direction, the built-in
+# defaults come from quiet machines of our own.
+name: Tune
+
+on:
+  workflow_dispatch:
+    inputs:
+      quick:
+        description: "--quick: 5 candidates, 3 rounds (a first look, noisier)"
+        type: boolean
+        default: false
+      runtime:
+        description: ".NET runtime of the tuner"
+        type: choice
+        options: [ net8.0, net10.0 ]
+        default: net8.0
+
+permissions:
+  contents: read
+
+jobs:
+  tune:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # cpp: x64 / x86 / arm64 (empty: no C++ there); net: the .NET tuner runs (its core: native
+          # where the package has a native library, the managed one elsewhere)
+          - { name: windows-x64, runner: windows-2025, cpp: x64, net: true }
+          - { name: windows-x86, runner: windows-2025, cpp: x86, net: false }
+          - { name: linux-x64, runner: ubuntu-24.04, cpp: x64, net: true }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm, cpp: arm64, net: true }
+          - { name: macos-arm64, runner: macos-15, cpp: arm64, net: true }
+          - { name: macos-intel, runner: macos-15-intel, cpp: "", net: true }
+          - { name: windows-arm64, runner: windows-11-arm, cpp: "", net: true }
+    env:
+      QUICK: ${{ inputs.quick && '--quick' || '' }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      DOTNET_NOLOGO: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        if: matrix.net
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: The machine
+        shell: bash
+        run: |
+          mkdir -p tune
+          {
+            echo "runner: ${{ matrix.runner }} ($RUNNER_OS $RUNNER_ARCH)"
+            case "$RUNNER_OS" in
+              Linux) lscpu | grep -E "Model name|^CPU\(s\)|Thread|MHz|L2|L3" ;;
+              macOS) sysctl -n machdep.cpu.brand_string; sysctl hw.ncpu hw.perflevel0.physicalcpu 2>/dev/null || true ;;
+              Windows) powershell -NoProfile -Command "Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,L2CacheSize,L3CacheSize" ;;
+            esac
+          } | tee tune/machine.txt
+
+      - name: Tools (Linux)
+        if: runner.os == 'Linux' && matrix.cpp != ''
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm ninja-build
+      - name: Tools (macOS)
+        if: runner.os == 'macOS' && matrix.cpp != ''
+        run: brew install ninja
+
+      - name: C++ (Linux, macOS)
+        if: runner.os != 'Windows' && matrix.cpp != ''
+        shell: bash
+        run: |
+          cmake -S FullInt.Cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target fullint_tune
+          ./build/fullint_tune $QUICK --cpu 1 --out tune/profile.txt | tee tune/cpp.log
+      - name: C++ (Windows, MSVC)
+        if: runner.os == 'Windows' && matrix.cpp != ''
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          $a = if ('${{ matrix.cpp }}' -eq 'x64') { 'amd64' } else { 'x86' }
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=$a -host_arch=amd64"
+          cmake -S FullInt.Cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build --target fullint_tune
+          if ($LASTEXITCODE) { exit 1 }
+          $quick = if ($env:QUICK) { @('--quick') } else { @() }
+          ./build/fullint_tune.exe @quick --cpu 1 --out tune/profile.txt | Tee-Object tune/cpp.log
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: .NET
+        if: matrix.net
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet run -c Release --project FullInt.Benchmarks -p:BenchTfm=${{ inputs.runtime }} -- tune $QUICK --cpu 1 --out tune/profile.txt | tee tune/net.log
+
+      - name: The profile
+        if: always()
+        shell: bash
+        run: |
+          [ -f tune/profile.txt ] || exit 0
+          { echo "### ${{ matrix.name }}"; echo '```'; cat tune/machine.txt; echo; cat tune/profile.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tune-${{ matrix.name }}
+          path: tune/
+          if-no-files-found: warn
+
+  # every profile side by side: a row per setting, a column per runner and library
+  table:
+    name: Side by side
+    needs: tune
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tune-*
+          path: all
+      - name: The table
+        shell: python
+        run: |
+          import glob, os
+          cols, rows, cpus = [], {}, {}
+          for path in sorted(glob.glob("all/tune-*/profile.txt")):
+              runner = path.split("/")[1][len("tune-"):]
+              section = None
+              for line in open(path):
+                  line = line.split("#")[0].strip()
+                  if not line: continue
+                  if line.startswith("["):
+                      section = line.strip("[]")
+                      cols.append((runner, section))
+                      continue
+                  key, _, value = (x.strip() for x in line.partition("="))
+                  if section is None:
+                      if key == "cpu": cpus[runner] = value
+                      continue
+                  rows.setdefault(key, {})[(runner, section)] = value
+          out = ["| setting | " + " | ".join(f"{r}<br>{s}" for r, s in cols) + " |",
+                 "|---|" + "---|" * len(cols)]
+          for key, values in rows.items():
+              out.append(f"| {key} | " + " | ".join(values.get(c, "") for c in cols) + " |")
+          out.append("")
+          out += [f"- {r}: {c}" for r, c in sorted(cpus.items())]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write("## Profiles\n\n" + "\n".join(out) + "\n")
+          print("\n".join(out))

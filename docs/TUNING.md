@@ -21,6 +21,11 @@ fullint_tune --out fullint.profile                 # about 20 s; --quick: about 
 dotnet run -c Release --project FullInt.Benchmarks -- tune --out fullint.profile
 ```
 
+On GitHub's runners: the workflow **Tune** (`.github/workflows/tune.yml`, by hand) runs both on
+Windows x64 / x86 / ARM64, Linux x64 / ARM64 and macOS (Apple Silicon, Intel), uploads each profile
+and puts them side by side in the run's summary. Shared virtual machines: their values show the
+direction; the built-in defaults come from quiet machines.
+
 Both write into one file, each its own section; a save keeps the other library's section. The tools
 pin themselves to one core (`--cpu K`, default 2) at high priority; keep the machine quiet meanwhile.
 `--only kara,toom3` tunes those settings alone.
