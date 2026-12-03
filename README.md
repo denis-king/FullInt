@@ -4,7 +4,7 @@
 
 Fast arbitrary-precision integers for .NET and C++. In .NET, `FullInt` is an alternative to `System.Numerics.BigInteger` with the same API and a faster engine: 64-bit limbs, hand-written assembly kernels for x64, x86, ARM64 and ARMv7, and sub-quadratic algorithms. In C++, `fullnumerics::FullInt` runs on the same kernels.
 
-> **Status: preview before 1.0.** The API is settled and tested against `BigInteger` and GMP. The NuGet package builds and installs on every supported platform, but it is not published yet; see [Installing](#installing).
+> **Status: preview before 1.0.** The first preview, `1.0.0-preview.1`, is out: the [NuGet package](https://www.nuget.org/packages/FullInt) and the C++ library ([release archives](https://github.com/denis-king/FullInt/releases), a vcpkg registry). The API is settled and tested against `BigInteger` and GMP; previews may still change it. For C++ start at [FullInt.Cpp](FullInt.Cpp/README.md).
 
 ## Why not BigInteger
 
@@ -174,13 +174,14 @@ docs/                documentation
 
 ## Roadmap
 
-- **1.0:** publishing the NuGet package.
-- **After 1.0:**
+- **Done:** `1.0.0-preview.1` on NuGet, the C++ release archives, a vcpkg registry in this repository.
+- **Next previews:**
   - `ModPow`, `GreatestCommonDivisor`, `Sqrt`;
-  - per-CPU self-tuning of the thresholds;
+  - per-CPU self-tuning of the thresholds and kernels;
   - closing the ARM64 gaps to GMP;
-  - macOS (Apple Silicon) and Windows ARM64 kernels;
-  - a vcpkg port.
+  - NativeAOT for .NET;
+  - .NET native kernels on macOS (Apple Silicon) and Windows ARM64.
+- **1.0:** the stable release; the port in vcpkg's own catalog after that.
 - **Later:** `FullDecimal`, a big float.
 
 ## License
