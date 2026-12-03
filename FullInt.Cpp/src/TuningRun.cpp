@@ -277,6 +277,11 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         }
         std::sort(sizes.begin(), sizes.end());
         sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
+        {
+            std::string line = std::string(task.name) + ": sizes";   // before the measuring: where it is
+            for (int n : sizes) line += " " + std::to_string(n);
+            log(line);
+        }
 
         std::vector<Op> ops;
         for (int n : sizes) ops.push_back(task.make(n));
@@ -310,9 +315,7 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         }
         *s->Value = chosen;
 
-        std::string line = std::string(task.name) + ": sizes";
-        for (int n : sizes) line += " " + std::to_string(n);
-        log(line);
+        std::string line;
         for (size_t c = 0; c < cands.size(); c++)
         {
             line = Format("  %7.0f  %6.3f ", cands[c], score[c]);

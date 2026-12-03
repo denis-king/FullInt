@@ -151,6 +151,7 @@ namespace FullNumerics
             tasks.RemoveAll(t => (only != null && !only.Contains(t.Name)) || Find(t.Name)!.RawValue == 0);
             int[] SizesOf(TuneTask task, int[] cands) =>
                 (task.Sizes?.Invoke(cands) ?? cands.Append(2 * cands.Max()).ToArray()).Where(n => n >= 1).Distinct().OrderBy(n => n).ToArray();
+            log("warm-up (the JIT): every task at every candidate and size, twice");
             Exercise(tasks.Select(t =>
             {
                 var s = Find(t.Name)!;
@@ -165,6 +166,7 @@ namespace FullNumerics
                 int[] cands = Candidates(current, s.Min, quick);
                 int[] sizes = SizesOf(task, cands);
                 Action[] ops = sizes.Select(task.Make).ToArray();
+                log($"{task.Name}: sizes {string.Join(" ", sizes)}");   // before the measuring: where it is
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
 
@@ -196,7 +198,6 @@ namespace FullNumerics
                 }
                 s.RawValue = chosen;
 
-                log($"{task.Name}: sizes {string.Join(" ", sizes)}");
                 for (int c = 0; c < cands.Length; c++)
                 {
                     var line = new System.Text.StringBuilder();

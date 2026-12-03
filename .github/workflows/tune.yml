@@ -25,7 +25,7 @@ jobs:
   tune:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 90   # the steps have their own limits below: a step that runs out fails, the log is still uploaded
     strategy:
       fail-fast: false
       matrix:
@@ -74,6 +74,7 @@ jobs:
 
       - name: C++ (Linux, macOS)
         if: runner.os != 'Windows' && matrix.cpp != ''
+        timeout-minutes: 20
         shell: bash
         run: |
           cmake -S FullInt.Cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -81,6 +82,7 @@ jobs:
           ./build/fullint_tune $QUICK --cpu 1 --out tune/profile.txt | tee tune/cpp.log
       - name: C++ (Windows, MSVC)
         if: runner.os == 'Windows' && matrix.cpp != ''
+        timeout-minutes: 20
         shell: pwsh
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
@@ -96,7 +98,8 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
 
       - name: .NET
-        if: matrix.net
+        if: matrix.net && !cancelled()
+        timeout-minutes: 60
         shell: bash
         run: |
           set -o pipefail
