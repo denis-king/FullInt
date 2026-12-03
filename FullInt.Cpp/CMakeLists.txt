@@ -126,7 +126,8 @@ add_library(fullint STATIC
     src/Toom6.cpp
     src/ShortProduct.cpp
     src/Ntt.cpp
-    src/Fft.cpp)
+    src/Fft.cpp
+    src/Tuning.cpp)
 target_link_libraries(fullint PUBLIC FullInt::kernels)
 target_compile_features(fullint PUBLIC cxx_std_20)   # the headers need C++20 (span, concepts, <=>)
 add_library(FullInt::fullint ALIAS fullint)

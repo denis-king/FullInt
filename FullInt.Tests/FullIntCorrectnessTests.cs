@@ -503,6 +503,7 @@ namespace FullNumerics.Tests
         [TestMethod]
         public void DecimalByHalves_MatchesBigInteger()
         {
+            using var settings = TestSettingsLock.Take();   // the thresholds are global
             int savedTo = DecimalConversion.ToStringThreshold, savedParse = DecimalConversion.ParseThreshold;
             try
             {

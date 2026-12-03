@@ -408,6 +408,7 @@ namespace FullNumerics.Tests
                 if (a.Length < b.Length) continue;
                 var q = new ulong[a.Length - b.Length + 1];
                 q.AsSpan().Fill(0xDEAD_BEEF_DEAD_BEEFUL);
+                using var settings = TestSettingsLock.Take();   // the thresholds are global
                 int savedSplit = BurnikelZiegler.QuotientSplitFrom;
                 if (it % 2 == 1) BurnikelZiegler.QuotientSplitFrom = rnd.Next(2, 42);   // splits on small numbers
                 try { BurnikelZiegler.Quotient(core, a, b, q, threshold); }
@@ -487,6 +488,7 @@ namespace FullNumerics.Tests
 
             // the quotient alone (a guard word, the last block's remainder skipped): random
             // operands, exact multiples A = B·Q (guard word 0: the fallback) and B·Q - 1
+            using var settings = TestSettingsLock.Take();   // the thresholds are global
             int savedSplit = NewtonDivision.Split, savedBase = NewtonDivision.InverseBase, savedCyclic = NewtonDivision.CyclicFrom;
             try
             {
@@ -668,6 +670,7 @@ namespace FullNumerics.Tests
         {
             var core = GetCore(coreName);
             var rnd = new Random(8383);
+            using var settings = TestSettingsLock.Take();   // the thresholds are global
             int saved = Karatsuba.MulLoThreshold;
             try
             {

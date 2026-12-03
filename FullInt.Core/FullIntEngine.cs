@@ -21,6 +21,7 @@ namespace FullNumerics
 		
 		private FullIntEngine()
 		{
+			FullIntTuning.ApplyEnvironment();   // FULLINT_PROFILE, before the first operation
 		}
         #region add methods
         public FullInt add(FullInt value1, FullInt value2)

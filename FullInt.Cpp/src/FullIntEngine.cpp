@@ -3,6 +3,7 @@
 #include <fullnumerics/BurnikelZiegler.h>
 #include <fullnumerics/NewtonDivision.h>
 #include <fullnumerics/Karatsuba.h>
+#include <fullnumerics/Tuning.h>
 
 #include <algorithm>
 #include <cmath>
@@ -75,6 +76,10 @@ static FULLINT_FORCEINLINE void CopyWords(uint64_t* dst, const uint64_t* src, si
 
 
 namespace {
+
+// a reference into Tuning.cpp: from a static library the linker takes an object file only when
+// something uses it, and Tuning.cpp applies FULLINT_PROFILE at start-up
+[[maybe_unused]] const bool tuningLinked = (Tuning::EnvironmentError(), true);
 
 [[noreturn]] FULLINT_NOINLINE void ThrowDivideByZero()
 {

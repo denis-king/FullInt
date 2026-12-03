@@ -1,0 +1,474 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace FullNumerics
+{
+    /// <summary>One tunable setting: a threshold between algorithms, by name.</summary>
+    public sealed class FullIntSetting
+    {
+        private readonly Func<int> _get;
+        private readonly Action<int> _set;
+
+        internal FullIntSetting(string name, Func<int> get, Action<int> set, int min, int max, string about)
+        {
+            Name = name;
+            _get = get;
+            _set = set;
+            Min = min;
+            Max = max;
+            About = about;
+        }
+
+        /// <summary>The name, as in the profile.</summary>
+        public string Name { get; }
+
+        /// <summary>The smallest accepted value.</summary>
+        public int Min { get; }
+
+        /// <summary>The largest accepted value.</summary>
+        public int Max { get; }
+
+        /// <summary>What the setting decides.</summary>
+        public string About { get; }
+
+        /// <summary>The value without the range check or FULLINT_PROFILE (tests: save and restore).</summary>
+        internal int RawValue
+        {
+            get => _get();
+            set => _set(value);
+        }
+
+        /// <summary>The current value. Setting it outside [Min, Max] throws.</summary>
+        public int Value
+        {
+            get => _get();
+            set
+            {
+                if (value < Min || value > Max)
+                    throw new ArgumentOutOfRangeException(nameof(value), value, $"{Name}: {Min}..{Max}");
+                FullIntTuning.ApplyEnvironment();
+                _set(value);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The tunable settings of the library (the thresholds between algorithms) by name, and the
+    /// tuning profile: a text file with the values measured on one CPU.
+    /// </summary>
+    /// <remarks>
+    /// The built-in defaults are chosen by architecture and core type; a profile replaces them only
+    /// when asked: <see cref="TryLoad"/>, or <c>FULLINT_PROFILE=&lt;path&gt;</c> in the environment,
+    /// applied before the first operation. The library never reads a file on its own.
+    ///
+    /// The format, shared with the C++ library (fullnumerics::Tuning; each library takes its own
+    /// section, a save keeps the others):
+    /// <code>
+    /// # comments
+    /// cpu = AMD Ryzen 7 7730U with Radeon Graphics
+    ///
+    /// [net-x64]
+    /// kara = 64
+    ///
+    /// [cpp-x64]
+    /// kara = 24
+    /// </code>
+    /// The cpu line must match this CPU (<see cref="CpuId"/>): a profile from another CPU is refused
+    /// as a whole. Unknown names in the own section (a newer library's) are skipped; a value out of
+    /// range refuses the profile as a whole, before anything is changed.
+    /// Changing settings is not thread-safe: do it before the threads that compute start.
+    /// </remarks>
+    public static class FullIntTuning
+    {
+        // the upper bound, "from this size": never reached in practice (2^24 words: 1 GiB numbers),
+        // and twice it plus a scratch margin still fits an int (Burnikel-Ziegler sizes 2·threshold)
+        private const int Never = 1 << 24;
+
+        private static readonly FullIntSetting[] _settings =
+        {
+            new("kara", () => Karatsuba.Threshold, v => Karatsuba.Threshold = v, 2, Never, "Karatsuba from this many words (the shorter operand)"),
+            new("toom3", () => Karatsuba.Toom3Threshold, v => Karatsuba.Toom3Threshold = v, 3, Never, "Toom-3 from this many words"),
+            new("toom4", () => Karatsuba.Toom4Threshold, v => Karatsuba.Toom4Threshold = v, 4, Never, "Toom-4 from this many words"),
+            new("toom6", () => Karatsuba.Toom6Threshold, v => Karatsuba.Toom6Threshold = v, 6, Never, "Toom-6 from this many words"),
+            new("ntt", () => Karatsuba.NttThreshold, v => Karatsuba.NttThreshold = v, 8, Never, "the NTT product from this many words"),
+            new("fft", () => Karatsuba.FftThreshold, v => Karatsuba.FftThreshold = v, 8, Never, "the FFT product from this many words"),
+            new("sqr", () => Karatsuba.SqrThreshold, v => Karatsuba.SqrThreshold = v, 4, Never, "a Karatsuba square level from this many words (below: the square kernel)"),
+            new("mullo", () => Karatsuba.MulLoThreshold, v => Karatsuba.MulLoThreshold = v, 4, Never, "the short (low half) product splits from this many words"),
+            new("bz", () => BurnikelZiegler.Threshold, v => BurnikelZiegler.Threshold = v, 2, Never, "Burnikel-Ziegler blocks below this many words go to the kernel division"),
+            new("bzquotient", () => BurnikelZiegler.QuotientFrom, v => BurnikelZiegler.QuotientFrom = v, 4, Never, "a / b by the Burnikel-Ziegler quotient from this many divisor words"),
+            new("bzsplit", () => BurnikelZiegler.QuotientSplitFrom, v => BurnikelZiegler.QuotientSplitFrom = v, 2, Never, "the Burnikel-Ziegler quotient splits from this many quotient words"),
+            new("newton", () => NewtonDivision.Threshold, v => NewtonDivision.Threshold = v, 8, Never, "Newton division from this many words of divisor and quotient"),
+            new("newtonlong", () => NewtonDivision.LongQuotientThreshold, v => NewtonDivision.LongQuotientThreshold = v, 8, Never, "Newton division from this many divisor words for a long quotient"),
+            new("cyclic", () => NewtonDivision.CyclicFrom, v => NewtonDivision.CyclicFrom = v, 8, Never, "products modulo b^m - 1 through the cyclic transforms from this many words"),
+            new("inversebase", () => NewtonDivision.InverseBase, v => NewtonDivision.InverseBase = v, 2, Never, "Newton reciprocals of at most this many words are one division"),
+            new("split", () => NewtonDivision.Split, v => NewtonDivision.Split = v, 0, 3, "Newton quotient blocks per divisor length (0: automatic)"),
+            new("splitfrom", () => NewtonDivision.SplitFrom, v => NewtonDivision.SplitFrom = v, 0, Never, "the automatic split halves the blocks from this many divisor words"),
+            new("tostring", () => DecimalConversion.ToStringThreshold, v => DecimalConversion.ToStringThreshold = v, 2, Never, "ToString: below this many words the kernel"),
+            new("parse", () => DecimalConversion.ParseThreshold, v => DecimalConversion.ParseThreshold = v, 20, Never, "Parse: below this many digits the kernel"),
+            new("prepared", () => DecimalConversion.PreparedFrom, v => DecimalConversion.PreparedFrom = v, 2, Never, "ToString divides by prepared reciprocals of the powers from this many words"),
+            new("fraction", () => DecimalConversion.FractionFrom, v => DecimalConversion.FractionFrom = v, 1, Never, "ToString leaves by the fraction method from this many words"),
+            new("shortwords", () => DecimalConversion.ShortWords, v => DecimalConversion.ShortWords = v, 0, Never, "ToString up to this many words in C#, without a native call"),
+        };
+
+        private static readonly Lazy<string> _cpuId = new(DetectCpuId);
+        private static string? _environmentError;
+        private static bool _environmentApplied;
+        private static readonly object _environmentLock = new();
+
+        /// <summary>Every setting, in the profile's order.</summary>
+        public static IReadOnlyList<FullIntSetting> Settings => _settings;
+
+        /// <summary>The setting of that name, or null.</summary>
+        public static FullIntSetting? Find(string name)
+        {
+            foreach (var s in _settings)
+                if (s.Name == name) return s;
+            return null;
+        }
+
+        /// <summary>
+        /// The CPU's model as the profile names it: the brand string on x86 / x64 and macOS,
+        /// "ARM &lt;implementer&gt;:&lt;part&gt;[,...]" from /proc/cpuinfo on Linux ARM; "unknown" otherwise.
+        /// </summary>
+        public static string CpuId => _cpuId.Value;
+
+        /// <summary>This library's section of the profile: net-x64, net-x86, net-arm64, net-arm32 (net-other otherwise).</summary>
+        public static string Section => RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "net-x64",
+            Architecture.X86 => "net-x86",
+            Architecture.Arm64 => "net-arm64",
+            Architecture.Arm => "net-arm32",
+            _ => "net-other",
+        };
+
+        /// <summary>FULLINT_PROFILE: why it was refused (the path and the reason), or null when applied or not set.</summary>
+        public static string? EnvironmentError
+        {
+            get
+            {
+                ApplyEnvironment();
+                return _environmentError;
+            }
+        }
+
+        /// <summary>
+        /// Applies the profile's own section. False (and the reason): no file, another CPU, a value
+        /// out of range, a broken line; nothing is changed then.
+        /// </summary>
+        public static bool TryLoad(string path, out string? error)
+        {
+            string text;
+            try { text = File.ReadAllText(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                error = "cannot open the file: " + e.Message;
+                return false;
+            }
+            return TryLoadText(text, out error);
+        }
+
+        /// <summary>The same as <see cref="TryLoad"/>, from the profile's text.</summary>
+        public static bool TryLoadText(string text, out string? error)
+        {
+            ApplyEnvironment();
+            if (!TryParse(text, out var parsed, out error)) return false;
+            if (!SameCpu(parsed.Cpu, out error)) return false;
+            // check everything first: nothing changes unless all of it applies
+            var apply = new List<(FullIntSetting, int)>();
+            foreach (var (name, values) in parsed.Sections)
+            {
+                if (name != Section) continue;
+                foreach (var (key, value) in values)
+                {
+                    var s = Find(key);
+                    if (s == null) continue;   // a newer library's setting
+                    if (!int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int v))
+                    {
+                        error = $"[{name}] {key}: not a number: '{value}'";
+                        return false;
+                    }
+                    if (v < s.Min || v > s.Max)
+                    {
+                        error = $"[{name}] {key} = {value}: out of range {s.Min}..{s.Max}";
+                        return false;
+                    }
+                    apply.Add((s, v));
+                }
+            }
+            foreach (var (s, v) in apply) s.Value = v;
+            error = null;
+            return true;
+        }
+
+        /// <summary>The current values as a profile: the cpu line and this library's section.</summary>
+        public static string ToText() => "# FullInt tuning profile\ncpu = " + CpuId + "\n\n" + SectionText();
+
+        /// <summary>
+        /// Writes the current values into the file's own section; the other sections are kept when
+        /// the file is a profile of this CPU. False (and the reason): unwritable, or a profile of
+        /// another CPU.
+        /// </summary>
+        public static bool TrySave(string path, out string? error)
+        {
+            string? old = null;
+            try { if (File.Exists(path)) old = File.ReadAllText(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                error = "cannot read the file: " + e.Message;
+                return false;
+            }
+            string output;
+            if (!string.IsNullOrEmpty(old))
+            {
+                if (!TryParse(old!, out var parsed, out error)) return false;
+                if (!SameCpu(parsed.Cpu, out error)) return false;
+                // copy line by line, dropping the cpu line and the own section (rewritten below)
+                var head = new StringBuilder();
+                var rest = new StringBuilder();
+                bool inOwn = false, inSection = false;
+                foreach (string raw0 in old!.Split('\n'))
+                {
+                    string raw = raw0.TrimEnd('\r');
+                    string line = StripComment(raw).Trim();
+                    if (line.StartsWith("[", StringComparison.Ordinal))
+                    {
+                        inSection = true;
+                        inOwn = line.Length >= 2 && line.Substring(1, line.Length - 2).Trim() == Section;
+                    }
+                    if (inOwn) continue;
+                    if (!inSection)
+                    {
+                        int eq = line.IndexOf('=');
+                        if (eq >= 0 && line.Substring(0, eq).Trim() == "cpu") continue;
+                        head.Append(raw.Trim()).Append('\n');
+                    }
+                    else rest.Append(raw).Append('\n');
+                }
+                string h = TrimBlankLines(head.ToString());
+                string r = TrimBlankLines(rest.ToString());
+                if (h.Length == 0) h = "# FullInt tuning profile\n";
+                output = h + "cpu = " + CpuId + "\n\n" + r + (r.Length == 0 ? "" : "\n") + SectionText();
+            }
+            else output = ToText();
+            try { File.WriteAllText(path, output); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                error = "cannot write the file: " + e.Message;
+                return false;
+            }
+            error = null;
+            return true;
+        }
+
+        /// <summary>
+        /// FULLINT_PROFILE, once: before the first operation (FullIntEngine), or before the first
+        /// change through this class, so that an explicit change made later wins over it.
+        /// </summary>
+        internal static void ApplyEnvironment()
+        {
+            if (_environmentApplied) return;
+            lock (_environmentLock)
+            {
+                if (_environmentApplied) return;
+                _environmentApplied = true;   // first: TryLoad below comes back here
+                string? path = Environment.GetEnvironmentVariable("FULLINT_PROFILE");
+                if (!string.IsNullOrEmpty(path) && !TryLoad(path!, out string? error))
+                    _environmentError = path + ": " + error;
+            }
+        }
+
+        private static string SectionText()
+        {
+            var sb = new StringBuilder();
+            sb.Append('[').Append(Section).Append("]\n");
+            foreach (var s in _settings)
+                sb.Append(s.Name).Append(" = ").Append(s.Value.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            return sb.ToString();
+        }
+
+        // one trailing newline, none before the text
+        private static string TrimBlankLines(string s)
+        {
+            s = s.TrimStart('\n');
+            while (s.EndsWith("\n\n", StringComparison.Ordinal)) s = s.Substring(0, s.Length - 1);
+            return s;
+        }
+
+        private static string StripComment(string line)
+        {
+            int hash = line.IndexOf('#');
+            return hash < 0 ? line : line.Substring(0, hash);
+        }
+
+        private sealed class Parsed
+        {
+            public string Cpu = "";
+            public readonly List<(string Name, List<(string Key, string Value)> Values)> Sections = new();
+        }
+
+        private static bool TryParse(string text, out Parsed parsed, out string? error)
+        {
+            parsed = new Parsed();
+            error = null;
+            int lineNo = 0;
+            List<(string, string)>? section = null;
+            foreach (string raw in text.Split('\n'))
+            {
+                lineNo++;
+                string line = StripComment(raw).Trim();
+                if (line.Length == 0) continue;
+                if (line[0] == '[')
+                {
+                    if (line[line.Length - 1] != ']')
+                    {
+                        error = $"line {lineNo}: a section without ']'";
+                        return false;
+                    }
+                    section = new List<(string, string)>();
+                    parsed.Sections.Add((line.Substring(1, line.Length - 2).Trim(), section));
+                    continue;
+                }
+                int eq = line.IndexOf('=');
+                if (eq < 0)
+                {
+                    error = $"line {lineNo}: no '='";
+                    return false;
+                }
+                string key = line.Substring(0, eq).Trim(), value = line.Substring(eq + 1).Trim();
+                if (section == null)
+                {
+                    if (key == "cpu") parsed.Cpu = Normalize(value);   // other top-level keys: informational
+                }
+                else section.Add((key, value));
+            }
+            return true;
+        }
+
+        private static bool SameCpu(string profileCpu, out string? error)
+        {
+            string here = CpuId;
+            error = null;
+            if (profileCpu.Length == 0 || profileCpu == "unknown" || here == "unknown" || profileCpu == here) return true;
+            error = $"the profile is for '{profileCpu}', this CPU is '{here}'";
+            return false;
+        }
+
+        // one space between words, none at the ends (the brand strings pad with spaces)
+        private static string Normalize(string s)
+        {
+            var sb = new StringBuilder();
+            foreach (char c in s)
+            {
+                if (c == '\0') break;
+                if (char.IsWhiteSpace(c)) { if (sb.Length > 0 && sb[sb.Length - 1] != ' ') sb.Append(' '); }
+                else sb.Append(c);
+            }
+            if (sb.Length > 0 && sb[sb.Length - 1] == ' ') sb.Length--;
+            return sb.ToString();
+        }
+
+        private static string DetectCpuId()
+        {
+            try
+            {
+                string id = RuntimeInformation.ProcessArchitecture switch
+                {
+                    Architecture.X64 or Architecture.X86 => X86Brand(),
+                    Architecture.Arm64 or Architecture.Arm when RuntimeInformation.IsOSPlatform(OSPlatform.OSX) => MacBrand(),
+                    Architecture.Arm64 or Architecture.Arm when RuntimeInformation.IsOSPlatform(OSPlatform.Linux) => LinuxArmParts(),
+                    _ => "",
+                };
+                id = Normalize(id);
+                return id.Length == 0 ? "unknown" : id;
+            }
+            catch (Exception)
+            {
+                return "unknown";   // no cpuid / registry / sysctl / procfs where expected
+            }
+        }
+
+        private static string X86Brand()
+        {
+#if NET5_0_OR_GREATER
+            if (System.Runtime.Intrinsics.X86.X86Base.IsSupported)
+            {
+                if ((uint)System.Runtime.Intrinsics.X86.X86Base.CpuId(unchecked((int)0x80000000), 0).Eax < 0x80000004u) return "";
+                var bytes = new byte[48];
+                for (int i = 0; i < 3; i++)
+                {
+                    var (a, b, c, d) = System.Runtime.Intrinsics.X86.X86Base.CpuId(unchecked((int)(0x80000002u + (uint)i)), 0);
+                    BitConverter.GetBytes(a).CopyTo(bytes, 16 * i);
+                    BitConverter.GetBytes(b).CopyTo(bytes, 16 * i + 4);
+                    BitConverter.GetBytes(c).CopyTo(bytes, 16 * i + 8);
+                    BitConverter.GetBytes(d).CopyTo(bytes, 16 * i + 12);
+                }
+                return Encoding.ASCII.GetString(bytes);
+            }
+#endif
+            // .NET Framework / older runtimes: the same string from the OS
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return WindowsProcessorName();
+            if (File.Exists("/proc/cpuinfo"))
+                foreach (string line in File.ReadAllLines("/proc/cpuinfo"))
+                {
+                    int colon = line.IndexOf(':');
+                    if (colon > 0 && line.Substring(0, colon).Trim() == "model name") return line.Substring(colon + 1);
+                }
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) return MacBrand();
+            return "";
+        }
+
+        // the distinct implementer:part pairs of the cores, in the order of first appearance (as C++)
+        private static string LinuxArmParts()
+        {
+            if (!File.Exists("/proc/cpuinfo")) return "";
+            var parts = new List<string>();
+            int implementer = 0;
+            foreach (string line in File.ReadAllLines("/proc/cpuinfo"))
+            {
+                int colon = line.IndexOf(':');
+                if (colon < 0) continue;
+                string key = line.Substring(0, colon).Trim(), value = line.Substring(colon + 1).Trim();
+                if (!value.StartsWith("0x", StringComparison.Ordinal)) continue;
+                if (!int.TryParse(value.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int v)) continue;
+                if (key == "CPU implementer") implementer = v;
+                else if (key == "CPU part")
+                {
+                    string p = implementer.ToString("x2", CultureInfo.InvariantCulture) + ":" + v.ToString("x3", CultureInfo.InvariantCulture);
+                    if (!parts.Contains(p)) parts.Add(p);
+                }
+            }
+            return parts.Count == 0 ? "" : "ARM " + string.Join(",", parts);
+        }
+
+        [DllImport("libc", EntryPoint = "sysctlbyname")]
+        private static extern int SysctlByName(string name, byte[] value, ref IntPtr size, IntPtr newValue, IntPtr newSize);
+
+        private static string MacBrand()
+        {
+            var buffer = new byte[256];
+            var size = (IntPtr)(buffer.Length - 1);
+            if (SysctlByName("machdep.cpu.brand_string", buffer, ref size, IntPtr.Zero, IntPtr.Zero) != 0) return "";
+            return Encoding.UTF8.GetString(buffer, 0, Math.Max(0, (int)size - 1));
+        }
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegGetValueW")]
+        private static extern int RegGetValue(IntPtr hkey, string subKey, string value, int flags, IntPtr type, StringBuilder? data, ref int dataBytes);
+
+        private static string WindowsProcessorName()
+        {
+            var hklm = unchecked((IntPtr)(int)0x80000002);
+            const string key = @"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+            const int RrfRtRegSz = 0x2;
+            int bytes = 0;
+            if (RegGetValue(hklm, key, "ProcessorNameString", RrfRtRegSz, IntPtr.Zero, null, ref bytes) != 0 || bytes <= 0) return "";
+            var sb = new StringBuilder(bytes / 2 + 1);
+            if (RegGetValue(hklm, key, "ProcessorNameString", RrfRtRegSz, IntPtr.Zero, sb, ref bytes) != 0) return "";
+            return sb.ToString();
+        }
+    }
+}

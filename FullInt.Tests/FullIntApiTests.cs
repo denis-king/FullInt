@@ -57,6 +57,7 @@ namespace FullNumerics.Tests
                 bytes[bytes.Length - 1] = 0;   // non-negative (net48 has no isUnsigned)
                 values.Add(new BigInteger(bytes));
             }
+            using var settings = TestSettingsLock.Take();   // the thresholds are global
             int saved = DecimalConversion.ShortWords;
             try
             {

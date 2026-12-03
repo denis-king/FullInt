@@ -6,6 +6,7 @@
 #include <fullnumerics/FullInt.h>
 #include <fullnumerics/Karatsuba.h>
 #include <fullnumerics/kernels.h>
+#include <fullnumerics/Tuning.h>
 #include <gmp.h>
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -1171,6 +1173,72 @@ void ApiChecks()
     CHECK((FullInt(12) ^ FullInt(10)) == FullInt(6) && (FullInt(-1) ^ FullInt(5)) == FullInt(-6), "^ is XOR");
 }
 
+// Tuning: the settings by name, the profile text, Save keeping the other sections, refusals
+void TuningCheck()
+{
+    using fullnumerics::Tuning;
+    CHECK(Tuning::EnvironmentError().empty(), "FULLINT_PROFILE refused: " + Tuning::EnvironmentError());
+    CHECK(!Tuning::CpuId().empty(), "CpuId");
+    std::printf("CPU: %s, section %s\n", Tuning::CpuId().c_str(), Tuning::Section());
+
+    // every setting: Get matches the variable, Set checks the range
+    for (const auto& s : Tuning::Settings())
+    {
+        int v = -1;
+        CHECK(Tuning::Get(s.Name, v) && v == *s.Value, std::string("Get ") + s.Name);
+        CHECK(*s.Value >= s.Min && *s.Value <= s.Max, std::string("default in range ") + s.Name);
+        int saved = *s.Value;
+        CHECK(!Tuning::Set(s.Name, s.Min - 1) && *s.Value == saved, std::string("Set below the range ") + s.Name);
+        CHECK(Tuning::Set(s.Name, s.Min) && *s.Value == s.Min, std::string("Set ") + s.Name);
+        *s.Value = saved;
+    }
+    int v;
+    CHECK(!Tuning::Get("nosuch", v) && !Tuning::Set("nosuch", 1), "unknown name");
+
+    // the profile: the own section applies, the others and unknown names are skipped
+    std::string sec = Tuning::Section();
+    int kara = fullnumerics::Karatsuba::Threshold, toom3 = fullnumerics::Karatsuba::Toom3Threshold;
+    std::string text = "# test\ncpu = " + Tuning::CpuId() + "\n\n[net-x64]\nkara = 999\n\n[" + sec
+        + "]\nkara = 33   # comment\ntoom3=301\nfuture = 5\n";
+    std::string error;
+    CHECK(Tuning::LoadText(text, &error), "LoadText: " + error);
+    CHECK(fullnumerics::Karatsuba::Threshold == 33 && fullnumerics::Karatsuba::Toom3Threshold == 301, "LoadText applies its section");
+
+    // the products stay right with the loaded thresholds
+    for (int n : { 40, 400, 1000 })
+        CheckPair(RandomValue(n), RandomValue(n));
+
+    // refused as a whole: out of range, not a number, another CPU, a broken line
+    CHECK(!Tuning::LoadText("[" + sec + "]\nkara = 40\ntoom3 = 1\n", &error) && fullnumerics::Karatsuba::Threshold == 33, "out of range refuses all");
+    CHECK(!Tuning::LoadText("[" + sec + "]\nkara = 4x\n", &error), "not a number");
+    if (Tuning::CpuId() != "unknown")
+        CHECK(!Tuning::LoadText("cpu = Some Other CPU\n[" + sec + "]\nkara = 40\n", &error) && fullnumerics::Karatsuba::Threshold == 33, "another CPU");
+    CHECK(!Tuning::LoadText("[" + sec + "]\nkara\n", &error), "a line without =");
+
+    // Save: the own section rewritten, the others kept; then Load gives the same values
+    const char* path = "fullint_tuning_test.profile";
+    {
+        std::ofstream f(path, std::ios::binary);
+        f << "# mine\ncpu = " << Tuning::CpuId() << "\n\n[net-x64]\nkara = 64   # keep\n\n[" << sec << "]\nkara = 7\n";
+    }
+    CHECK(Tuning::Save(path, &error), "Save: " + error);
+    std::string saved;
+    {
+        std::ifstream f(path, std::ios::binary);
+        saved.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    }
+    CHECK(saved.find("# mine") != std::string::npos && saved.find("kara = 64   # keep") != std::string::npos, "Save keeps the other sections");
+    CHECK(saved.find("kara = 7") == std::string::npos && saved.find("kara = 33") != std::string::npos, "Save rewrites its own section");
+    fullnumerics::Karatsuba::Threshold = kara;
+    fullnumerics::Karatsuba::Toom3Threshold = toom3;
+    CHECK(Tuning::Load(path, &error) && fullnumerics::Karatsuba::Threshold == 33 && fullnumerics::Karatsuba::Toom3Threshold == 301, "Load after Save: " + error);
+    std::remove(path);
+    CHECK(!Tuning::Load(path, &error), "Load: no file");
+
+    fullnumerics::Karatsuba::Threshold = kara;
+    fullnumerics::Karatsuba::Toom3Threshold = toom3;
+}
+
 int main()
 {
     const int sizes[] = { 1, 2, 3, 4, 5, 8, 17, 63, 64, 65, 100, 255, 256, 300, 700, 1500 };
@@ -1195,6 +1263,7 @@ int main()
     ToStringShapes();
     DecimalByHalves();
     ApiChecks();
+    TuningCheck();
 
     for (int sa : sizes)
         for (int sb : sizes)

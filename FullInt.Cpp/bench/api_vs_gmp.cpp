@@ -17,6 +17,7 @@
 #include <fullnumerics/FullInt.h>
 #include <fullnumerics/Karatsuba.h>
 #include <fullnumerics/NewtonDivision.h>
+#include <fullnumerics/Tuning.h>
 #include <gmp.h>
 
 #include <algorithm>
@@ -55,33 +56,23 @@ uint64_t Next()   // splitmix64 (the .NET side has the same)
     return z ^ (z >> 31);
 }
 
-// --set name=value: a threshold changed before the run (A/B of the thresholds without a
-// rebuild); false on an unknown name
+// --set name=value: a setting changed before the run (A/B of the thresholds without a
+// rebuild; the names: fullnumerics::Tuning); false on an unknown name or a value out of range
 bool SetThreshold(const std::string& kv)
 {
-    using namespace fullnumerics;
-    const std::map<std::string, int*> names = {
-        { "kara", &Karatsuba::Threshold }, { "toom3", &Karatsuba::Toom3Threshold },
-        { "toom4", &Karatsuba::Toom4Threshold }, { "toom6", &Karatsuba::Toom6Threshold },
-        { "fft", &Karatsuba::FftThreshold }, { "ntt", &Karatsuba::NttThreshold },
-        { "sqr", &Karatsuba::SqrThreshold }, { "mullo", &Karatsuba::MulLoThreshold },
-        { "bz", &BurnikelZiegler::Threshold }, { "bzquotient", &BurnikelZiegler::QuotientFrom },
-        { "bzsplit", &BurnikelZiegler::QuotientSplitFrom }, { "newton", &NewtonDivision::Threshold },
-        { "newtonlong", &NewtonDivision::LongQuotientThreshold }, { "cyclic", &NewtonDivision::CyclicFrom },
-        { "tostring", &DecimalConversion::ToStringThreshold }, { "parse", &DecimalConversion::ParseThreshold },
-        { "prepared", &DecimalConversion::PreparedFrom }, { "fraction", &DecimalConversion::FractionFrom },
-    };
+    using fullnumerics::Tuning;
     size_t eq = kv.find('=');
-    auto it = names.find(kv.substr(0, eq));
-    if (eq == std::string::npos || it == names.end())
+    std::string name = kv.substr(0, eq);
+    if (eq == std::string::npos || !Tuning::Set(name, std::atoi(kv.c_str() + eq + 1)))
     {
-        std::printf("--set: unknown threshold '%s'; known:", kv.c_str());
-        for (auto& [name, p] : names) std::printf(" %s", name.c_str());
+        std::printf("--set: unknown setting or value out of range '%s'; known:", kv.c_str());
+        for (auto& s : Tuning::Settings()) std::printf(" %s (%d..%d)", s.Name, s.Min, s.Max);
         std::printf("\n");
         return false;
     }
-    *it->second = std::atoi(kv.c_str() + eq + 1);
-    std::printf("# %s = %d\n", it->first.c_str(), *it->second);
+    int v = 0;
+    Tuning::Get(name, v);
+    std::printf("# %s = %d\n", name.c_str(), v);
     return true;
 }
 
@@ -208,6 +199,15 @@ int main(int argc, char** argv)
     const int sizes[] = { 1, 2, 4, 8, 16, 32, 64, 128, 256, 1024, 4096, 16384, 65536 };
 
     std::printf("FullInt kernels: %s\n", fullnumerics::Cpu::Describe());
+    std::printf("CPU: %s\n", fullnumerics::Tuning::CpuId().c_str());
+    if (!fullnumerics::Tuning::EnvironmentError().empty())
+        std::printf("FULLINT_PROFILE refused: %s\n", fullnumerics::Tuning::EnvironmentError().c_str());
+    else if (const char* profile = std::getenv("FULLINT_PROFILE"); profile != nullptr && *profile != '\0')
+    {
+        std::printf("FULLINT_PROFILE: %s;", profile);
+        for (auto& s : fullnumerics::Tuning::Settings()) std::printf(" %s=%d", s.Name, *s.Value);
+        std::printf("\n");
+    }
     std::printf("GMP %s; time per operation (min over rounds); x = time / GMP time (< 1: faster than GMP)\n", gmp_version);
     if (withNet)
         std::printf("%-6s %6s  %10s  %18s  %18s  %18s\n", "op", "words", "GMP", "FullInt C++", "FullInt .NET", "BigInteger");

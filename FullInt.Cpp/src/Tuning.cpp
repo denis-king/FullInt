@@ -1,0 +1,368 @@
+#include <fullnumerics/BurnikelZiegler.h>
+#include <fullnumerics/FullInt.h>
+#include <fullnumerics/Karatsuba.h>
+#include <fullnumerics/NewtonDivision.h>
+#include <fullnumerics/Tuning.h>
+
+#include <charconv>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <vector>
+
+#if FULLINT_X64 || FULLINT_X86
+#if defined(_MSC_VER)
+#include <intrin.h>
+#else
+#include <cpuid.h>
+#endif
+#endif
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+
+namespace fullnumerics {
+
+namespace {
+
+// the upper bound, "from this size": never reached in practice (2^24 words: 1 GiB numbers), and
+// products of it stay in range (size_t on x86: QuotientByKernel's from·5; C#: 2·threshold in an int)
+constexpr int Never = 1 << 24;
+
+const Tuning::Setting settings[] = {
+    { "kara", &Karatsuba::Threshold, 2, Never, "Karatsuba from this many words (the shorter operand)" },
+    { "toom3", &Karatsuba::Toom3Threshold, 3, Never, "Toom-3 from this many words" },
+    { "toom4", &Karatsuba::Toom4Threshold, 4, Never, "Toom-4 from this many words" },
+    { "toom6", &Karatsuba::Toom6Threshold, 6, Never, "Toom-6 from this many words" },
+    { "ntt", &Karatsuba::NttThreshold, 8, Never, "the NTT product from this many words" },
+    { "fft", &Karatsuba::FftThreshold, 8, Never, "the FFT product from this many words" },
+    { "sqr", &Karatsuba::SqrThreshold, 4, Never, "a Karatsuba square level from this many words (below: the square kernel)" },
+    { "mullo", &Karatsuba::MulLoThreshold, 4, Never, "the short (low half) product splits from this many words" },
+    { "bz", &BurnikelZiegler::Threshold, 2, Never, "Burnikel-Ziegler blocks below this many words go to the kernel division" },
+    { "bzquotient", &BurnikelZiegler::QuotientFrom, 4, Never, "a / b by the Burnikel-Ziegler quotient from this many divisor words" },
+    { "bzsplit", &BurnikelZiegler::QuotientSplitFrom, 2, Never, "the Burnikel-Ziegler quotient splits from this many quotient words" },
+    { "newton", &NewtonDivision::Threshold, 8, Never, "Newton division from this many words of divisor and quotient" },
+    { "newtonlong", &NewtonDivision::LongQuotientThreshold, 8, Never, "Newton division from this many divisor words for a long quotient" },
+    { "cyclic", &NewtonDivision::CyclicFrom, 8, Never, "products modulo b^m - 1 through the cyclic transforms from this many words" },
+    { "inversebase", &NewtonDivision::InverseBase, 2, Never, "Newton reciprocals of at most this many words are one division" },
+    { "split", &NewtonDivision::Split, 0, 3, "Newton quotient blocks per divisor length (0: automatic)" },
+    { "splitfrom", &NewtonDivision::SplitFrom, 0, Never, "the automatic split halves the blocks from this many divisor words" },
+    { "tostring", &DecimalConversion::ToStringThreshold, 2, Never, "ToString: below this many words the kernel" },
+    { "parse", &DecimalConversion::ParseThreshold, 20, Never, "Parse: below this many digits the kernel" },
+    { "prepared", &DecimalConversion::PreparedFrom, 2, Never, "ToString divides by prepared reciprocals of the powers from this many words" },
+    { "fraction", &DecimalConversion::FractionFrom, 1, Never, "ToString leaves by the fraction method from this many words" },
+};
+
+const Tuning::Setting* Find(std::string_view name)
+{
+    for (const auto& s : settings)
+        if (name == s.Name) return &s;
+    return nullptr;
+}
+
+std::string_view Trim(std::string_view s)
+{
+    while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r')) s.remove_prefix(1);
+    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
+    return s;
+}
+
+// one space between words, none at the ends (the brand strings pad with spaces)
+std::string Normalize(std::string_view s)
+{
+    std::string r;
+    for (char c : s)
+    {
+        if (c == '\0') break;
+        bool space = c == ' ' || c == '\t' || c == '\r' || c == '\n';
+        if (space) { if (!r.empty() && r.back() != ' ') r += ' '; }
+        else r += c;
+    }
+    if (!r.empty() && r.back() == ' ') r.pop_back();
+    return r;
+}
+
+std::string DetectCpuId()
+{
+#if FULLINT_X64 || FULLINT_X86
+    unsigned regs[12] = {};
+#if defined(_MSC_VER)
+    int info[4];
+    __cpuid(info, (int)0x80000000);
+    if ((unsigned)info[0] < 0x80000004u) return "unknown";
+    for (int i = 0; i < 3; i++)
+    {
+        __cpuid(info, (int)(0x80000002u + i));
+        std::memcpy(regs + 4 * i, info, sizeof info);
+    }
+#else
+    if (__get_cpuid_max(0x80000000u, nullptr) < 0x80000004u) return "unknown";
+    for (unsigned i = 0; i < 3; i++)
+        __get_cpuid(0x80000002u + i, &regs[4 * i], &regs[4 * i + 1], &regs[4 * i + 2], &regs[4 * i + 3]);
+#endif
+    char brand[49] = {};
+    std::memcpy(brand, regs, 48);
+    std::string id = Normalize(brand);
+    return id.empty() ? "unknown" : id;
+#elif defined(__APPLE__)
+    char brand[256] = {};
+    size_t size = sizeof brand - 1;
+    if (sysctlbyname("machdep.cpu.brand_string", brand, &size, nullptr, 0) != 0) return "unknown";
+    std::string id = Normalize(brand);
+    return id.empty() ? "unknown" : id;
+#elif defined(__linux__)
+    // the distinct implementer:part pairs of the cores, in the order of first appearance
+    std::FILE* f = std::fopen("/proc/cpuinfo", "r");
+    if (f == nullptr) return "unknown";
+    std::vector<std::string> parts;
+    char line[256];
+    unsigned implementer = 0;
+    while (std::fgets(line, sizeof line, f))
+    {
+        unsigned v;
+        if (std::sscanf(line, "CPU implementer : %x", &v) == 1) implementer = v;
+        else if (std::sscanf(line, "CPU part : %x", &v) == 1)
+        {
+            char p[32];
+            std::snprintf(p, sizeof p, "%02x:%03x", implementer, v);
+            bool seen = false;
+            for (auto& s : parts) seen |= s == p;
+            if (!seen) parts.emplace_back(p);
+        }
+    }
+    std::fclose(f);
+    if (parts.empty()) return "unknown";
+    std::string id = "ARM ";
+    for (size_t i = 0; i < parts.size(); i++) id += (i ? "," : "") + parts[i];
+    return id;
+#else
+    return "unknown";
+#endif
+}
+
+// a profile split into its parts: the cpu value, and per section its "name = value" pairs
+struct Parsed
+{
+    std::string cpu;
+    std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> sections;
+};
+
+bool Fail(std::string* error, std::string message)
+{
+    if (error) *error = std::move(message);
+    return false;
+}
+
+bool Parse(std::string_view text, Parsed& p, std::string* error)
+{
+    int lineNo = 0;
+    int section = -1;
+    while (!text.empty())
+    {
+        size_t eol = text.find('\n');
+        std::string_view line = text.substr(0, eol);
+        text = eol == std::string_view::npos ? std::string_view() : text.substr(eol + 1);
+        lineNo++;
+        if (size_t hash = line.find('#'); hash != std::string_view::npos) line = line.substr(0, hash);
+        line = Trim(line);
+        if (line.empty()) continue;
+        if (line.front() == '[')
+        {
+            if (line.back() != ']') return Fail(error, "line " + std::to_string(lineNo) + ": a section without ']'");
+            p.sections.push_back({ std::string(Trim(line.substr(1, line.size() - 2))), {} });
+            section = (int)p.sections.size() - 1;
+            continue;
+        }
+        size_t eq = line.find('=');
+        if (eq == std::string_view::npos) return Fail(error, "line " + std::to_string(lineNo) + ": no '='");
+        std::string key(Trim(line.substr(0, eq)));
+        std::string value(Trim(line.substr(eq + 1)));
+        if (section < 0)
+        {
+            if (key == "cpu") p.cpu = Normalize(value);   // other top-level keys: informational
+        }
+        else p.sections[section].second.push_back({ key, value });
+    }
+    return true;
+}
+
+bool SameCpu(const std::string& profileCpu, std::string* error)
+{
+    const std::string& here = Tuning::CpuId();
+    if (profileCpu.empty() || profileCpu == "unknown" || here == "unknown" || profileCpu == here) return true;
+    return Fail(error, "the profile is for '" + profileCpu + "', this CPU is '" + here + "'");
+}
+
+std::string SectionText()
+{
+    std::string s = std::string("[") + Tuning::Section() + "]\n";
+    for (const auto& st : settings) s += std::string(st.Name) + " = " + std::to_string(*st.Value) + "\n";
+    return s;
+}
+
+std::string environmentError;
+
+// FULLINT_PROFILE at start-up. Defined after the headers above: their inline thresholds (some
+// with dynamic initializers, Cpu::ArmNarrow()) are defined before this variable in this
+// translation unit, so they are initialized before it, and the profile is not overwritten.
+bool ApplyEnvironmentProfile()
+{
+#pragma warning(suppress : 4996)   // getenv: once
+    const char* path = std::getenv("FULLINT_PROFILE");
+    if (path == nullptr || *path == '\0') return false;
+    std::string error;
+    if (Tuning::Load(path, &error)) return true;
+    environmentError = std::string(path) + ": " + error;
+    return false;
+}
+
+const bool environmentApplied = ApplyEnvironmentProfile();
+
+}  // namespace
+
+std::span<const Tuning::Setting> Tuning::Settings() { return settings; }
+
+bool Tuning::Set(std::string_view name, int value)
+{
+    const Setting* s = Find(name);
+    if (s == nullptr || value < s->Min || value > s->Max) return false;
+    *s->Value = value;
+    return true;
+}
+
+bool Tuning::Get(std::string_view name, int& value)
+{
+    const Setting* s = Find(name);
+    if (s == nullptr) return false;
+    value = *s->Value;
+    return true;
+}
+
+const std::string& Tuning::CpuId()
+{
+    static const std::string id = DetectCpuId();
+    return id;
+}
+
+const char* Tuning::Section()
+{
+#if FULLINT_X64
+    return "cpp-x64";
+#elif FULLINT_X86
+    return "cpp-x86";
+#elif FULLINT_ARM64
+    return "cpp-arm64";
+#elif FULLINT_ARM32
+    return "cpp-arm32";
+#else
+    return "cpp-generic";
+#endif
+}
+
+bool Tuning::LoadText(std::string_view text, std::string* error)
+{
+    Parsed p;
+    if (!Parse(text, p, error)) return false;
+    if (!SameCpu(p.cpu, error)) return false;
+    // check everything first: nothing changes unless all of it applies
+    std::vector<std::pair<const Setting*, int>> apply;
+    for (const auto& [name, values] : p.sections)
+    {
+        if (name != Section()) continue;
+        for (const auto& [key, value] : values)
+        {
+            const Setting* s = Find(key);
+            if (s == nullptr) continue;   // a newer library's setting
+            int v = 0;
+            auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), v);
+            if (ec != std::errc() || end != value.data() + value.size())
+                return Fail(error, "[" + name + "] " + key + ": not a number: '" + value + "'");
+            if (v < s->Min || v > s->Max)
+                return Fail(error, "[" + name + "] " + key + " = " + value + ": out of range " + std::to_string(s->Min) + ".." + std::to_string(s->Max));
+            apply.push_back({ s, v });
+        }
+    }
+    for (auto [s, v] : apply) *s->Value = v;
+    return true;
+}
+
+bool Tuning::Load(const std::string& path, std::string* error)
+{
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return Fail(error, "cannot open the file");
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return LoadText(ss.str(), error);
+}
+
+std::string Tuning::ToText()
+{
+    return "# FullInt tuning profile\ncpu = " + CpuId() + "\n\n" + SectionText();
+}
+
+bool Tuning::Save(const std::string& path, std::string* error)
+{
+    // keep the other sections of an existing profile of this CPU, verbatim
+    std::string old;
+    {
+        std::ifstream f(path, std::ios::binary);
+        if (f)
+        {
+            std::stringstream ss;
+            ss << f.rdbuf();
+            old = ss.str();
+        }
+    }
+    std::string out;
+    if (!old.empty())
+    {
+        Parsed p;
+        if (!Parse(old, p, error)) return false;
+        if (!SameCpu(p.cpu, error)) return false;
+        // copy line by line, dropping the cpu line and the own section (rewritten below)
+        std::string_view text = old;
+        bool inOwn = false, inSection = false;
+        std::string head, rest;
+        while (!text.empty())
+        {
+            size_t eol = text.find('\n');
+            std::string_view raw = text.substr(0, eol);
+            text = eol == std::string_view::npos ? std::string_view() : text.substr(eol + 1);
+            std::string_view line = Trim(raw.substr(0, raw.find('#')));
+            if (!line.empty() && line.front() == '[')
+            {
+                inSection = true;
+                inOwn = Trim(line.substr(1, line.size() - 2)) == Section();
+            }
+            if (inOwn) continue;
+            if (!inSection)
+            {
+                size_t eq = line.find('=');
+                if (eq != std::string_view::npos && Trim(line.substr(0, eq)) == "cpu") continue;
+                head += std::string(Trim(raw)) + "\n";
+            }
+            else rest += std::string(raw) + "\n";
+        }
+        while (!head.empty() && head.size() >= 2 && head[head.size() - 2] == '\n') head.pop_back();   // one trailing newline
+        if (head.empty()) head = "# FullInt tuning profile\n";
+        while (!rest.empty() && rest.size() >= 2 && rest[rest.size() - 1] == '\n' && rest[rest.size() - 2] == '\n') rest.pop_back();
+        out = head + "cpu = " + CpuId() + "\n\n" + rest + (rest.empty() ? "" : "\n") + SectionText();
+    }
+    else out = ToText();
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f) return Fail(error, "cannot write the file");
+    f << out;
+    f.close();
+    if (!f) return Fail(error, "cannot write the file");
+    return true;
+}
+
+const std::string& Tuning::EnvironmentError()
+{
+    (void)environmentApplied;
+    return environmentError;
+}
+
+}  // namespace fullnumerics

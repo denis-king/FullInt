@@ -1,0 +1,76 @@
+// The tunable settings of the library (the thresholds between algorithms) by name, and the
+// tuning profile: a text file with the values measured on one CPU (fullint_tune writes it).
+//
+// The built-in defaults (Karatsuba.h, BurnikelZiegler.h, NewtonDivision.h, FullInt.h) are chosen
+// by architecture and core type; a profile replaces them only when asked:
+//   - fullnumerics::Tuning::Load(path), or
+//   - FULLINT_PROFILE=<path> in the environment, applied at start-up.
+// The library never reads a file on its own.
+//
+// The profile format (C# FullIntTuning reads and writes the same file; each library takes its own
+// section, a save keeps the others):
+//
+//   # comments
+//   cpu = AMD Ryzen 7 7730U with Radeon Graphics
+//
+//   [cpp-x64]
+//   kara = 24
+//   toom3 = 192
+//
+//   [net-x64]
+//   kara = 64
+//
+// The cpu line must match this CPU (Tuning::CpuId()): a profile from another CPU is refused, as
+// a whole. Unknown names in the own section (a newer library's) are skipped; a value out of range
+// refuses the profile, as a whole, before anything is changed.
+// Changing settings is not thread-safe: do it before the threads that compute start.
+#pragma once
+
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace fullnumerics {
+
+struct Tuning
+{
+    struct Setting
+    {
+        const char* Name;      // as in the profile and fullint_bench_api --set
+        int* Value;
+        int Min, Max;          // the accepted range
+        const char* About;
+    };
+
+    // every setting of this build, in the profile's order
+    static std::span<const Setting> Settings();
+
+    // false: no such name, or the value is out of range (nothing changed)
+    static bool Set(std::string_view name, int value);
+    // false: no such name
+    static bool Get(std::string_view name, int& value);
+
+    // the CPU's model as the profile names it: the brand string on x86 / x64 and macOS,
+    // "ARM <implementer>:<part>[,...]" from /proc/cpuinfo on Linux ARM; "unknown" otherwise
+    static const std::string& CpuId();
+
+    // this build's section name: cpp-x64, cpp-x86, cpp-arm64, cpp-arm32 (cpp-generic otherwise)
+    static const char* Section();
+
+    // Applies the profile's own section. False (and error, if given): no file, another CPU, a
+    // value out of range, a broken line; nothing is changed then.
+    static bool Load(const std::string& path, std::string* error = nullptr);
+    static bool LoadText(std::string_view text, std::string* error = nullptr);
+
+    // The current values as a profile: the cpu line and this build's section.
+    static std::string ToText();
+    // Writes the current values into the file's own section; the other sections are kept when
+    // the file is a profile of this CPU. False (and error): unwritable, or a profile of another CPU.
+    static bool Save(const std::string& path, std::string* error = nullptr);
+
+    // FULLINT_PROFILE at start-up: the path, and the error if it was refused ("" when applied
+    // or not set)
+    static const std::string& EnvironmentError();
+};
+
+}  // namespace fullnumerics
