@@ -1,0 +1,342 @@
+// Tuning::Tune: the thresholds measured on this CPU (C#: FullIntTuning.Tune, the same method).
+//
+// For each setting, in the order they depend on each other: candidates around its current value
+// (x 1/4 .. 4, a step of sqrt 2), the operation it decides timed at sizes around them - every
+// candidate at every size, interleaved, each a batch of >= 2 ms, the minimum over the rounds.
+// A candidate's score: the geometric mean over the sizes of its time / the best time at that
+// size. The best score wins, unless the current value is within 1.5% of it; then the winner and
+// the current value are timed again, the two alone with twice the rounds, and the change stays only
+// when it still wins by 1.5% (noise does not move a setting).
+#include <fullnumerics/BurnikelZiegler.h>
+#include <fullnumerics/FullInt.h>
+#include <fullnumerics/Karatsuba.h>
+#include <fullnumerics/NewtonDivision.h>
+#include <fullnumerics/Tuning.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <random>
+
+namespace fullnumerics {
+
+namespace {
+
+using Op = std::function<void()>;
+
+double BatchNs(const Op& f, long long iters)
+{
+    auto t0 = std::chrono::steady_clock::now();
+    for (long long i = 0; i < iters; i++) f();
+    return std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / (double)iters;
+}
+
+long long ItersFor(const Op& f, double targetNs)
+{
+    f();   // warm: caches, the first allocation
+    double per = std::max(BatchNs(f, 1), 1.0);
+    per = std::min(per, BatchNs(f, 2));
+    return std::max(1LL, (long long)(targetNs / per));
+}
+
+struct Rng
+{
+    std::mt19937_64 g{ 20261203 };
+    uint64_t operator()() { return g(); }
+};
+
+FullInt RandomWords(Rng& rng, size_t n)
+{
+    std::vector<uint64_t> w(n);
+    for (auto& x : w) x = rng();
+    w[n - 1] |= 1ull << 63;   // exactly n words
+    return FullInt::FromWords(w, WordOrder::LeastSignificantFirst);
+}
+
+std::string RandomDigits(Rng& rng, size_t n)
+{
+    std::string s(n, '0');
+    for (auto& c : s) c = (char)('0' + rng() % 10);
+    s[0] = (char)('1' + rng() % 9);
+    return s;
+}
+
+struct Task
+{
+    const char* name;
+    std::function<Op(int n)> make;                                   // the operation at size n
+    std::function<std::vector<int>(const std::vector<int>&)> sizes;  // from the candidates (null: them and 2·the largest)
+};
+
+// a change must win by more than this (time ratio 1 / Margin)
+constexpr double Margin = 1.015;
+
+// time[c][k]: the setting at values[c], ops[k]; each a batch of >= batchNs, the minimum over the
+// rounds, the values interleaved in a different order each round
+std::vector<std::vector<double>> Measure(const Tuning::Setting& s, const std::vector<int>& values,
+                                         const std::vector<Op>& ops, int rounds, double batchNs)
+{
+    std::vector<std::vector<double>> time(values.size(), std::vector<double>(ops.size(), 1e300));
+    const int keep = *s.Value;
+    for (size_t k = 0; k < ops.size(); k++)
+    {
+        std::vector<long long> iters(values.size());
+        for (size_t c = 0; c < values.size(); c++)
+        {
+            *s.Value = values[c];
+            iters[c] = ItersFor(ops[k], batchNs);
+        }
+        for (int round = 0; round < rounds; round++)
+            for (size_t i = 0; i < values.size(); i++)
+            {
+                size_t c = (i + (size_t)round) % values.size();
+                *s.Value = values[c];
+                time[c][k] = std::min(time[c][k], BatchNs(ops[k], iters[c]));
+            }
+    }
+    *s.Value = keep;
+    return time;
+}
+
+std::vector<int> Candidates(int x, int min, bool quick)
+{
+    static const double full[] = { 0.25, 0.354, 0.5, 0.707, 1, 1.414, 2, 2.83, 4 };
+    static const double fast[] = { 0.25, 0.5, 1, 2, 4 };
+    std::vector<int> c;
+    for (double f : quick ? std::span<const double>(fast) : std::span<const double>(full))
+    {
+        int v = (int)std::lround(x * f);
+        if (v > 16 && f != 1) v = (v + 2) / 4 * 4;   // round numbers, the current value exact
+        if (v >= min) c.push_back(v);
+    }
+    std::sort(c.begin(), c.end());
+    c.erase(std::unique(c.begin(), c.end()), c.end());
+    return c;
+}
+
+std::string Format(const char* fmt, double a, double b = 0)
+{
+    char buf[128];
+    std::snprintf(buf, sizeof buf, fmt, a, b);
+    return buf;
+}
+
+// the results with the current settings, to check the tuned ones against
+struct Fingerprint
+{
+    std::vector<FullInt> values;
+    std::vector<std::string> texts;
+    bool operator==(const Fingerprint&) const = default;
+};
+
+Fingerprint Compute(const std::vector<std::pair<FullInt, FullInt>>& pairs)
+{
+    Fingerprint f;
+    for (const auto& [a, b] : pairs)
+    {
+        FullInt r;
+        FullInt q = DivRem(a * b + a, b, r);
+        f.values.push_back(a * b);
+        f.values.push_back(a * a);
+        f.values.push_back(q);
+        f.values.push_back(r);
+        f.values.push_back(a / b);
+        std::string t = (a * b).ToString();
+        f.texts.push_back(t);
+        f.values.push_back(FullInt::Parse(t));
+    }
+    return f;
+}
+
+}  // namespace
+
+bool Tuning::Tune(const TuneOptions& options, std::string* error)
+{
+    auto log = [&](const std::string& s) { if (options.Log) options.Log(s); };
+    const bool quick = options.Quick;
+    const double batchNs = quick ? 0.7e6 : 2e6;
+    const int rounds = quick ? 3 : 5;
+    Rng rng;
+
+    std::vector<int> saved;
+    for (const auto& s : Settings()) saved.push_back(*s.Value);
+
+    std::vector<std::pair<FullInt, FullInt>> checkPairs;
+    for (int n : { 3, 37, 300, 1500, 7000, 20000 })
+        checkPairs.push_back({ RandomWords(rng, (size_t)n * 2), RandomWords(rng, (size_t)n) });
+    const Fingerprint before = Compute(checkPairs);
+
+    std::vector<uint64_t> probe(2);
+    uint64_t one = 1;
+    const bool ntt = Karatsuba::NttMultiply(CSpan(&one, 1), CSpan(&one, 1), probe);
+
+    // the operations
+    auto mul = [&](int n) -> Op {
+        auto a = std::make_shared<FullInt>(RandomWords(rng, n)), b = std::make_shared<FullInt>(RandomWords(rng, n));
+        auto r = std::make_shared<FullInt>();
+        return [a, b, r] { Multiply(*r, *a, *b); };
+    };
+    auto sqr = [&](int n) -> Op {
+        auto a = std::make_shared<FullInt>(RandomWords(rng, n));
+        auto r = std::make_shared<FullInt>();
+        return [a, r] { Multiply(*r, *a, *a); };
+    };
+    auto mullo = [&](int n) -> Op {
+        auto a = std::make_shared<std::vector<uint64_t>>(n), b = std::make_shared<std::vector<uint64_t>>(n);
+        auto r = std::make_shared<std::vector<uint64_t>>(n);
+        for (auto& x : *a) x = rng();
+        for (auto& x : *b) x = rng();
+        return [a, b, r] { Karatsuba::MultiplyLow(*a, *b, *r); };
+    };
+    // a % b and a / b, a of k·n words, b of n
+    auto rem = [&](int n, int k) -> Op {
+        auto a = std::make_shared<FullInt>(RandomWords(rng, (size_t)n * k)), b = std::make_shared<FullInt>(RandomWords(rng, n));
+        auto r = std::make_shared<FullInt>();
+        return [a, b, r] { Remainder(*r, *a, *b); };
+    };
+    auto quo = [&](int n) -> Op {
+        auto a = std::make_shared<FullInt>(RandomWords(rng, (size_t)n * 2)), b = std::make_shared<FullInt>(RandomWords(rng, n));
+        auto r = std::make_shared<FullInt>();
+        return [a, b, r] { Divide(*r, *a, *b); };
+    };
+    auto toString = [&](int n) -> Op {
+        auto a = std::make_shared<FullInt>(RandomWords(rng, n));
+        auto s = std::make_shared<std::string>();
+        return [a, s] { *s = a->ToString(); };
+    };
+    auto parse = [&](int digits) -> Op {
+        auto t = std::make_shared<std::string>(RandomDigits(rng, digits));
+        auto r = std::make_shared<FullInt>();
+        return [t, r] { *r = FullInt::Parse(*t); };
+    };
+    auto scaled = [](int from, std::initializer_list<double> f) {
+        return [from, f](const std::vector<int>&) {
+            std::vector<int> s;
+            for (double x : f) s.push_back((int)std::lround(from * x));
+            return s;
+        };
+    };
+
+    std::vector<Task> tasks = {
+        { "kara", mul, nullptr },
+        { "sqr", sqr, nullptr },
+        { "toom3", mul, nullptr },
+        { "toom4", mul, nullptr },
+        { "toom6", mul, nullptr },
+        { "mullo", mullo, nullptr },
+        { "bz", [&](int n) { return rem(n, 2); }, nullptr },
+        { "bzquotient", quo, nullptr },
+        { "bzsplit", quo, scaled(BurnikelZiegler::QuotientFrom, { 1.0, 1.5, 2.0, 3.0, 4.0 }) },
+        { "tostring", toString, nullptr },
+        { "fraction", toString, nullptr },
+        { "prepared", toString, [](const std::vector<int>& c) {
+              std::vector<int> s;
+              for (int x : c) s.push_back(2 * x);   // ToString of n words divides by powers of about n / 2
+              s.push_back(8 * c.back());
+              return s;
+          } },
+        { "parse", parse, nullptr },
+    };
+    // with the NTT the FFT serves only beyond its lengths; without it (x86 without AVX2) its sizes
+    // take minutes (from 131072 words): only when named
+    bool fftNamed = std::find(options.Only.begin(), options.Only.end(), "fft") != options.Only.end();
+    if (ntt) tasks.insert(tasks.begin() + 5, Task{ "ntt", mul, nullptr });
+    else if (fftNamed) tasks.insert(tasks.begin() + 5, Task{ "fft", mul, nullptr });
+    // Newton after Burnikel-Ziegler (it falls back to it), before the decimal conversions (they
+    // divide); the cyclic products only inside Newton's sizes
+    auto at = std::find_if(tasks.begin(), tasks.end(), [](const Task& t) { return std::string_view(t.name) == "tostring"; });
+    tasks.insert(at, {
+        Task{ "newton", [&](int n) { return rem(n, 2); }, nullptr },
+        Task{ "newtonlong", [&](int n) { return rem(n, 4); }, nullptr },
+        Task{ "cyclic", [&](int n) { return rem(n, 2); }, [&](const std::vector<int>&) {
+                  int t = std::min(NewtonDivision::Threshold, NewtonDivision::LongQuotientThreshold);
+                  return std::vector<int>{ t, t * 3 / 2, t * 2, t * 3, t * 4 };
+              } },
+    });
+
+    log(std::string("CPU: ") + CpuId() + ", " + Section() + (quick ? ", quick" : ""));
+    for (const Task& task : tasks)
+    {
+        if (!options.Only.empty() && std::find(options.Only.begin(), options.Only.end(), task.name) == options.Only.end())
+            continue;
+        const Setting* s = nullptr;
+        for (const auto& x : Settings())
+            if (std::string_view(x.Name) == task.name) s = &x;
+        const int current = *s->Value;
+        std::vector<int> cands = Candidates(current, s->Min, quick);
+        std::vector<int> sizes;
+        if (task.sizes) sizes = task.sizes(cands);
+        else
+        {
+            sizes = cands;
+            sizes.push_back(2 * cands.back());
+        }
+        std::sort(sizes.begin(), sizes.end());
+        sizes.erase(std::unique(sizes.begin(), sizes.end()), sizes.end());
+
+        std::vector<Op> ops;
+        for (int n : sizes) ops.push_back(task.make(n));
+        auto time = Measure(*s, cands, ops, rounds, batchNs);
+        std::vector<double> score(cands.size(), 0);
+        for (size_t k = 0; k < sizes.size(); k++)
+        {
+            double best = 1e300;
+            for (size_t c = 0; c < cands.size(); c++) best = std::min(best, time[c][k]);
+            for (size_t c = 0; c < cands.size(); c++) score[c] += std::log(time[c][k] / best);
+        }
+        size_t bestC = 0, currentC = 0;
+        for (size_t c = 0; c < cands.size(); c++)
+        {
+            score[c] = std::exp(score[c] / (double)sizes.size());
+            if (score[c] < score[bestC]) bestC = c;
+            if (cands[c] == current) currentC = c;
+        }
+        int chosen = score[currentC] <= score[bestC] * Margin ? current : cands[bestC];
+
+        // the confirmation: the two alone, more rounds (with many candidates each size's best is
+        // the luckiest of them, and on a flat stretch the luck decides)
+        double confirmed = 1;
+        if (chosen != current)
+        {
+            auto pair = Measure(*s, { current, chosen }, ops, 2 * rounds + 1, batchNs);
+            double sum = 0;
+            for (size_t k = 0; k < sizes.size(); k++) sum += std::log(pair[1][k] / pair[0][k]);
+            confirmed = std::exp(sum / (double)sizes.size());
+            if (confirmed * Margin > 1) chosen = current;
+        }
+        *s->Value = chosen;
+
+        std::string line = std::string(task.name) + ": sizes";
+        for (int n : sizes) line += " " + std::to_string(n);
+        log(line);
+        for (size_t c = 0; c < cands.size(); c++)
+        {
+            line = Format("  %7.0f  %6.3f ", cands[c], score[c]);
+            for (size_t k = 0; k < sizes.size(); k++)
+            {
+                double best = 1e300;
+                for (size_t x = 0; x < cands.size(); x++) best = std::min(best, time[x][k]);
+                line += Format(" %5.2f", time[c][k] / best);
+            }
+            if (cands[c] == current) line += "  (was)";
+            if (cands[c] == chosen) line += "  <-";
+            log(line);
+        }
+        std::string verdict = chosen == current ? " kept" : " -> " + std::to_string(chosen);
+        if (confirmed != 1) verdict += Format(" (confirmed: %.3f of its time)", confirmed) + (chosen == current ? " - not enough" : "");
+        log(std::string(task.name) + ": " + std::to_string(current) + verdict);
+    }
+
+    if (!(Compute(checkPairs) == before))
+    {
+        size_t i = 0;
+        for (const auto& s : Settings()) *s.Value = saved[i++];
+        if (error) *error = "the results with the tuned settings differ from the previous ones: a bug - the settings restored";
+        return false;
+    }
+    return true;
+}
+
+}  // namespace fullnumerics

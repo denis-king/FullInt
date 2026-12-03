@@ -1237,6 +1237,17 @@ void TuningCheck()
 
     fullnumerics::Karatsuba::Threshold = kara;
     fullnumerics::Karatsuba::Toom3Threshold = toom3;
+
+    // the tuner, one setting, quick: it runs, the value stays in range, its own check passes
+    Tuning::TuneOptions options;
+    options.Quick = true;
+    options.Only = { "kara" };
+    int lines = 0;
+    options.Log = [&](const std::string&) { lines++; };
+    CHECK(Tuning::Tune(options, &error), "Tune: " + error);
+    CHECK(lines > 2, "Tune logs");
+    CHECK(fullnumerics::Karatsuba::Threshold >= 2, "Tune: kara in range");
+    fullnumerics::Karatsuba::Threshold = kara;
 }
 
 int main()

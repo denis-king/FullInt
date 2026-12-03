@@ -127,7 +127,8 @@ add_library(fullint STATIC
     src/ShortProduct.cpp
     src/Ntt.cpp
     src/Fft.cpp
-    src/Tuning.cpp)
+    src/Tuning.cpp
+    src/TuningRun.cpp)
 target_link_libraries(fullint PUBLIC FullInt::kernels)
 target_compile_features(fullint PUBLIC cxx_std_20)   # the headers need C++20 (span, concepts, <=>)
 add_library(FullInt::fullint ALIAS fullint)
@@ -170,6 +171,10 @@ if(((FULLINT_ARCH STREQUAL "arm64" AND FULLINT_ARM64_ASM) OR (FULLINT_ARCH STREQ
     add_executable(fullint_neon_mul_probe EXCLUDE_FROM_ALL bench/neon_mul_probe.cpp)   # a NEON product prototype
     target_link_libraries(fullint_neon_mul_probe PRIVATE FullInt::kernels)
 endif()
+
+# the tuner: measures this CPU, writes the profile (fullnumerics::Tuning::Tune)
+add_executable(fullint_tune EXCLUDE_FROM_ALL bench/tune.cpp)
+target_link_libraries(fullint_tune PRIVATE FullInt::fullint)
 
 add_executable(fullint_kara_tune EXCLUDE_FROM_ALL bench/kara_tune.cpp)
 target_link_libraries(fullint_kara_tune PRIVATE FullInt::fullint)

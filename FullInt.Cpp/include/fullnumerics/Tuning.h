@@ -26,9 +26,11 @@
 // Changing settings is not thread-safe: do it before the threads that compute start.
 #pragma once
 
+#include <functional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace fullnumerics {
 
@@ -71,6 +73,21 @@ struct Tuning
     // FULLINT_PROFILE at start-up: the path, and the error if it was refused ("" when applied
     // or not set)
     static const std::string& EnvironmentError();
+
+    struct TuneOptions
+    {
+        bool Quick = false;                              // fewer candidates and rounds: a first look, noisier
+        std::vector<std::string> Only;                   // the settings to tune (empty: all the tunable ones)
+        std::function<void(const std::string&)> Log;    // the progress and the measurements, line by line
+    };
+
+    // Measures this CPU and sets the thresholds to the best values found, one after another in
+    // the order they depend on each other (Karatsuba before Toom-3 ...); a setting keeps its value
+    // unless another one is clearly faster (by more than 1.5% over its sizes). Runs on the calling
+    // thread for about a minute (Quick: about 15 s); pin it to one core and keep the machine quiet.
+    // Then Save writes the profile. Returns false (and the reason) only when the results with the
+    // new values differ from the old ones (then the old values are restored).
+    static bool Tune(const TuneOptions& options, std::string* error = nullptr);
 };
 
 }  // namespace fullnumerics
