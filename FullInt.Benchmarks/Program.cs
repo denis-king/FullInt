@@ -51,6 +51,11 @@ if (args.Length > 0 && args[0] == "bz")
 {
     return BzTune.Run(args.Skip(1).ToArray());
 }
+// tune [--quick] [--only ...] [--out file]  → the thresholds measured on this CPU, the profile written (see TuneCommand)
+if (args.Length > 0 && args[0] == "tune")
+{
+    return TuneCommand.Run(args.Skip(1).ToArray());
+}
 // cross [--max N] [--csv file]               → the .NET half of GMP / C++ / .NET / BigInteger (see CrossBench)
 if (args.Length > 0 && args[0] == "cross")
 {

@@ -168,6 +168,7 @@ docs/                documentation
 | [USE_CASES.md](docs/USE_CASES.md) | Where big integers are used and where FullInt fits (not for production cryptography) |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, data representation, native interop, build pipeline |
 | [ALGORITHMS.md](docs/ALGORITHMS.md) | Algorithms, complexity, thresholds |
+| [TUNING.md](docs/TUNING.md) | Tuning the thresholds to the CPU: the tuner, the profile |
 | [PLATFORMS.md](docs/PLATFORMS.md) | ABIs, toolchains, ARM64, ARMv7, NuGet packaging |
 | [HISTORY.md](docs/HISTORY.md) | From byte arithmetic to the race with GMP |
 | [benchmarks/](docs/benchmarks/) | Measurements |

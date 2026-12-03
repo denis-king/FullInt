@@ -6,6 +6,16 @@ Release. Within a section: **Breaking changes** first (before 1.0.0 allowed in a
 it only in a new major version, an API first marked `[Obsolete]` in a minor one), then Added,
 Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has none).
 
+## Unreleased
+
+- **Added - tuning to the CPU** ([docs/TUNING.md](docs/TUNING.md)): every threshold by name with
+  its range, a profile file (the CPU's model, a section per library), the tuner that measures them
+  on the machine and writes it, applied only when asked (`Load` / `TryLoad`, `FULLINT_PROFILE`).
+- **.NET:** `FullIntTuning` (`Settings`, `Find`, `CpuId`, `TryLoad`, `TrySave`, `TryTune`),
+  `FullIntSetting`, `FullIntTuneOptions`; `FullInt.Benchmarks tune`.
+- **C++:** `fullnumerics::Tuning` (`<fullnumerics/Tuning.h>`: `Settings`, `Get`, `Set`, `CpuId`,
+  `Load`, `Save`, `Tune`); the tool `fullint_tune`.
+
 ## 1.0.0-preview.1
 
 The first public version: the .NET package `FullInt` on nuget.org and the C++ library from this

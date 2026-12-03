@@ -74,7 +74,7 @@ namespace FullNumerics
         internal static int NttCyclicLength(IFullIntCore core, int minWords) => NativeNtt(core) ? NttOps.CyclicLength(minWords) : 0;
 
         // the same rule as NativeFft: the x64 core's flag through an instance property
-        private static bool NativeNtt(IFullIntCore core) =>
+        internal static bool NativeNtt(IFullIntCore core) =>
             core is FullIntCoreNative64 x64 ? x64.HasNttKernels : core is FullIntCoreNative32 x86 ? x86.HasNttKernels
 #if NET5_0_OR_GREATER
             : core is FullIntCoreNativeArm32 arm32 ? arm32.HasNttKernels

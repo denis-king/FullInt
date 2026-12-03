@@ -1,0 +1,106 @@
+# Tuning to the CPU
+
+Where one algorithm hands over to the next (schoolbook to Karatsuba, Burnikel–Ziegler to Newton,
+the decimal kernel to divide and conquer) is a threshold in words. The best value depends on the
+CPU: how fast it multiplies, how big its caches are, and in .NET what a call into the native
+kernels costs. The built-in values were measured on a few machines (Zen 3 for x64 and x86,
+Neoverse-N1 and Cortex-X1 for ARM) and are chosen by architecture and core type at start-up.
+
+A **profile** replaces them with values measured on the machine itself. The library never measures
+or reads a file on its own: a profile is made by the tuner and applied only when asked.
+
+## Making a profile
+
+| | C++ | .NET |
+|---|---|---|
+| Tool | `fullint_tune` (`cmake --build <dir> --target fullint_tune`) | `FullInt.Benchmarks tune` |
+| API | `fullnumerics::Tuning::Tune(options)` | `FullIntTuning.TryTune(options, out error)` |
+
+```sh
+fullint_tune --out fullint.profile                 # about 20 s; --quick: about 5 s, noisier
+dotnet run -c Release --project FullInt.Benchmarks -- tune --out fullint.profile
+```
+
+Both write into one file, each its own section; a save keeps the other library's section. The tools
+pin themselves to one core (`--cpu K`, default 2) at high priority; keep the machine quiet meanwhile.
+`--only kara,toom3` tunes those settings alone.
+
+## Using it
+
+- C++: `fullnumerics::Tuning::Load(path, &error)`, or `FULLINT_PROFILE=<path>` in the environment
+  (applied at start-up; `Tuning::EnvironmentError()` says why it was refused, if it was).
+- .NET: `FullIntTuning.TryLoad(path, out error)`, or `FULLINT_PROFILE` (applied before the first
+  operation; `FullIntTuning.EnvironmentError`).
+
+A profile of another CPU, a value out of range or a broken line refuses the profile as a whole;
+nothing changes then. Every setting can also be read and set by name (`Tuning::Get / Set`,
+`FullIntTuning.Find(name).Value`), within its range. Thresholds decide speed only: every value in
+range gives the same results.
+
+## The file
+
+```
+# FullInt tuning profile
+cpu = AMD Ryzen 7 7730U with Radeon Graphics
+
+[cpp-x64]
+kara = 48
+toom3 = 384
+...
+
+[net-x64]
+kara = 64
+...
+```
+
+- `cpu`: the CPU's model - the brand string on x86 / x64 (cpuid; .NET Framework: the same string
+  from the registry) and on macOS (sysctl), `ARM <implementer>:<part>,...` from `/proc/cpuinfo` on
+  Linux ARM (Neoverse-N1: `ARM 41:d0c`). It must match the machine's.
+- Sections: `cpp-x64`, `cpp-x86`, `cpp-arm64`, `cpp-arm32`, `net-x64`, `net-x86`, `net-arm64`,
+  `net-arm32`. Unknown names in a section are skipped (a newer library's).
+
+| Setting | Decides |
+|---|---|
+| `kara`, `toom3`, `toom4`, `toom6` | the multiplication algorithm from this many words of the shorter operand |
+| `ntt`, `fft` | the number-theoretic transform / Schönhage–Strassen from this many words |
+| `sqr` | a Karatsuba square level from this many words (below: the square kernel) |
+| `mullo` | the short (low half) product splits from this many words |
+| `bz`, `bzquotient`, `bzsplit` | Burnikel–Ziegler: the leaf size; `a / b` by its quotient; the quotient's split |
+| `newton`, `newtonlong`, `cyclic` | Newton division; the same for a long quotient; the products modulo β^m - 1 |
+| `inversebase`, `split`, `splitfrom` | inside Newton (not tuned: kept at their defaults) |
+| `tostring`, `prepared`, `fraction` | ToString: the kernel below; division by prepared powers; the fraction-method leaves |
+| `parse` | Parse: the kernel below this many digits |
+| `shortwords` | .NET only: ToString in C# up to this many words, no native call (0 on x64 / x86 / ARMv7) |
+
+## How the tuner measures
+
+For each setting, in the order they depend on each other (Karatsuba before Toom-3, Burnikel–Ziegler
+before Newton, the divisions before ToString):
+
+1. Candidates around the current value: ×1/4 to ×4 in steps of √2 (`--quick`: ×2).
+2. The operation it decides (products, squares, `a % b` with 2n / n and 4n / n words, `a / b`,
+   ToString, Parse), at sizes around the candidates. Every candidate at every size, interleaved in
+   a different order each round, each a batch of at least 2 ms, the minimum over 5 rounds.
+3. A candidate's score: the geometric mean over the sizes of its time / the best time at that size.
+4. The best score must beat the current value's by 1.5%. Then the two are timed again, alone, with
+   11 rounds, and the change stays only if it still wins by 1.5%. With nine candidates the best
+   at each size is the luckiest of nine; on a flat stretch the luck decided (bzsplit moved on noise
+   before this step).
+5. After all settings: products, divisions and ToString / Parse up to 20000 words are compared with
+   the results from before; a difference restores the old values and reports an error.
+
+**.NET: the JIT.** A method is compiled for good (tier 1, laid out by Dynamic PGO) once, after 30
+calls and a pause, by the paths it has run until then. Warmed up at the default thresholds only, the
+other candidates' paths (a deeper Karatsuba recursion) ran cold, up to 3x slower at 16-64 words,
+and the tuner moved `kara`, `bz` and `sqr` the wrong way. So before anything is timed, every task
+runs at every candidate and size, twice, with pauses.
+
+## Results so far
+
+Zen 3 (Ryzen 7 7730U), 2026-12-03. The built-in values were measured on this machine, so the tuner
+kept most of them:
+- **C++:** `parse` 912 → 456 digits, `newtonlong` 2048 → 724-1024, `bzsplit` 32 → 92 (both runs),
+  `cyclic` 2048 → 724-1024 (at the margin). Against the built-in values in `fullint_bench_api`:
+  Parse 0.95-0.98 of the time from 16 words, `a / b` 0.93 at 4096 words and 0.97 at 256.
+- **.NET 8:** `bzquotient` 224 → 448, `cyclic` 2048 → 512, `parse` 912 → 324; in `cross` Parse at
+  64-128 words 0.92-0.94, `a % b` at 256 words 0.82, the rest within that benchmark's noise (±5%).

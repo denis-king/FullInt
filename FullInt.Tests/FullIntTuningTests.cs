@@ -112,6 +112,23 @@ namespace FullNumerics.Tests
             }
         }
 
+        [TestMethod]
+        public void TuneOneSetting()
+        {
+            using var settingsLock = TestSettingsLock.Take();   // the thresholds are global
+            var saved = Snapshot();
+            try
+            {
+                int lines = 0;
+                var options = new FullIntTuneOptions { Quick = true, Only = new[] { "kara" }, Log = _ => lines++ };
+                Assert.IsTrue(FullIntTuning.TryTune(options, out string? error), error);
+                Assert.IsTrue(lines > 2, "logs");
+                var kara = FullIntTuning.Find("kara")!;
+                Assert.IsTrue(kara.Value >= kara.Min && kara.Value <= kara.Max);
+            }
+            finally { Restore(saved); }
+        }
+
         private static BigInteger RandomBig(Random rnd, int words)
         {
             var bytes = new byte[words * 8 + 1];

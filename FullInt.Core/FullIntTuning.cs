@@ -82,7 +82,7 @@ namespace FullNumerics
     /// range refuses the profile as a whole, before anything is changed.
     /// Changing settings is not thread-safe: do it before the threads that compute start.
     /// </remarks>
-    public static class FullIntTuning
+    public static partial class FullIntTuning
     {
         // the upper bound, "from this size": never reached in practice (2^24 words: 1 GiB numbers),
         // and twice it plus a scratch margin still fits an int (Burnikel-Ziegler sizes 2·threshold)

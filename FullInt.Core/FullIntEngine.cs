@@ -18,6 +18,9 @@ namespace FullNumerics
 		// core directly (devirtualized, its wrappers inlined) - through a plain static field every short
 		// operation paid an interface and a virtual dispatch (a + b into r on 2 words: ~5 ns of 14)
 		private static readonly IFullIntCore _core = FullIntCoreFactory.Create();
+
+		/// <summary>The core in use (FullIntTuning.TryTune: the short product, the NTT probe).</summary>
+		internal static IFullIntCore Core => _core;
 		
 		private FullIntEngine()
 		{
