@@ -211,8 +211,10 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         auto r = std::make_shared<FullInt>();
         return [t, r] { *r = FullInt::Parse(*t); };
     };
-    auto scaled = [](int from, std::initializer_list<double> f) {
-        return [from, f](const std::vector<int>&) {
+    // (f a vector: an initializer_list's array lives only to the end of the full expression - kept
+    // in the lambda it dangled, GCC and Clang reused its memory and the sizes came out garbage)
+    auto scaled = [](int from, std::vector<double> f) {
+        return [from, f = std::move(f)](const std::vector<int>&) {
             std::vector<int> s;
             for (double x : f) s.push_back((int)std::lround(from * x));
             return s;

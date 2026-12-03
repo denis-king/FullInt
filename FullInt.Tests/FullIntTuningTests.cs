@@ -11,6 +11,10 @@ namespace FullNumerics.Tests
     /// the refusals (C++: TuningCheck in fullint_tests.cpp).
     /// </summary>
     [TestClass]
+    // apart from the other tests: SettingsByName sets every threshold to its minimum, and an
+    // operation of a test running meanwhile read ToString's thresholds mid-change (CI: zero printed
+    // as ""); changing them while other threads compute is not supported (FullIntTuning remarks)
+    [DoNotParallelize]
     public class FullIntTuningTests
     {
         public TestContext TestContext { get; set; } = null!;
