@@ -53,7 +53,8 @@ namespace FullNumerics
         public static int ShortWords { get; set; } =
             System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
                 is System.Runtime.InteropServices.Architecture.X64 or System.Runtime.InteropServices.Architecture.X86
-                or System.Runtime.InteropServices.Architecture.Arm ? 0 : 32;
+                or System.Runtime.InteropServices.Architecture.Arm ? 0
+            : ArmCpu.Wide ? 8 : 32;   // ARM64 wide cores: 8 (TryTune on Neoverse-N2, 3 runs, 0.86 of 32; N1 kept 32)
     }
 
     /// <summary>

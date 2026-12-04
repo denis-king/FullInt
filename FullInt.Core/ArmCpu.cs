@@ -20,6 +20,9 @@ namespace FullNumerics
     {
         public static readonly bool Narrow = Detect();
 
+        /// <summary>An AArch64 process on a core that is not a known narrow one (Neoverse-N2, Cortex-X1, Apple M ...).</summary>
+        public static readonly bool Wide = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && !Narrow;
+
         private static bool Detect()
         {
             string? forced = Environment.GetEnvironmentVariable("FULLINT_ARM_CORE");

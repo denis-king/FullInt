@@ -221,7 +221,8 @@ namespace FullNumerics
         /// 48 words, 0.73 at 160, 0.95 at 192, 1.02 at 256; 3N / N: 0.87 at 48, 0.95 at 96-128,
         /// 1.30 at 192; 5N / N: 0.90 at 48-64, 1.07 at 96).
         /// </summary>
-        public static int QuotientFrom { get; set; } = 224;
+        // ARM64 wide cores (.NET): 636 - TryTune on Neoverse-N2, 3 runs, 0.96 of 224 (N1 kept 224)
+        public static int QuotientFrom { get; set; } = ArmCpu.Wide ? 636 : 224;
 
         public static bool QuotientByKernel(int la, int lb)
         {

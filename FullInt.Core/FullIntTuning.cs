@@ -297,7 +297,8 @@ namespace FullNumerics
         /// defaults: squares 0.74-0.79, short products 0.78-0.82, Karatsuba 0.87 (x64: from 32;
         /// ARM64 wide cores: 16), a / b by Burnikel-Ziegler's quotient from 56-80 words 0.81-0.88,
         /// the fraction leaves to 24-48 words 0.83-0.97, Newton (no NTT here) from 5796 0.96-0.98,
-        /// ToString's halves from 16 words on ARM64 (11-16) 0.97.
+        /// ToString's halves from 16 words on ARM64 (11-16) 0.97; later runs: Burnikel-Ziegler's leaves
+        /// from 24 words, Toom-6 from 364.
         /// </summary>
         private static void ApplyManagedDefaults()
         {
@@ -306,6 +307,9 @@ namespace FullNumerics
             Karatsuba.SqrThreshold = 24;
             Karatsuba.MulLoThreshold = 24;
             BurnikelZiegler.QuotientFrom = 64;
+            BurnikelZiegler.Threshold = 24;                      // N1 twice 0.95, M1, Intel Mac
+            Karatsuba.Toom6Threshold = 364;                      // Intel Mac, Windows ARM64, M1
+            DecimalConversion.ShortWords = arm64 ? 32 : DecimalConversion.ShortWords;   // the wide cores' 8 is the native core's
             NewtonDivision.Threshold = 5796;
             DecimalConversion.FractionFrom = 32;
             if (arm64) DecimalConversion.ToStringThreshold = 16;

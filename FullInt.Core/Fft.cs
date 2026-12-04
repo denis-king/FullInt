@@ -59,7 +59,8 @@ namespace FullNumerics
         /// from 48 words (the half), there 1.1-4.4 times the Toom levels (48: a·b 2.9, a² 4.3;
         /// C++ against GMP 2.4 / 3.6).
         /// </summary>
-        public static int NttThreshold { get; set; } = Environment.Is64BitProcess ? 896
+        // ARM64 wide cores: 3584 (TryTune on Neoverse-N2, 3 runs, 0.88 of 896; N1 kept 896)
+        public static int NttThreshold { get; set; } = Environment.Is64BitProcess ? (ArmCpu.Wide ? 3584 : 896)
             : RuntimeInformation.ProcessArchitecture == Architecture.Arm ? 1024   // ARMv7 NEON (C++: 1024 0.55 of GMP, Toom 0.88)
             : 256;
 
