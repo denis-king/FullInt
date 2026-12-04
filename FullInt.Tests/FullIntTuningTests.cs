@@ -33,7 +33,7 @@ namespace FullNumerics.Tests
         {
             Assert.IsNull(FullIntTuning.EnvironmentError, FullIntTuning.EnvironmentError);
             Assert.IsFalse(string.IsNullOrEmpty(FullIntTuning.CpuId));
-            TestContext.WriteLine($"CPU: {FullIntTuning.CpuId}, section {FullIntTuning.Section}");
+            TestContext.WriteLine($"CPU: {FullIntTuning.CpuId}, family '{FullIntTuning.CpuFamily}', section {FullIntTuning.Section}");
 
             using var settingsLock = TestSettingsLock.Take();   // the thresholds are global
             var saved = Snapshot();

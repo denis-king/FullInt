@@ -154,7 +154,7 @@ namespace FullNumerics
             tasks.Add(new("prepared", ToText, c => c.Select(x => 2 * x).Append(8 * c.Max()).ToArray()));   // ToString of n words divides by powers of about n / 2
             tasks.Add(new("parse", Parse));
 
-            log($"CPU: {CpuId}, {Section}{(quick ? ", quick" : "")}");
+            log($"CPU: {CpuId}, family '{CpuFamily}', {Section}{(quick ? ", quick" : "")}");
             // off (shortwords on x64 / x86 / ARMv7): the kernel's own path is faster there
             tasks.RemoveAll(t => (only != null && !only.Contains(t.Name)) || Find(t.Name)!.RawValue == 0);
             int[] SizesOf(TuneTask task, int[] cands) =>

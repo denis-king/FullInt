@@ -258,7 +258,7 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
               } },
     });
 
-    log(std::string("CPU: ") + CpuId() + ", " + Section() + (quick ? ", quick" : ""));
+    log(std::string("CPU: ") + CpuId() + ", family '" + Family() + "', " + Section() + (quick ? ", quick" : ""));
     for (const Task& task : tasks)
     {
         if (!options.Only.empty() && std::find(options.Only.begin(), options.Only.end(), task.name) == options.Only.end())

@@ -158,3 +158,15 @@ on the cells that lost. The line `large sizes, new / old: ...` in the log shows 
 up to 8 words, Burnikel-Ziegler's quotient from 636, the NTT from 3584; the managed core -
 Burnikel-Ziegler's leaves from 24 words, Toom-6 from 364 (N1, the managed core, new / old: a / b 0.62
 at 128 words and 0.78 at 256, a % b 0.77 at 64, ToString 0.85-0.89 at 256-1024).
+
+## CPU families
+
+`Tuning::Family()` / `FullIntTuning.CpuFamily`: the family by cpuid - `zen1` .. `zen5` from AMD's
+family and model numbers (the brand string misleads: a Ryzen 7 7730U is a Zen 3), `intel`, or empty
+(ARM: the narrow / wide split above; .NET Framework: no cpuid). A built-in table can give a family
+values of its own over the architecture's defaults (`familyValues` in Tuning.cpp, `_familyValues`
+in FullIntTuning.cs; the native core only), applied at start-up before `FULLINT_PROFILE`. The table
+is empty for now: the first candidate is Zen 4 - GitHub's EPYC 9V74 runners, one run each on two of
+them: Newton from 1448 words, a long quotient from 724, Toom-6 from 364 - waiting for more runs.
+A profile names the family too (`family = zen3`, for the reader; loading skips it), and the Tune
+workflow's table shows it.

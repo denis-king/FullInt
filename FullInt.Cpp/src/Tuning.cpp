@@ -202,6 +202,65 @@ std::string SectionText()
     return s;
 }
 
+// the family by cpuid: AMD's family / model numbers (the brand string misleads: a Ryzen 7 7730U is a Zen 3)
+const char* DetectFamily()
+{
+#if FULLINT_X64 || FULLINT_X86
+    unsigned a = 0, b = 0, c = 0, d = 0;
+#if defined(_MSC_VER)
+    int info[4];
+    __cpuid(info, 0);
+    b = (unsigned)info[1], c = (unsigned)info[2], d = (unsigned)info[3];
+    __cpuid(info, 1);
+    a = (unsigned)info[0];
+#else
+    if (!__get_cpuid(0, &a, &b, &c, &d)) return "";
+    unsigned vb = b, vc = c, vd = d;
+    __get_cpuid(1, &a, &b, &c, &d);
+    b = vb, c = vc, d = vd;
+#endif
+    char vendor[13] = {};
+    std::memcpy(vendor, &b, 4);
+    std::memcpy(vendor + 4, &d, 4);
+    std::memcpy(vendor + 8, &c, 4);
+    unsigned family = (a >> 8) & 0xF, model = (a >> 4) & 0xF;
+    if (family == 0xF) family += (a >> 20) & 0xFF;
+    if (family == 0xF || family == 0x6) model |= ((a >> 16) & 0xF) << 4;
+    if (std::strcmp(vendor, "AuthenticAMD") == 0)
+    {
+        if (family == 0x17) return model >= 0x30 ? "zen2" : "zen1";
+        if (family == 0x19)
+            return (model >= 0x10 && model <= 0x1F) || (model >= 0x60 && model <= 0x7F) || (model >= 0xA0 && model <= 0xAF) ? "zen4" : "zen3";
+        if (family == 0x1A) return "zen5";
+        return "";
+    }
+    if (std::strcmp(vendor, "GenuineIntel") == 0) return "intel";
+#endif
+    return "";
+}
+
+// Values of a CPU family over the architecture's defaults, from fullint_tune on several machines
+// of it (docs/TUNING.md). Applied at start-up, before FULLINT_PROFILE.
+struct FamilyValues
+{
+    const char* family;
+    const char* section;
+    const char* text;   // "name = value" lines
+};
+const FamilyValues familyValues[] = {
+    { "", "", "" },   // (the table's end; no family has values of its own yet)
+};
+
+bool ApplyFamilyValues()
+{
+    const char* family = Tuning::Family();
+    if (*family == '\0') return false;
+    for (const auto& f : familyValues)
+        if (std::strcmp(f.family, family) == 0 && std::strcmp(f.section, Tuning::Section()) == 0)
+            return Tuning::LoadText(std::string("[") + f.section + "]\n" + f.text);
+    return false;
+}
+
 std::string environmentError;
 
 // FULLINT_PROFILE at start-up. Defined after the headers above: their inline thresholds (some
@@ -209,6 +268,7 @@ std::string environmentError;
 // translation unit, so they are initialized before it, and the profile is not overwritten.
 bool ApplyEnvironmentProfile()
 {
+    ApplyFamilyValues();   // first: the profile wins over them
 #pragma warning(suppress : 4996)   // getenv: once
     const char* path = std::getenv("FULLINT_PROFILE");
     if (path == nullptr || *path == '\0') return false;
@@ -244,6 +304,12 @@ const std::string& Tuning::CpuId()
 {
     static const std::string id = DetectCpuId();
     return id;
+}
+
+const char* Tuning::Family()
+{
+    static const char* family = DetectFamily();
+    return family;
 }
 
 const char* Tuning::Section()
@@ -297,9 +363,17 @@ bool Tuning::Load(const std::string& path, std::string* error)
     return LoadText(ss.str(), error);
 }
 
+// the cpu line, and the family for the reader (Load skips other top-level keys)
+static std::string IdLines()
+{
+    std::string s = "cpu = " + Tuning::CpuId() + "\n";
+    if (*Tuning::Family() != '\0') s += std::string("family = ") + Tuning::Family() + "\n";
+    return s;
+}
+
 std::string Tuning::ToText()
 {
-    return "# FullInt tuning profile\ncpu = " + CpuId() + "\n\n" + SectionText();
+    return "# FullInt tuning profile\n" + IdLines() + "\n" + SectionText();
 }
 
 bool Tuning::Save(const std::string& path, std::string* error)
@@ -340,7 +414,7 @@ bool Tuning::Save(const std::string& path, std::string* error)
             if (!inSection)
             {
                 size_t eq = line.find('=');
-                if (eq != std::string_view::npos && Trim(line.substr(0, eq)) == "cpu") continue;
+                if (eq != std::string_view::npos && (Trim(line.substr(0, eq)) == "cpu" || Trim(line.substr(0, eq)) == "family")) continue;
                 head += std::string(Trim(raw)) + "\n";
             }
             else rest += std::string(raw) + "\n";
@@ -348,7 +422,7 @@ bool Tuning::Save(const std::string& path, std::string* error)
         while (!head.empty() && head.size() >= 2 && head[head.size() - 2] == '\n') head.pop_back();   // one trailing newline
         if (head.empty()) head = "# FullInt tuning profile\n";
         while (!rest.empty() && rest.size() >= 2 && rest[rest.size() - 1] == '\n' && rest[rest.size() - 2] == '\n') rest.pop_back();
-        out = head + "cpu = " + CpuId() + "\n\n" + rest + (rest.empty() ? "" : "\n") + SectionText();
+        out = head + IdLines() + "\n" + rest + (rest.empty() ? "" : "\n") + SectionText();
     }
     else out = ToText();
     std::ofstream f(path, std::ios::binary | std::ios::trunc);

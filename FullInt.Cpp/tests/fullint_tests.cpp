@@ -1179,7 +1179,7 @@ void TuningCheck()
     using fullnumerics::Tuning;
     CHECK(Tuning::EnvironmentError().empty(), "FULLINT_PROFILE refused: " + Tuning::EnvironmentError());
     CHECK(!Tuning::CpuId().empty(), "CpuId");
-    std::printf("CPU: %s, section %s\n", Tuning::CpuId().c_str(), Tuning::Section());
+    std::printf("CPU: %s, family '%s', section %s\n", Tuning::CpuId().c_str(), Tuning::Family(), Tuning::Section());
 
     // every setting: Get matches the variable, Set checks the range
     for (const auto& s : Tuning::Settings())

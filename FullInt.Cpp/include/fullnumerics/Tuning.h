@@ -56,6 +56,11 @@ struct Tuning
     // "ARM <implementer>:<part>[,...]" from /proc/cpuinfo on Linux ARM; "unknown" otherwise
     static const std::string& CpuId();
 
+    // the CPU's family by cpuid (x86 / x64): "zen1", "zen2", "zen3", "zen4", "zen5" (AMD), "intel"
+    // (Intel), "" otherwise. A family with values of its own in the built-in table (Tuning.cpp)
+    // gets them at start-up, over the architecture's defaults and under FULLINT_PROFILE.
+    static const char* Family();
+
     // this build's section name: cpp-x64, cpp-x86, cpp-arm64, cpp-arm32 (cpp-generic otherwise)
     static const char* Section();
 

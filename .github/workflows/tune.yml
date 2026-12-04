@@ -146,7 +146,8 @@ jobs:
                       continue
                   key, _, value = (x.strip() for x in line.partition("="))
                   if section is None:
-                      if key == "cpu": cpus[runner] = value
+                      if key == "cpu": cpus[runner] = value + cpus.get(runner, "")
+                      if key == "family": cpus[runner] = cpus.get(runner, "") + f" ({value})"
                       continue
                   rows.setdefault(key, {})[(runner, section)] = value
           out = ["| setting | " + " | ".join(f"{r}<br>{s}" for r, s in cols) + " |",

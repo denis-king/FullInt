@@ -140,6 +140,54 @@ namespace FullNumerics
         /// </summary>
         public static string CpuId => _cpuId.Value;
 
+        private static readonly Lazy<string> _family = new(DetectFamily);
+
+        /// <summary>
+        /// The CPU's family by cpuid (x86 / x64, .NET 5+): "zen1" .. "zen5" (AMD), "intel"; "" otherwise.
+        /// A family with values of its own in the built-in table gets them at start-up, over the
+        /// architecture's defaults and under FULLINT_PROFILE (C++: Tuning::Family).
+        /// </summary>
+        public static string CpuFamily => _family.Value;
+
+        // Values of a CPU family over the architecture's defaults (C++: familyValues in Tuning.cpp),
+        // from the tuner on several machines of it (docs/TUNING.md); no family has its own yet.
+        private static readonly (string Family, string Section, string Text)[] _familyValues = { };
+
+        private static string DetectFamily()
+        {
+#if NET5_0_OR_GREATER
+            if (!System.Runtime.Intrinsics.X86.X86Base.IsSupported) return "";
+            var (_, b, c, d) = System.Runtime.Intrinsics.X86.X86Base.CpuId(0, 0);
+            var vendor = new byte[12];
+            BitConverter.GetBytes(b).CopyTo(vendor, 0);
+            BitConverter.GetBytes(d).CopyTo(vendor, 4);
+            BitConverter.GetBytes(c).CopyTo(vendor, 8);
+            string v = Encoding.ASCII.GetString(vendor);
+            uint a = (uint)System.Runtime.Intrinsics.X86.X86Base.CpuId(1, 0).Eax;
+            uint family = (a >> 8) & 0xF, model = (a >> 4) & 0xF;
+            if (family == 0xF) family += (a >> 20) & 0xFF;
+            if (family == 0xF || family == 0x6) model |= ((a >> 16) & 0xF) << 4;
+            if (v == "AuthenticAMD")
+            {
+                if (family == 0x17) return model >= 0x30 ? "zen2" : "zen1";
+                if (family == 0x19)
+                    return model is >= 0x10 and <= 0x1F or >= 0x60 and <= 0x7F or >= 0xA0 and <= 0xAF ? "zen4" : "zen3";
+                return family == 0x1A ? "zen5" : "";
+            }
+            return v == "GenuineIntel" ? "intel" : "";
+#else
+            return "";
+#endif
+        }
+
+        private static void ApplyFamilyValues()
+        {
+            string family = CpuFamily;
+            if (family.Length == 0) return;
+            foreach (var (f, section, text) in _familyValues)
+                if (f == family && section == Section) TryLoadText("[" + section + "]\n" + text, out _);
+        }
+
         /// <summary>This library's section of the profile: net-x64, net-x86, net-arm64, net-arm32 (net-other otherwise).</summary>
         public static string Section => RuntimeInformation.ProcessArchitecture switch
         {
@@ -210,7 +258,10 @@ namespace FullNumerics
         }
 
         /// <summary>The current values as a profile: the cpu line and this library's section.</summary>
-        public static string ToText() => "# FullInt tuning profile\ncpu = " + CpuId + "\n\n" + SectionText();
+        public static string ToText() => "# FullInt tuning profile\n" + IdLines() + "\n" + SectionText();
+
+        // the cpu line, and the family for the reader (loading skips other top-level keys)
+        private static string IdLines() => "cpu = " + CpuId + "\n" + (CpuFamily.Length > 0 ? "family = " + CpuFamily + "\n" : "");
 
         /// <summary>
         /// Writes the current values into the file's own section; the other sections are kept when
@@ -248,7 +299,7 @@ namespace FullNumerics
                     if (!inSection)
                     {
                         int eq = line.IndexOf('=');
-                        if (eq >= 0 && line.Substring(0, eq).Trim() == "cpu") continue;
+                        if (eq >= 0 && line.Substring(0, eq).Trim() is "cpu" or "family") continue;
                         head.Append(raw.Trim()).Append('\n');
                     }
                     else rest.Append(raw).Append('\n');
@@ -256,7 +307,7 @@ namespace FullNumerics
                 string h = TrimBlankLines(head.ToString());
                 string r = TrimBlankLines(rest.ToString());
                 if (h.Length == 0) h = "# FullInt tuning profile\n";
-                output = h + "cpu = " + CpuId + "\n\n" + r + (r.Length == 0 ? "" : "\n") + SectionText();
+                output = h + IdLines() + "\n" + r + (r.Length == 0 ? "" : "\n") + SectionText();
             }
             else output = ToText();
             try { File.WriteAllText(path, output); }
@@ -282,6 +333,7 @@ namespace FullNumerics
                 if (_environmentApplied) return;
                 _environmentApplied = true;   // first: TryLoad below comes back here
                 if (FullIntEngine.Core is FullIntCoreManaged && Environment.Is64BitProcess) ApplyManagedDefaults();
+                else ApplyFamilyValues();   // (the native core's: the managed one's values are its own)
                 string? path = Environment.GetEnvironmentVariable("FULLINT_PROFILE");
                 if (!string.IsNullOrEmpty(path) && !TryLoad(path!, out string? error))
                     _environmentError = path + ": " + error;
