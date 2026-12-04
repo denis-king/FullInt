@@ -31,6 +31,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   Neoverse-N1 0.87-0.93 of the time at 128-1024 words); Parse multiplies by the decimal power
   without its zero low words. Parse from 128 words: N1 C++ 0.91-0.95, .NET 0.91-0.97; x64 C++
   0.92-0.95.
+- **Changed - C++ ToString on narrow ARM64 cores** (Neoverse-N1): the kernel to 24 words, no
+  fraction leaves (the paired-pass kernel wins there), the prepared divisions from 64 words: 16
+  words 0.74 of the time, 32-64 0.91-0.92, 128-1024 0.95-0.97.
 
 ## 1.0.0-preview.1
 

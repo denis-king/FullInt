@@ -54,7 +54,9 @@ struct DecimalConversion
     // AArch64 narrow-multiplier cores (Cpu::ArmNarrow; Neoverse-N1, --set tostring=): 24 -
     // 0.92-0.96 of 48 at 32-1024 words.
 #if FULLINT_ARM64
-    static inline int ToStringThreshold = Cpu::ArmNarrow() ? 12 : 48;   // narrow: fullint_tune on N1, twice, 12 0.95 of 24
+    // N1 again (2026-12-04, the paired-pass ToDecString kernel, no fraction leaves): 24 - of 12 with
+    // the fraction method from 16: 16 words 0.75, 32 0.90, 64-128 0.93-0.96, 256-1024 0.99
+    static inline int ToStringThreshold = Cpu::ArmNarrow() ? 24 : 48;
 #elif FULLINT_WORD64
     static inline int ToStringThreshold = 48;
 #else
@@ -71,14 +73,19 @@ struct DecimalConversion
     // ToString divides by the powers P_k from this many words of P_k through a reciprocal
     // computed once per power (NewtonDivision::Prepared), not the general division (below:
     // Burnikel-Ziegler / the kernel are faster)
+    // (AArch64 narrow cores: 64 - N1, 2026-12-04, of 96: 256 words 0.95, 1024 0.97, 4096 0.98)
+#if FULLINT_ARM64
+    static inline int PreparedFrom = Cpu::ArmNarrow() ? 64 : 96;
+#else
     static inline int PreparedFrom = 96;
+#endif
     // x64: from this many words a leaf (and a short ToString) by Knuth's fraction method - one
     // product by a cached reciprocal, then one-word multiplications (ToDecStringFrac.asm) instead
     // of a division by 10^19 per word per 19 digits
-    // (AArch64 narrow cores: 16 - at 8 words the division kernel is 0.88 of the fraction method
-    // there, its products by the cached reciprocal dearer on the slow multiplier)
+    // (AArch64 narrow cores: off - the paired-pass division kernel wins at every leaf size there,
+    // the products by the cached reciprocal dearer on the slow multiplier; N1, 2026-12-04)
 #if FULLINT_ARM64
-    static inline int FractionFrom = Cpu::ArmNarrow() ? 16 : 8;
+    static inline int FractionFrom = Cpu::ArmNarrow() ? 129 : 8;   // 129: above FractionMaxWords
 #else
     static inline int FractionFrom = 8;
 #endif
