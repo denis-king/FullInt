@@ -77,6 +77,7 @@ struct Tuning
     struct TuneOptions
     {
         bool Quick = false;                              // fewer candidates and rounds: a first look, noisier
+        bool LargeCheck = true;                          // the large sizes before / after at the end (see Tune)
         std::vector<std::string> Only;                   // the settings to tune (empty: all the tunable ones)
         std::function<void(const std::string&)> Log;    // the progress and the measurements, line by line
     };
@@ -85,6 +86,10 @@ struct Tuning
     // the order they depend on each other (Karatsuba before Toom-3 ...); a setting keeps its value
     // unless another one is clearly faster (by more than 1.5% over its sizes). Runs on the calling
     // thread for about a minute (Quick: about 15 s); pin it to one core and keep the machine quiet.
+    // Each setting is measured at sizes up to a few times its candidates; at the end (LargeCheck)
+    // products, divisions, ToString and Parse of 16384 and 65536 words (Quick: 16384) are timed with
+    // the old and the new values, interleaved, and where the new ones lose by more than 3% the
+    // changed settings are put back one by one, last first, each kept back if that wins 1.5% there.
     // Then Save writes the profile. Returns false (and the reason) only when the results with the
     // new values differ from the old ones (then the old values are restored).
     static bool Tune(const TuneOptions& options, std::string* error = nullptr);

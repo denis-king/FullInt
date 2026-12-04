@@ -147,6 +147,14 @@ showed the new values 6x slower. Compared within one state (old / new interleave
 cooling before each): 1.07 / 1.09 cool, 1.45 / 1.38 hot - no change. On a phone: interleave, cool
 down, and look at the reference's (GMP's) time too.
 
-**The tuner's window.** Each setting is measured up to 4x its candidates; sizes beyond that
-(65536-word divisions with Newton from 5800) are not, so a check of the large sizes before / after
-belongs at the end of a tuning run (to do).
+**The tuner's window, and the large sizes.** Each setting is measured up to 4x its candidates; sizes
+beyond that (65536-word divisions with Newton from 5800) were not. So at the end of a run (on by
+default, `LargeCheck`) products, a % b, a / b, ToString and Parse of 16384 and 65536 words (`--quick`:
+16384) are timed with the old values and the new, interleaved; where the new lose by more than 3%,
+the changed settings are put back one by one, the last tuned first, each kept back if that wins 1.5%
+on the cells that lost. The line `large sizes, new / old: ...` in the log shows the ratios.
+
+**Later additions** (repeated three times, checked on N1): .NET ARM64 wide cores - ToString in C#
+up to 8 words, Burnikel-Ziegler's quotient from 636, the NTT from 3584; the managed core -
+Burnikel-Ziegler's leaves from 24 words, Toom-6 from 364 (N1, the managed core, new / old: a / b 0.62
+at 128 words and 0.78 at 256, a % b 0.77 at 64, ToString 0.85-0.89 at 256-1024).

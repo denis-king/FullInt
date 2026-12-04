@@ -13,6 +13,14 @@ namespace FullNumerics
         /// <summary>Fewer candidates and rounds: a first look, noisier.</summary>
         public bool Quick { get; set; }
 
+        /// <summary>
+        /// At the end: products, divisions, ToString and Parse of 16384 and 65536 words (Quick: 16384)
+        /// with the old and the new values; where the new ones lose by more than 3%, the changed
+        /// settings are put back one by one, last first, each kept back if that wins 1.5% there.
+        /// Default: true.
+        /// </summary>
+        public bool LargeCheck { get; set; } = true;
+
         /// <summary>The settings to tune (null or empty: all the tunable ones; "fft" only when named).</summary>
         public IReadOnlyCollection<string>? Only { get; set; }
 
@@ -218,6 +226,8 @@ namespace FullNumerics
                 log($"{task.Name}: {current}{verdict}");
             }
 
+            if (options.LargeCheck) LargeSizes(tasks.Select(t => t.Name).ToList(), saved, quick, rounds, batchNs, log, Mul, n => Rem(n, 2), Quo, ToText, Parse);
+
             if (!Same(Compute(checkPairs), before))
             {
                 for (int i = 0; i < saved.Length; i++) _settings[i].RawValue = saved[i];
@@ -252,6 +262,83 @@ namespace FullNumerics
                 }
                 Thread.Sleep(300);
             }
+        }
+
+        // The large sizes, beyond the windows the settings were measured in: the old values against the
+        // new; where the new lose, the changed settings put back one by one (the last tuned first).
+        private static void LargeSizes(List<string> order, int[] saved, bool quick, int rounds, double batchNs, Action<string> log,
+            Func<int, Action> mul, Func<int, Action> rem, Func<int, Action> quo, Func<int, Action> toText, Func<int, Action> parse)
+        {
+            int[] tuned = _settings.Select(s => s.RawValue).ToArray();
+            if (tuned.SequenceEqual(saved)) return;
+            void Apply(int[] v) { for (int i = 0; i < v.Length; i++) _settings[i].RawValue = v[i]; }
+            var cells = new List<(string Name, Action Op)>();
+            foreach (int n in quick ? new[] { 16384 } : new[] { 16384, 65536 })
+            {
+                cells.Add(("mul " + n, mul(n)));
+                cells.Add(("a % b " + n, rem(n)));
+                cells.Add(("a / b " + n, quo(n)));
+                cells.Add(("ToString " + n, toText(n)));
+                cells.Add(("Parse " + n * 19, parse(n * 19)));
+            }
+            var iters = new long[cells.Count];
+            // the JIT: every cell under both configurations first, a pause
+            foreach (var config in new[] { saved, tuned })
+            {
+                Apply(config);
+                foreach (var cell in cells) { cell.Op(); cell.Op(); }
+            }
+            Thread.Sleep(300);
+            Apply(tuned);
+            for (int k = 0; k < cells.Count; k++) iters[k] = ItersFor(cells[k].Op, batchNs);
+
+            double[,] TimeOf(int[][] configs, List<int> which)
+            {
+                var t = new double[configs.Length, which.Count];
+                for (int k = 0; k < which.Count; k++)
+                {
+                    for (int c = 0; c < configs.Length; c++) t[c, k] = double.MaxValue;
+                    for (int round = 0; round < rounds; round++)
+                        for (int i = 0; i < configs.Length; i++)
+                        {
+                            int c = (i + round) % configs.Length;
+                            Apply(configs[c]);
+                            t[c, k] = Math.Min(t[c, k], BatchNs(cells[which[k]].Op, iters[which[k]]));
+                        }
+                }
+                return t;
+            }
+
+            var all = Enumerable.Range(0, cells.Count).ToList();
+            var first = TimeOf(new[] { saved, tuned }, all);
+            var lost = new List<int>();
+            var line = new System.Text.StringBuilder("large sizes, new / old:");
+            for (int k = 0; k < all.Count; k++)
+            {
+                double r = first[1, k] / first[0, k];
+                line.Append(string.Format(CultureInfo.InvariantCulture, " {0} {1:F3};", cells[k].Name, r));
+                if (r > 1.03) lost.Add(k);
+            }
+            log(line.ToString());
+            for (int i = order.Count - 1; i >= 0 && lost.Count > 0; i--)
+            {
+                int idx = Array.FindIndex(_settings, s => s.Name == order[i]);
+                if (idx < 0 || tuned[idx] == saved[idx]) continue;
+                int[] back = (int[])tuned.Clone();
+                back[idx] = saved[idx];
+                var p = TimeOf(new[] { tuned, back }, lost);
+                double sum = 0;
+                for (int k = 0; k < lost.Count; k++) sum += Math.Log(p[1, k] / p[0, k]);
+                double g = Math.Exp(sum / lost.Count);
+                bool keep = g * Margin < 1;
+                log(string.Format(CultureInfo.InvariantCulture, "{0} put back to {1}: {2:F3} of the time there{3}", order[i], saved[idx], g, keep ? " - kept back" : ""));
+                if (!keep) continue;
+                tuned = back;
+                var again = TimeOf(new[] { saved, tuned }, lost);
+                lost = lost.Where((k, j) => again[1, j] / again[0, j] > 1.03).ToList();
+            }
+            if (lost.Count > 0) log("large sizes still slower: " + string.Join(", ", lost.Select(k => cells[k].Name)));
+            Apply(tuned);
         }
 
         // time[c, k]: the setting at values[c], ops[k]; each a batch of >= batchNs, the minimum over

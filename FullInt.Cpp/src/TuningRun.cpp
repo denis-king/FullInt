@@ -334,6 +334,87 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         log(std::string(task.name) + ": " + std::to_string(current) + verdict);
     }
 
+    // the large sizes, beyond the windows above: the old values against the new
+    if (options.LargeCheck)
+    {
+        auto values = [&] { std::vector<int> v; for (const auto& s : Settings()) v.push_back(*s.Value); return v; };
+        auto apply = [&](const std::vector<int>& v) { size_t i = 0; for (const auto& s : Settings()) *s.Value = v[i++]; };
+        std::vector<int> tuned = values();
+        if (tuned != saved)
+        {
+            struct Cell { std::string name; Op op; long long iters = 1; };
+            std::vector<Cell> cells;
+            for (int n : quick ? std::vector<int>{ 16384 } : std::vector<int>{ 16384, 65536 })
+            {
+                cells.push_back({ "mul " + std::to_string(n), mul(n) });
+                cells.push_back({ "a % b " + std::to_string(n), rem(n, 2) });
+                cells.push_back({ "a / b " + std::to_string(n), quo(n) });
+                cells.push_back({ "ToString " + std::to_string(n), toString(n) });
+                cells.push_back({ "Parse " + std::to_string(n * 19), parse(n * 19) });
+            }
+            // time[c][k] of the configurations c over the cells k, interleaved
+            auto timeOf = [&](const std::vector<std::vector<int>>& configs, const std::vector<size_t>& which) {
+                std::vector<std::vector<double>> t(configs.size(), std::vector<double>(which.size(), 1e300));
+                for (size_t k = 0; k < which.size(); k++)
+                    for (int round = 0; round < rounds; round++)
+                        for (size_t i = 0; i < configs.size(); i++)
+                        {
+                            size_t c = (i + (size_t)round) % configs.size();
+                            apply(configs[c]);
+                            t[c][k] = std::min(t[c][k], BatchNs(cells[which[k]].op, cells[which[k]].iters));
+                        }
+                return t;
+            };
+            std::vector<size_t> all(cells.size());
+            for (size_t k = 0; k < all.size(); k++) { all[k] = k; cells[k].iters = ItersFor(cells[k].op, batchNs); }
+            auto t = timeOf({ saved, tuned }, all);
+            std::vector<size_t> lost;
+            std::string line = "large sizes, new / old:";
+            for (size_t k = 0; k < all.size(); k++)
+            {
+                double r = t[1][k] / t[0][k];
+                line += " " + cells[k].name + Format(" %.3f;", r);
+                if (r > 1.03) lost.push_back(k);
+            }
+            log(line);
+            // put back the changed settings one by one, the last tuned first
+            for (size_t i = tasks.size(); i-- > 0 && !lost.empty();)
+            {
+                size_t idx = 0;
+                for (const auto& s : Settings())
+                {
+                    if (std::string_view(s.Name) == tasks[i].name) break;
+                    idx++;
+                }
+                if (idx >= tuned.size() || tuned[idx] == saved[idx]) continue;
+                std::vector<int> back = tuned;
+                back[idx] = saved[idx];
+                auto p = timeOf({ tuned, back }, lost);
+                double sum = 0;
+                for (size_t k = 0; k < lost.size(); k++) sum += std::log(p[1][k] / p[0][k]);
+                double g = std::exp(sum / (double)lost.size());
+                bool keep = g * Margin < 1;
+                log(std::string(tasks[i].name) + Format(" put back to %.0f: %.3f of the time there", saved[idx], g) + (keep ? " - kept back" : ""));
+                if (keep)
+                {
+                    tuned = back;
+                    auto again = timeOf({ saved, tuned }, lost);
+                    std::vector<size_t> still;
+                    for (size_t k = 0; k < lost.size(); k++)
+                        if (again[1][k] / again[0][k] > 1.03) still.push_back(lost[k]);
+                    lost = still;
+                }
+            }
+            if (!lost.empty())
+            {
+                line = "large sizes still slower:";
+                for (size_t k : lost) line += " " + cells[k].name;
+                log(line);
+            }
+            apply(tuned);
+        }
+    }
+
     if (!(Compute(checkPairs) == before))
     {
         size_t i = 0;
