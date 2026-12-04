@@ -13,7 +13,8 @@ namespace FullNumerics
         /// ToDecString. 32 with <see cref="PreparedFrom"/> 128 (`FullInt.Benchmarks decprep`, x64,
         /// Zen 3): 0.95 of 48 without the prepared division over 64..4096 words.
         /// </summary>
-        public static int ToStringThreshold { get; set; } = 32;
+        // ARM64 narrow cores: 11 (TryTune on N1, twice: 8-11, 0.93-0.95 of 32).
+        public static int ToStringThreshold { get; set; } = ArmCpu.Narrow ? 11 : 32;
 
         /// <summary>Text above this many digits is parsed by halves; below, by the core's FromDecString.</summary>
         public static int ParseThreshold { get; set; } = 48 * 19;

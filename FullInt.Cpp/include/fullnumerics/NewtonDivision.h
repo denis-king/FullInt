@@ -21,14 +21,15 @@ struct NewtonDivision
 #if FULLINT_X64
     static inline int Threshold = 2048;
     static inline int LongQuotientThreshold = 2048;
-    static inline int CyclicFrom = 2048;
+    // fullint_tune: 724 (Zen 3 512-724 in 4 runs, 0.96-0.98 of 2048; EPYC 7763, Xeon 8573C 724)
+    static inline int CyclicFrom = 724;
 #elif FULLINT_ARM64
     // AArch64: a narrow-multiplier core (Cpu::ArmNarrow, the NTT from 1024 there): from 2048, as
     // on x64 (Neoverse-N1, of Burnikel–Ziegler: a / b 0.79 at 4096 words, a % b 0.82; from 1024
     // 1.12 / 1.17 at 1024). A wide one (Cortex-X1, the NTT from 4096): Burnikel–Ziegler up to 16384.
     static inline int Threshold = Cpu::ArmNarrow() ? 2048 : 16384;
     static inline int LongQuotientThreshold = Cpu::ArmNarrow() ? 2048 : 8192;
-    static inline int CyclicFrom = Cpu::ArmNarrow() ? 2048 : 4096;
+    static inline int CyclicFrom = Cpu::ArmNarrow() ? 724 : 4096;   // narrow: fullint_tune on N1, twice, 0.98 of 2048
 #elif FULLINT_ARM32
     // ARMv7 with NEON (the NTT from 1024): from 2048 (Neoverse-N1 in AArch32, of GMP's time at
     // 4096 words: a / b 0.77, Burnikel–Ziegler 1.06; a % b 0.77 / 0.95; from 1024: 1024 words
@@ -40,7 +41,9 @@ struct NewtonDivision
     // x86: with the NTT (AVX2) Newton pays off from 1024 words (C#, x86: a % b 0.78 of
     // Burnikel–Ziegler, a / b 0.70); without it from 16384
     static inline int Threshold = (Cpu::Detect() & Cpu::Avx2) ? 1024 : 16384;
-    static inline int LongQuotientThreshold = (Cpu::Detect() & Cpu::Avx2) ? 1024 : 8192;
+    // (with AVX2 a long quotient from 364 divisor words: fullint_tune on Zen 3, twice, 0.92 of 1024;
+    // Xeon 8573C 256-364)
+    static inline int LongQuotientThreshold = (Cpu::Detect() & Cpu::Avx2) ? 364 : 8192;
     static inline int CyclicFrom = (Cpu::Detect() & Cpu::Avx2) ? 1024 : 4096;
 #endif
 

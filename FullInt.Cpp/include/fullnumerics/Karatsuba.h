@@ -141,7 +141,11 @@ struct Karatsuba
     // Squares (a·a, the same words twice) below this many words go to FullIntCore::Sqr (SqrAdx.asm),
     // from it a Karatsuba square level (C#: Karatsuba.SqrThreshold). A Multiply with an explicit
     // Karatsuba threshold other than Threshold (tests, tuning) uses that one for squares too.
-#if FULLINT_WORD64
+#if FULLINT_ARM64
+    // a narrow-multiplier core (Cpu::ArmNarrow): 24 - fullint_tune on Neoverse-N1, twice, 0.82 of
+    // the time of 96 over 24..384-word squares (docs/TUNING.md)
+    static inline int SqrThreshold = Cpu::ArmNarrow() ? 24 : 96;
+#elif FULLINT_WORD64
     // 96 with the 8-way SqrAdx.asm (64..832 words of GMP's squares: mean 1.075, with 64 1.12)
     static inline int SqrThreshold = 96;
 #else
@@ -178,7 +182,11 @@ struct Karatsuba
     // full, the two cross terms of the rest short again; the MulLoAdx.asm kernel below
     // MulLoThreshold words, the full product without BMI2 + ADX)
     static void MultiplyLow(CSpan a, CSpan b, Span r);
+#if FULLINT_ARM64
+    static inline int MulLoThreshold = Cpu::ArmNarrow() ? 36 : 96;   // narrow: fullint_tune on N1, twice, 0.95 of 96
+#else
     static inline int MulLoThreshold = 96;
+#endif
 
 private:
     // the thresholds of one Multiply call, passed down the recursion

@@ -9,7 +9,9 @@ namespace FullNumerics
         /// MultLow (MulLoAdx.asm on x64 with BMI2 + ADX). C++ x64 (Zen 3), of the full product:
         /// 0.72-0.83 at 64-256 words, 0.80-0.92 at 512-2048.
         /// </summary>
-        public static int MulLoThreshold { get; set; } = 96;
+        // ARM64: 24 (TryTune, twice each: Neoverse-N1 0.76 of 96, GitHub's Neoverse-N2 24 as well).
+        public static int MulLoThreshold { get; set; } =
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? 24 : 96;
 
         /// <summary>
         /// r = a·b mod β^n, n = r.Length (the low half of the product). Mulders' recursion:

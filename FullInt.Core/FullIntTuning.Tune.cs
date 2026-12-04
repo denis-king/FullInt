@@ -61,7 +61,7 @@ namespace FullNumerics
         public static bool TryTune(FullIntTuneOptions? options, out string? error)
         {
             options ??= new FullIntTuneOptions();
-            ApplyEnvironment();
+            ApplyStartup();
             Action<string> log = options.Log ?? (_ => { });
             bool quick = options.Quick;
             double batchNs = quick ? 0.7e6 : 2e6;

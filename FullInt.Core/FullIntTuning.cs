@@ -45,12 +45,16 @@ namespace FullNumerics
         /// <summary>The current value. Setting it outside [Min, Max] throws.</summary>
         public int Value
         {
-            get => _get();
+            get
+            {
+                FullIntTuning.ApplyStartup();
+                return _get();
+            }
             set
             {
                 if (value < Min || value > Max)
                     throw new ArgumentOutOfRangeException(nameof(value), value, $"{Name}: {Min}..{Max}");
-                FullIntTuning.ApplyEnvironment();
+                FullIntTuning.ApplyStartup();
                 _set(value);
             }
         }
@@ -151,7 +155,7 @@ namespace FullNumerics
         {
             get
             {
-                ApplyEnvironment();
+                ApplyStartup();
                 return _environmentError;
             }
         }
@@ -175,7 +179,7 @@ namespace FullNumerics
         /// <summary>The same as <see cref="TryLoad"/>, from the profile's text.</summary>
         public static bool TryLoadText(string text, out string? error)
         {
-            ApplyEnvironment();
+            ApplyStartup();
             if (!TryParse(text, out var parsed, out error)) return false;
             if (!SameCpu(parsed.Cpu, out error)) return false;
             // check everything first: nothing changes unless all of it applies
@@ -266,20 +270,45 @@ namespace FullNumerics
         }
 
         /// <summary>
-        /// FULLINT_PROFILE, once: before the first operation (FullIntEngine), or before the first
-        /// change through this class, so that an explicit change made later wins over it.
+        /// Once, before the first operation (FullIntEngine) or the first use of a setting through
+        /// this class (so that an explicit change made later wins): the managed core's defaults
+        /// when it is the core in use, then FULLINT_PROFILE.
         /// </summary>
-        internal static void ApplyEnvironment()
+        internal static void ApplyStartup()
         {
             if (_environmentApplied) return;
             lock (_environmentLock)
             {
                 if (_environmentApplied) return;
                 _environmentApplied = true;   // first: TryLoad below comes back here
+                if (FullIntEngine.Core is FullIntCoreManaged && Environment.Is64BitProcess) ApplyManagedDefaults();
                 string? path = Environment.GetEnvironmentVariable("FULLINT_PROFILE");
                 if (!string.IsNullOrEmpty(path) && !TryLoad(path!, out string? error))
                     _environmentError = path + ": " + error;
             }
+        }
+
+        /// <summary>
+        /// The managed core (macOS, Windows ARM64, iOS, Android, ... - no native library) calls no
+        /// native kernel: its basecases cost no call overhead, and the splitting algorithms pay off
+        /// much earlier than the native core's thresholds assume. FullIntTuning.TryTune with
+        /// FULLINT_FORCE_MANAGED=1, twice each, on quiet machines - Zen 3 (x64) and Neoverse-N1
+        /// (ARM64) - and on GitHub's runners (Apple M1, Windows ARM64, Intel Mac), of the native
+        /// defaults: squares 0.74-0.79, short products 0.78-0.82, Karatsuba 0.87 (x64: from 32;
+        /// ARM64 wide cores: 16), a / b by Burnikel-Ziegler's quotient from 56-80 words 0.81-0.88,
+        /// the fraction leaves to 24-48 words 0.83-0.97, Newton (no NTT here) from 5796 0.96-0.98,
+        /// ToString's halves from 16 words on ARM64 (11-16) 0.97.
+        /// </summary>
+        private static void ApplyManagedDefaults()
+        {
+            bool arm64 = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+            Karatsuba.Threshold = arm64 && !ArmCpu.Narrow ? 16 : 32;
+            Karatsuba.SqrThreshold = 24;
+            Karatsuba.MulLoThreshold = 24;
+            BurnikelZiegler.QuotientFrom = 64;
+            NewtonDivision.Threshold = 5796;
+            DecimalConversion.FractionFrom = 32;
+            if (arm64) DecimalConversion.ToStringThreshold = 16;
         }
 
         private static string SectionText()

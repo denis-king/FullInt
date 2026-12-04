@@ -30,7 +30,8 @@ namespace FullNumerics
         /// basecase. GMP uses ~30; ours is higher because the column asm is fast for its size
         /// and each core call from C# still costs ~10-15 ns.
         /// </summary>
-        public static int Threshold { get; set; } = !Environment.Is64BitProcess ? 32 : ArmCpu.Narrow ? 32 : 64;
+        // ARM64 narrow cores (Neoverse-N1): 16 - FullIntTuning.TryTune, twice, 0.95 of 32.
+        public static int Threshold { get; set; } = !Environment.Is64BitProcess ? 32 : ArmCpu.Narrow ? 16 : 64;
 
         // AArch64 with a narrow multiplier (ArmCpu; `kara` on a Neoverse-N1, the AArch64 kernels
         // through the .so, 2026-11-25): of the basecase with 64 / 32: 48 words 0.98 / 0.77, 64 0.78 /
@@ -134,7 +135,8 @@ namespace FullNumerics
         /// A Multiply call with an explicit Karatsuba threshold other than <see cref="Threshold"/>
         /// (tests, tuning) uses that one for squares too.
         /// </summary>
-        public static int SqrThreshold { get; set; } = Environment.Is64BitProcess ? 96 : 48;
+        // ARM64 narrow cores: 36 (TryTune on N1, twice, 0.90 of 96).
+        public static int SqrThreshold { get; set; } = Environment.Is64BitProcess ? (ArmCpu.Narrow ? 36 : 96) : 48;
 
         // r = a · b, r.Length == a.Length + b.Length. The scratch is dirty on entry: everything
         // taken from it is fully written before it is read.

@@ -54,13 +54,20 @@ struct DecimalConversion
     // AArch64 narrow-multiplier cores (Cpu::ArmNarrow; Neoverse-N1, --set tostring=): 24 -
     // 0.92-0.96 of 48 at 32-1024 words.
 #if FULLINT_ARM64
-    static inline int ToStringThreshold = Cpu::ArmNarrow() ? 24 : 48;
+    static inline int ToStringThreshold = Cpu::ArmNarrow() ? 12 : 48;   // narrow: fullint_tune on N1, twice, 12 0.95 of 24
 #elif FULLINT_WORD64
     static inline int ToStringThreshold = 48;
 #else
     static inline int ToStringThreshold = 24;
 #endif
-    static inline int ParseThreshold = 48 * 19;    // digits; below: the FromDecString kernel
+    // digits; below: the FromDecString kernel. x64: 456 - fullint_tune on Zen 3 (4 runs, 0.93-0.97
+    // of 912), Xeon 6975P, Xeon 8573C, EPYC 7763 (GitHub's runners: 228-456); fullint_bench_api on
+    // Zen 3, of 912: Parse 0.95-0.98 from 16 words. Elsewhere 912 (ARM64: N1 and M1 kept it).
+#if FULLINT_X64
+    static inline int ParseThreshold = 24 * 19;
+#else
+    static inline int ParseThreshold = 48 * 19;
+#endif
     // ToString divides by the powers P_k from this many words of P_k through a reciprocal
     // computed once per power (NewtonDivision::Prepared), not the general division (below:
     // Burnikel-Ziegler / the kernel are faster)
