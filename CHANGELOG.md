@@ -15,6 +15,10 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   `FullIntSetting`, `FullIntTuneOptions`; `FullInt.Benchmarks tune`.
 - **C++:** `fullnumerics::Tuning` (`<fullnumerics/Tuning.h>`: `Settings`, `Get`, `Set`, `CpuId`,
   `Load`, `Save`, `Tune`); the tool `fullint_tune`.
+- **Changed - built-in thresholds from the tuner's profiles** (docs/TUNING.md): on ARM64
+  (Neoverse-N1) .NET ToString 0.89-0.92 of the time, products 0.95; C++ ToString 0.93-0.96; the
+  .NET managed core (macOS, Windows ARM64, iOS, Android) gets its own set: a / b 0.70-0.73, a % b
+  0.65 at 4096 words. x64: Parse (C++) and the cyclic products inside Newton division.
 
 ## 1.0.0-preview.1
 

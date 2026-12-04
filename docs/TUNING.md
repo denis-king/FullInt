@@ -109,3 +109,30 @@ kept most of them:
   Parse 0.95-0.98 of the time from 16 words, `a / b` 0.93 at 4096 words and 0.97 at 256.
 - **.NET 8:** `bzquotient` 224 → 448, `cyclic` 2048 → 512, `parse` 912 → 324; in `cross` Parse at
   64-128 words 0.92-0.94, `a % b` at 256 words 0.82, the rest within that benchmark's noise (±5%).
+
+## The built-in values from the profiles (2026-12-04)
+
+Taken into the built-in defaults only what repeated: twice on a quiet machine (Zen 3; Neoverse-N1
+in the cloud, one core) or across machines (GitHub's runners: Xeon 6975P, Xeon 8573C, EPYC 7763,
+Neoverse-N2, Apple M1, Intel Mac). The machine running the tuner was not always idle, so a change of
+1-2% seen on one machine stayed out.
+
+| | Changed |
+|---|---|
+| C++ x64 | `parse` 912 → 456, `cyclic` 2048 → 724 |
+| C++ x86 (AVX2) | `newtonlong` 1024 → 364 |
+| C++ ARM64 narrow (N1) | `sqr` 96 → 24, `mullo` 96 → 36, `tostring` 24 → 12, `cyclic` 2048 → 724 |
+| .NET x64 | `cyclic` 2048 → 1024 |
+| .NET ARM64 | `mullo` 96 → 24; narrow cores also `kara` 32 → 16, `sqr` 96 → 36, `tostring` 32 → 11, `newtonlong` 2048 → 1024, `cyclic` 2048 → 724 |
+| .NET managed core (its own set, new) | `kara` 32 (ARM64 wide 16), `sqr` 24, `mullo` 24, `bzquotient` 64, `newton` 5796, `fraction` 32, `tostring` 16 on ARM64 |
+
+Checked on Neoverse-N1 (one core of the cloud machine): the old defaults given as a profile against
+the new built-in ones, two interleaved runs each, the minimum; time new / old:
+- **C++** (`fullint_bench_api`): ToString 0.93-0.96 at 32-1024 words; the rest 0.99-1.02 (noise).
+- **.NET, native core** (`cross`): ToString 0.89-0.92 at 64-1024 words, products 0.95-0.96 at
+  32-256, Parse 0.94-0.97 at 128-4096, a / b and a % b 0.96-0.98 from 256.
+- **.NET, managed core** (`FULLINT_FORCE_MANAGED=1`): a / b 0.70 at 64-128 words and 0.73 at 4096,
+  a % b 0.65 at 4096, ToString 0.87-0.94 at 64-1024; products unchanged.
+
+Still to do: the wide ARM64 cores (Cortex-X1 on the phone, with N2 and M1 from the runners: Newton
+from ~4096-5800 words instead of 16384).
