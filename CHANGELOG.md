@@ -25,7 +25,7 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   words, a % b 0.88-0.95 (N1 and Cortex-X1). .NET and C++ alike.
 - **Changed - C++ products:** the Karatsuba level adds its middle in place (5m words of passes,
   not 6m); on Neoverse-N1 Toom-4 from 128 words: products 0.96 of the time at 128 words, 0.98 at
-  16-64 and 256; x64 0.98.
+  16-64 and 256, Toom-6 from 256 (320-384 words 0.93-0.96); x64 0.98.
 
 ## 1.0.0-preview.1
 
