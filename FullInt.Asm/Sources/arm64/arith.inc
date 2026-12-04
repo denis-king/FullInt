@@ -180,6 +180,17 @@
     ldp x19, x20, [sp], #48
 .endm
 
+// the long division's four-word pass (Div.s): after SAVE_X19_X24, before RESTORE_X19_X24
+.macro SAVE_X25_X28
+    stp x25, x26, [sp, #-32]!
+    stp x27, x28, [sp, #16]
+.endm
+
+.macro RESTORE_X25_X28
+    ldp x27, x28, [sp, #16]
+    ldp x25, x26, [sp], #32
+.endm
+
 // q = floor((u1 : u0) / d) for a normalized d (top bit set) and u1 < d, without a 128 / 64
 // division instruction (AArch64 has udiv 64 / 64 only): long division in 32-bit digits (Knuth D
 // with two digits of the quotient, each estimated by udiv from the divisor's top half and

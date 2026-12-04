@@ -73,7 +73,7 @@ END Fullint64Div2longWIN_recip
 //
 //  Registers (all the long divisions): x1 B, x2 Q (moving up), x4 steps left, x5 n = lenB,
 //  x6 W (its top word), x7 d1, x8 d0, x9 v, x10 sh, x11 = -sh, x12 the mask, x13-x17 and
-//  x19-x24 scratch (x19-x24 saved at the entry). x0 / x3 the kernel's own (A, R).
+//  x19-x28 scratch (saved at the entry; x25-x28 the four-word pass). x0 / x3 the kernel's own (A, R).
 // =============================================================================
 
 // d1, d0, v, sh / -sh / mask from B (x1, n = x5 >= 2)
@@ -161,16 +161,15 @@ END Fullint64Div2longWIN_recip
     add x20, x20, #8                    // past W's word against B's lowest one
     mov x21, xzr                        // the carry (the amount owed to the next word up)
     tbz x24, #0, 37f                    // W -= q^·B from the low end: an odd word first,
-    ldr x13, [x19, #-8]!                // then two a step
+    ldr x13, [x19, #-8]!                // then two, then four a step
     ldr x15, [x20, #-8]!
     mul x16, x13, x14
     umulh x21, x13, x14
     subs x15, x15, x16
     cinc x21, x21, lo                   // + the borrow
     str x15, [x20]
-37: lsr x24, x24, #1
-    cbz x24, 39f
-38: ldp x15, x13, [x19, #-16]!          // b1, b0 (b0 the lower)
+37: tbz x24, #1, 40f
+    ldp x15, x13, [x19, #-16]!          // b1, b0 (b0 the lower)
     mul x16, x13, x14
     umulh x22, x13, x14
     mul x17, x15, x14
@@ -183,6 +182,37 @@ END Fullint64Div2longWIN_recip
     sbcs x15, x15, x22                  // from step to step (h1 + both borrows < β: the
     cinc x21, x23, lo                   // step's q^·b + carry < β^3)
     stp x15, x13, [x20]
+40: lsr x24, x24, #2
+    cbz x24, 39f
+    // four words a step (as the product rows: the slow multiplier's throughput, not the loop,
+    // the limit): b3..b0 in x17 x16 x15 x13 (b0 the lowest), their high halves in place;
+    // the low halves x22 x23 x25 x26; W's words come in pairs (x27 x28) and leave subtracted
+    // in the low halves' registers. Chains as the pair's: the low halves first, then the carry
+    // and the high halves (h3 + both borrows < β: q^·b + carry < β^5).
+38: ldp x15, x13, [x19, #-16]!          // b1, b0
+    ldp x17, x16, [x19, #-16]!          // b3, b2
+    mul x22, x13, x14
+    mul x23, x15, x14
+    mul x25, x16, x14
+    mul x26, x17, x14
+    umulh x13, x13, x14                 // h0
+    umulh x15, x15, x14                 // h1
+    umulh x16, x16, x14                 // h2
+    umulh x17, x17, x14                 // h3
+    ldp x27, x28, [x20, #-16]!          // w1, w0
+    subs x22, x28, x22
+    sbcs x23, x27, x23
+    ldp x27, x28, [x20, #-16]!          // w3, w2
+    sbcs x25, x28, x25
+    sbcs x26, x27, x26
+    cinc x17, x17, lo
+    subs x22, x22, x21
+    sbcs x23, x23, x13
+    sbcs x25, x25, x15
+    sbcs x26, x26, x16
+    cinc x21, x17, lo
+    stp x26, x25, [x20]                 // w3, w2
+    stp x23, x22, [x20, #16]            // w1, w0
     sub x24, x24, #1
     cbnz x24, 38b
 39: ldr x23, [x6]
@@ -255,6 +285,7 @@ ENTRY Fullint64DivWin
     add x3, x3, #16
     b fullint_arm64_div2long
 23: SAVE_X19_X24
+    SAVE_X25_X28
     DIV_SETUP
     add x6, x3, #8                      // W = R[1 .. n + 1] = [0, A[0 .. n-1]]
     add x13, x3, #16
@@ -277,7 +308,8 @@ ENTRY Fullint64DivWin
     ldr x15, [x0], #8
     str x15, [x13]
     b 25b
-27: RESTORE_X19_X24
+27: RESTORE_X25_X28
+    RESTORE_X19_X24
     mov x0, xzr
     ret
 END Fullint64DivWin
@@ -299,6 +331,7 @@ END Fullint64DivWin
     sxtw x4, w4
     sxtw x5, w5
     SAVE_X19_X24
+    SAVE_X25_X28
     mov x13, x6                         // U = [0, A (, 0)]
     str xzr, [x13], #8
     mov x14, x4
@@ -319,7 +352,8 @@ END Fullint64DivWin
     b.ne 31b
 .if \appr
     mov x0, xzr                         // 0: Q' within 1
-34: RESTORE_X19_X24
+34: RESTORE_X25_X28
+    RESTORE_X19_X24
     ret
 35: mov x13, #-1                        // saturated: the rest of Q' (this word on) β - 1
 36: str x13, [x2], #8
@@ -333,6 +367,7 @@ END Fullint64DivWin
     str x15, [x3], #8
     subs x5, x5, #1
     b.ne 32b
+    RESTORE_X25_X28
     RESTORE_X19_X24
     mov x0, xzr
     ret
