@@ -26,10 +26,13 @@ struct NewtonDivision
 #elif FULLINT_ARM64
     // AArch64: a narrow-multiplier core (Cpu::ArmNarrow, the NTT from 1024 there): from 2048, as
     // on x64 (Neoverse-N1, of Burnikel–Ziegler: a / b 0.79 at 4096 words, a % b 0.82; from 1024
-    // 1.12 / 1.17 at 1024). A wide one (Cortex-X1, the NTT from 4096): Burnikel–Ziegler up to 16384.
-    static inline int Threshold = Cpu::ArmNarrow() ? 2048 : 16384;
-    static inline int LongQuotientThreshold = Cpu::ArmNarrow() ? 2048 : 8192;
-    static inline int CyclicFrom = Cpu::ArmNarrow() ? 724 : 4096;   // narrow: fullint_tune on N1, twice, 0.98 of 2048
+    // 1.12 / 1.17 at 1024). A wide one (the NTT from 4096): from 5800, a long quotient from 2900 -
+    // fullint_tune, twice each, on Cortex-X1 (0.87-0.91 of 16384), Neoverse-N2 and Apple M1 (GitHub's
+    // runners); the .NET tuner moved its 2048 up to the same 5796 on N2.
+    static inline int Threshold = Cpu::ArmNarrow() ? 2048 : 5800;
+    static inline int LongQuotientThreshold = Cpu::ArmNarrow() ? 2048 : 2900;
+    // narrow: fullint_tune on N1, twice, 0.98 of 2048; wide: X1 1452 twice (0.97-0.98 of 4096), M1 1024-1452
+    static inline int CyclicFrom = Cpu::ArmNarrow() ? 724 : 1452;
 #elif FULLINT_ARM32
     // ARMv7 with NEON (the NTT from 1024): from 2048 (Neoverse-N1 in AArch32, of GMP's time at
     // 4096 words: a / b 0.77, Burnikel–Ziegler 1.06; a % b 0.77 / 0.95; from 1024: 1024 words

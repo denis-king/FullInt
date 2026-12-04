@@ -44,7 +44,9 @@ namespace FullNumerics
         /// quotients alone) 1024 0.95, 2048 0.88, 4096 0.70, 16384 0.60; x86 with the NTT % 1024
         /// 0.78, 4096 0.59, 32768 0.47; / 1024 0.70, 4096 0.51, 32768 0.43.
         /// </summary>
-        public static int Threshold { get; set; } = Environment.Is64BitProcess ? 2048 : X86Ntt ? 1024 : Arm32Ntt ? 2048 : 16384;
+        // ARM64 wide cores: 5800 (TryTune on Neoverse-N2 5796 twice; C++: X1, N2, M1 all at 5800)
+        public static int Threshold { get; set; } = !Environment.Is64BitProcess ? (X86Ntt ? 1024 : Arm32Ntt ? 2048 : 16384)
+            : System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64 && !ArmCpu.Narrow ? 5800 : 2048;
 
         /// <summary>
         /// Same, when the quotient is at least twice the divisor (the reciprocal serves several

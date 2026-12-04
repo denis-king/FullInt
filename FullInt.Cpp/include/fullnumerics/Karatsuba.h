@@ -143,8 +143,9 @@ struct Karatsuba
     // Karatsuba threshold other than Threshold (tests, tuning) uses that one for squares too.
 #if FULLINT_ARM64
     // a narrow-multiplier core (Cpu::ArmNarrow): 24 - fullint_tune on Neoverse-N1, twice, 0.82 of
-    // the time of 96 over 24..384-word squares (docs/TUNING.md)
-    static inline int SqrThreshold = Cpu::ArmNarrow() ? 24 : 96;
+    // the time of 96 over 24..384-word squares (docs/TUNING.md); a wide one 48 (Cortex-X1 48-68,
+    // 0.96-0.98; Neoverse-N2 48 twice)
+    static inline int SqrThreshold = Cpu::ArmNarrow() ? 24 : 48;
 #elif FULLINT_WORD64
     // 96 with the 8-way SqrAdx.asm (64..832 words of GMP's squares: mean 1.075, with 64 1.12)
     static inline int SqrThreshold = 96;
