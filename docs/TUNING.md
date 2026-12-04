@@ -134,5 +134,19 @@ the new built-in ones, two interleaved runs each, the minimum; time new / old:
 - **.NET, managed core** (`FULLINT_FORCE_MANAGED=1`): a / b 0.70 at 64-128 words and 0.73 at 4096,
   a % b 0.65 at 4096, ToString 0.87-0.94 at 64-1024; products unchanged.
 
-Still to do: the wide ARM64 cores (Cortex-X1 on the phone, with N2 and M1 from the runners: Newton
-from ~4096-5800 words instead of 16384).
+**The wide ARM64 cores** (fullint_tune twice each on Cortex-X1 - the phone's cpu7 - and on
+GitHub's Neoverse-N2 and Apple M1): C++ Newton from 5800 words (16384), a long quotient from 2900
+(8192), the cyclic products from 1452 (4096), squares' Karatsuba from 48 (96); .NET Newton from
+5800 (2048: the .NET tuner moved it up to 5796 on N2 while the C++ one moved 16384 down to 5800 on
+all three). Checked on X1, the old values as a profile, `fullint_bench_api` (FullInt / GMP in the
+same run, new / old): ToString 0.96-0.97 at 4096-16384 words, the rest within ±2%.
+
+**A phone throttles in steps.** On X1 the same 65536-word division took GMP ~100 ms or ~330 ms,
+depending on the state; the minimum over runs then compared a cool old run with a hot new one and
+showed the new values 6x slower. Compared within one state (old / new interleaved, a minute of
+cooling before each): 1.07 / 1.09 cool, 1.45 / 1.38 hot - no change. On a phone: interleave, cool
+down, and look at the reference's (GMP's) time too.
+
+**The tuner's window.** Each setting is measured up to 4x its candidates; sizes beyond that
+(65536-word divisions with Newton from 5800) are not, so a check of the large sizes before / after
+belongs at the end of a tuning run (to do).
