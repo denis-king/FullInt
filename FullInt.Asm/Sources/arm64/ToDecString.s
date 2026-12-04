@@ -40,39 +40,69 @@
     add \x, \x, #1
 .endm
 
-// r (< 10^19) as H = r / 10^10 and L = r mod 10^10, 19 digits: L's ten end one byte before p,
-// H's nine before them (p moved down 19); inv10 the reciprocal of 10; hw / lw: h / l as w registers
-.macro DIGITS19 r, p, inv10, h, l, ph, t, k, hw, lw
-    lsr \h, \r, #10                     // r / 10^10 = ((r >> 10) · ceil(2^78 / 5^10)) >> 78
-    movz \k, #0xF6EB
-    movk \k, #0x675E, lsl #16
-    movk \k, #0xF37F, lsl #32
-    movk \k, #0x6D, lsl #48
-    umulh \h, \h, \k
-    lsr \h, \h, #14
-    movz \k, #0xE400
-    movk \k, #0x540B, lsl #16
-    movk \k, #0x2, lsl #32              // 10^10
-    msub \l, \h, \k, \r                 // L
-    sub \ph, \p, #10
-    mov \k, #10
-    .rept 9
-    umulh \t, \l, \inv10                // L: two chains of digits, independent
-    lsr \t, \t, #3
-    msub \l, \t, \k, \l
-    add \l, \l, #0x30
-    strb \lw, [\p, #-1]!
-    mov \l, \t
-    umulh \t, \h, \inv10                // H
-    lsr \t, \t, #3
-    msub \h, \t, \k, \h
-    add \h, \h, #0x30
-    strb \hw, [\ph, #-1]!
-    mov \h, \t
-    .endr
-    add \l, \l, #0x30                   // L's top digit
-    strb \lw, [\p, #-1]!
-    mov \p, \ph
+// r (< 10^19) as 19 digits ending one byte before p (p moved down 19). Four independent chains
+// of 4-5 digits, two digits a step from a table of the pairs "00".."99" (fullint_arm64_digits2):
+//   H = r / 10^10 (9 digits), L = r mod 10^10; H and L each split by 10^5:
+//   L mod 10^5 -> p-5 .. p-1, L / 10^5 -> p-10 .. p-6, H mod 10^5 -> p-15 .. p-11, H / 10^5 (4) -> p-19 .. p-16.
+//   x / 10^10 = ((x >> 10) · ceil(2^78 / 5^10)) >> 78 (x < 10^19); x / 10^5 = umulh(x, ceil(2^80 / 10^5))
+//   >> 16 (x < 10^10); x / 100 = (x · 167773) >> 24 (x < 10^5) - all checked exhaustively / by bound.
+// Each chain: q = x / 100, the pair x - 100q from the table, x = q; the chains share the scratch
+// registers q / pr (renamed by the core), so only a chain's own steps wait on each other.
+// (Before: two chains of 9-10 dependent divisions by 10, ~80 cycles a chunk on Neoverse-N1.)
+// Registers: r (clobbered: q), p; a b c d the chains, t u tab pr scratch; w-forms: prw.
+.macro PAIR_STEP x, q, t, u, tab, pr, prw, p, off
+    mul \q, \x, \t
+    lsr \q, \q, #24
+    msub \pr, \q, \u, \x
+    ldrh \prw, [\tab, \pr, lsl #1]
+    strh \prw, [\p, #\off]
+    mov \x, \q
+.endm
+.macro DIGITS19 r, p, a, b, c, d, t, u, tab, pr, prw, xw
+    lsr \a, \r, #10
+    movz \t, #0xF6EB
+    movk \t, #0x675E, lsl #16
+    movk \t, #0xF37F, lsl #32
+    movk \t, #0x6D, lsl #48
+    umulh \a, \a, \t
+    lsr \a, \a, #14                     // H
+    movz \t, #0xE400
+    movk \t, #0x540B, lsl #16
+    movk \t, #0x2, lsl #32              // 10^10
+    msub \b, \a, \t, \r                 // L
+    movz \t, #0x8424
+    movk \t, #0x1B47, lsl #16
+    movk \t, #0xAC47, lsl #32
+    movk \t, #0xA7C5, lsl #48           // ceil(2^80 / 10^5)
+    umulh \c, \b, \t
+    umulh \d, \a, \t
+    lsr \c, \c, #16                     // L / 10^5
+    lsr \d, \d, #16                     // H / 10^5
+    movz \u, #0x86A0
+    movk \u, #0x1, lsl #16              // 10^5
+    msub \b, \c, \u, \b                 // L mod 10^5
+    msub \a, \d, \u, \a                 // H mod 10^5
+    adr \tab, fullint_arm64_digits2
+    movz \t, #0x8F5D
+    movk \t, #0x2, lsl #16              // 167773
+    mov \u, #100
+    PAIR_STEP \b, \r, \t, \u, \tab, \pr, \prw, \p, -2
+    PAIR_STEP \c, \r, \t, \u, \tab, \pr, \prw, \p, -7
+    PAIR_STEP \a, \r, \t, \u, \tab, \pr, \prw, \p, -12
+    PAIR_STEP \d, \r, \t, \u, \tab, \pr, \prw, \p, -17
+    PAIR_STEP \b, \r, \t, \u, \tab, \pr, \prw, \p, -4
+    PAIR_STEP \c, \r, \t, \u, \tab, \pr, \prw, \p, -9
+    PAIR_STEP \a, \r, \t, \u, \tab, \pr, \prw, \p, -14
+    PAIR_STEP \d, \r, \t, \u, \tab, \pr, \prw, \p, -19
+    add \b, \b, #0x30                   // the three 5-digit chains' top digits
+    strb \xw, [\p, #-5]
+    add \c, \c, #0x30
+    mov \b, \c
+    strb \xw, [\p, #-10]
+    add \a, \a, #0x30
+    mov \b, \a
+    strb \xw, [\p, #-15]
+    sub \p, \p, #19
 .endm
 
 // the top chunk? (the value zero after the pass: no words, or one zero word) -> top, else -> more
@@ -86,6 +116,7 @@
 
 ENTRY Fullint64ToDecStringWin
 fullint_arm64_todec:
+    stp x19, x20, [sp, #-16]!           // (the paired passes' registers)
     sxtw x3, w3
     mov x10, x3                         // the value to valueBuf
     mov x11, x1
@@ -97,7 +128,55 @@ fullint_arm64_todec:
     CONST_1E19 x6
     CONST_V1E19 x7
     CONST_INV10 x8
-2:  mov x9, xzr                         // a pass: the value / 10^19, the remainder in x9
+// Two passes at once while the value has 3 words or more (>= β^2 > 10^38: both remainders are
+// full 19-digit chunks below the top one) and the buffer has room for 38 digits. A step is a
+// chain of dependent multiplies (umulh, msub: ~13 cycles a word on Neoverse-N1, the multiplier
+// slow); pass B divides A's quotient word by word one word behind A, in the same loop, so the two
+// chains overlap. A's quotient stays in a register (x17) for B; B's is stored. Registers: A x9
+// (remainder), x12, x13, x14, x15; B x19 (remainder), x20, x16, x0, x17 (A's previous word).
+2:  cbz x3, 40f                         // zero words on top (the input may have them) off first:
+    ldr x13, [x1]                       // the paired passes count on a nonzero top word
+    cbnz x13, 43f
+    add x1, x1, #8
+    sub x3, x3, #1
+    b 2b
+43: cmp x3, #3
+    b.lt 40f
+    cmp x5, #38
+    b.lt 40f
+    mov x9, xzr
+    mov x19, xzr
+    mov x11, x1
+    ldr x13, [x11]
+    STEP_2BY1 x12, x9, x13, x6, x7, x14, x15        // A: the top word
+    mov x17, x12
+    sub x10, x3, #1
+41: ldr x13, [x11, #8]
+    STEP_2BY1 x12, x9, x13, x6, x7, x14, x15        // A: the next word
+    STEP_2BY1 x20, x19, x17, x6, x7, x16, x0        // B: A's previous quotient word
+    str x20, [x11], #8
+    mov x17, x12
+    subs x10, x10, #1
+    b.ne 41b
+    STEP_2BY1 x20, x19, x17, x6, x7, x16, x0        // B: A's last word
+    str x20, [x11]
+    ldr x13, [x1]                       // the value lost one or two words on top
+    cbnz x13, 42f
+    add x1, x1, #8
+    sub x3, x3, #1
+    ldr x13, [x1]
+    cbnz x13, 42f
+    add x1, x1, #8
+    sub x3, x3, #1
+42: add x16, x2, x5
+    DIGITS19 x9, x16, x12, x13, x14, x15, x17, x10, x11, x0, w0, w13    // A's remainder: the lower chunk
+    sub x5, x5, #19
+    add x16, x2, x5
+    DIGITS19 x19, x16, x12, x13, x14, x15, x17, x10, x11, x0, w0, w13   // B's: the next one up
+    sub x5, x5, #19
+    b 2b
+
+40: mov x9, xzr                         // a pass: the value / 10^19, the remainder in x9
     mov x10, x3
     mov x11, x1
     cbz x10, 5f
@@ -120,7 +199,7 @@ fullint_arm64_todec:
     cmp x9, x13
     b.lo 20f
 7:  add x16, x2, x5                     // one past the chunk's lowest digit
-    DIGITS19 x9, x16, x8, x13, x14, x15, x12, x17, w13, w14
+    DIGITS19 x9, x16, x12, x13, x14, x15, x17, x10, x11, x0, w0, w13
     sub x5, x5, #19
     IS_TOP 8f, 2b
 8:  ldrb w13, [x2, x5]                  // the top chunk: its leading zeros (at most 8)
@@ -151,6 +230,7 @@ fullint_arm64_todec:
     sub x16, x16, #1
     b 23b
 30: str w5, [x4]                        // the first digit's index
+    ldp x19, x20, [sp], #16
     ret
 END Fullint64ToDecStringWin
 
@@ -194,9 +274,16 @@ ENTRY Fullint64ToDecFracWIN
     cmp x11, x0
     b.ne 3b
 4:  add x16, x3, #19                    // x9: the next 19 digits
-    DIGITS19 x9, x16, x8, x13, x14, x15, x12, x17, w13, w14
+    DIGITS19 x9, x16, x12, x13, x14, x15, x17, x10, x11, x4, w4, w13
     add x3, x3, #19
     subs x2, x2, #1
     b.ne 1b
     ret
 END Fullint64ToDecFracWIN
+
+// the pairs of digits "00" .. "99" (DIGITS19), in the text section: adr reaches it on ELF and Mach-O
+    .p2align 3
+fullint_arm64_digits2:
+    .ascii "00010203040506070809101112131415161718192021222324252627282930313233343536373839"
+    .ascii "40414243444546474849505152535455565758596061626364656667686970717273747576777879"
+    .ascii "8081828384858687888990919293949596979899"
