@@ -99,9 +99,11 @@ struct Karatsuba
     // 16 0.87, 32 0.68, 64 0.53, 128 0.40, 1024 0.17; 24 was 0.12-0.14 worse from 32), Toom-3 from
     // 96 (of Karatsuba alone: 192 0.96, 512 0.89, 1024 0.82, 4096 0.71; from 64 it loses 7% at
     // 64); Toom-4 / Toom-6 the same as on the wide cores (N1: 192-256 / 384-512 equal).
+    // N1 again (2026-12-04, the Karatsuba middle in place): Toom-4 from 128 (of Karatsuba alone:
+    // 128 0.98, 192 0.93, 256 0.90; Toom-3 from 96 lost 2% at 96 and is behind Toom-4 from 128).
     static inline int Threshold = Cpu::ArmNarrow() ? 12 : 24;
-    static inline int Toom3Threshold = Cpu::ArmNarrow() ? 96 : 192;
-    static inline int Toom4Threshold = 256;
+    static inline int Toom3Threshold = Cpu::ArmNarrow() ? 128 : 192;
+    static inline int Toom4Threshold = Cpu::ArmNarrow() ? 128 : 256;
     static inline int Toom6Threshold = 512;
 #elif FULLINT_WORD64
     // Shorter operand below this many words: the basecase (column) multiply.

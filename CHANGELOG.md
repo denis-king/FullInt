@@ -23,6 +23,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   1.08-1.30 -> 0.78-0.83); the long division on normalized operands, the pass two words a step
   shorter, the quotient alone (a / b) from 8 divisor words: a / b 0.84-0.92 of the time at 4-32
   words, a % b 0.88-0.95 (N1 and Cortex-X1). .NET and C++ alike.
+- **Changed - C++ products:** the Karatsuba level adds its middle in place (5m words of passes,
+  not 6m); on Neoverse-N1 Toom-4 from 128 words: products 0.96 of the time at 128 words, 0.98 at
+  16-64 and 256; x64 0.98.
 
 ## 1.0.0-preview.1
 

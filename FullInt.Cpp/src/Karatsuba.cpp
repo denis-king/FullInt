@@ -134,29 +134,57 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     Span da = scratch.subspan(0, m);
     Span db = square ? da : scratch.subspan(m, m);
     Span zm = scratch.subspan(2 * m, 2 * m);
-    Span mid = scratch.subspan(4 * m, 2 * m + 1);
-    Span rest = scratch.subspan(6 * m + 1);  // for the recursive calls, one at a time
+    Span rest = scratch.subspan(6 * m + 1);  // for the recursive calls, one at a time (4m on: free)
 
     Mul(a0, b0, z0, rest, lim);
     Mul(a1, b1, z2, rest, lim);
 
     int sa = FullIntCore::Sub(a1, a0, da);   // da = |a1 - a0|, sa = sign of (a1 - a0)
     int sb = square ? sa : FullIntCore::Sub(b1, b0, db);   // a square: (a1 - a0)², subtracted
+    if (sa != 0 && sb != 0) Mul(da, db, zm, rest, lim);
 
-    // mid = z0 + z2 - (a1 - a0)(b1 - b0) = a1·b0 + a0·b1  (never negative, fits 2m + 1 words)
-    FullIntCore::Add(z0, z2, mid);
-    if (sa != 0 && sb != 0)
+    // r += (z0 + z2 ∓ zm)·B^m in place, z0 and z2 in their halves of r (positions from the low
+    // end: z0 at [0, 2m), z2 at [2m, len)). Halves of m words: z0 = (z0h, z0l), z2 = (z2h, z2l),
+    // z2h the rest (len - 3m <= m words). The words [m, 2m) become z0h + z0l + z2l and [2m, 3m)
+    // z2l + z0h + z2h: both hold H = z0h + z2l, so it is added once (5m words of passes, not 6m).
+    // Neoverse-N1: 128 words 0.96, 16-64 0.98. C# keeps the middle in a buffer (z0 + z2, ∓ zm,
+    // added in): there each kernel call costs an interop transition, and this takes one more
+    // (N1: 1-3% slower at 16-256 words).
+    size_t hl = len - 3 * m;                                       // z2h's words
+    uint64_t* p = r.data() + len;                                  // past the lowest word
+    auto at = [&](size_t pos, size_t w) { return p - pos - w; };   // the words [pos, pos + w)
+    uint64_t cH = Fullint64AddNWIN(at(m, m), at(2 * m, m), at(2 * m, m), (int64_t)m);   // H into z2l's place
+    uint64_t c1 = Fullint64AddNWIN(at(0, m), at(2 * m, m), at(m, m), (int64_t)m);       // [m, 2m) = z0l + H
+    uint64_t c2 = 0;
+    if (hl > 0)                                                    // [2m, 3m) = H + z2h
     {
-        Mul(da, db, zm, rest, lim);
-        if (sa == sb)
-            FullIntCore::Sub(mid, zm, mid);
-        else
-            FullIntCore::Add(mid, zm, mid);
+        c2 = Fullint64AddNWIN(at(2 * m, hl), at(3 * m, hl), at(2 * m, hl), (int64_t)hl);
+        for (size_t i = hl; i < m && c2; i++) c2 = ++*(p - 2 * m - i - 1) == 0;
     }
-
-    // r += mid · B^m. In place: the add reads both words before writing, from the low end.
-    // r[0 .. len - m) can be one word shorter than mid; that top word of mid is then zero.
-    AddAt(r, mid, len - m);
+    // the carries: of the low half (and H's in it) at 2m, of the high half (and H's) at 3m
+    auto carry = [&](size_t pos, uint64_t c)
+    {
+        for (size_t i = pos; i < len && c; i++)
+        {
+            uint64_t& w = *(p - i - 1);
+            uint64_t v = w + c;
+            c = v < c;
+            w = v;
+        }
+    };
+    carry(2 * m, c1 + cH);
+    carry(3 * m, c2 + cH);
+    if (sa != 0 && sb != 0)   // ∓ zm (2m words) at m: (a1 - a0)(b1 - b0) subtracted
+    {
+        uint64_t* t = at(m, 2 * m);
+        if (sa == sb)
+        {
+            uint64_t b = Fullint64SubNWIN(t, zm.data(), t, (int64_t)(2 * m));
+            for (size_t i = 3 * m; i < len && b; i++) b = (*(p - i - 1))-- == 0;
+        }
+        else
+            carry(3 * m, Fullint64AddNWIN(t, zm.data(), t, (int64_t)(2 * m)));
+    }
 }
 
 // r[0 .. upTo) += c (the value fits there). Only the words c lands on and one for its carry: the
