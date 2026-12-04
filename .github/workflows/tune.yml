@@ -59,9 +59,9 @@ jobs:
           {
             echo "runner: ${{ matrix.runner }} ($RUNNER_OS $RUNNER_ARCH)"
             case "$RUNNER_OS" in
-              Linux) lscpu | grep -E "Model name|^CPU\(s\)|Thread|MHz|L2|L3" ;;
+              Linux) lscpu | grep -E "Model name|^CPU family|^Model:|^CPU\(s\)|Thread|MHz|L2|L3" ;;
               macOS) sysctl -n machdep.cpu.brand_string; sysctl hw.ncpu hw.perflevel0.physicalcpu 2>/dev/null || true ;;
-              Windows) powershell -NoProfile -Command "Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,L2CacheSize,L3CacheSize" ;;
+              Windows) powershell -NoProfile -Command "Get-CimInstance Win32_Processor | Format-List Name,Caption,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,L2CacheSize,L3CacheSize" ;;
             esac
           } | tee tune/machine.txt
 
