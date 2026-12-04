@@ -19,6 +19,10 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   (Neoverse-N1) .NET ToString 0.89-0.92 of the time, products 0.95; C++ ToString 0.93-0.96; the
   .NET managed core (macOS, Windows ARM64, iOS, Android) gets its own set: a / b 0.70-0.73, a % b
   0.65 at 4096 words. x64: Parse (C++) and the cyclic products inside Newton division.
+- **Changed - ARM64 kernels:** ToString two passes at once (Neoverse-N1, against GMP: 2-8 words
+  1.08-1.30 -> 0.78-0.83); the long division on normalized operands, the pass two words a step
+  shorter, the quotient alone (a / b) from 8 divisor words: a / b 0.84-0.92 of the time at 4-32
+  words, a % b 0.88-0.95 (N1 and Cortex-X1). .NET and C++ alike.
 
 ## 1.0.0-preview.1
 

@@ -327,11 +327,177 @@ END Fullint64DivWin
 //  left + 2) words of B only. Returns 0; or 1 - saturated (the rest of Q' β - 1): the caller
 //  divides exactly.
 // =============================================================================
+//  The kernels below take B and U normalized (B copied shifted on the stack, U shifted as it is
+//  copied; B with its top bit set: B itself), so a step works on whole words: the top two words
+//  of the window stay in registers (x11, x12), the 3-by-2 estimate gives them as its remainder
+//  (r1 : r0), and the pass W -= q^·B covers B's words below its top two only (B[2 ..] against
+//  W[3 ..]), its carry taken from (r2 : r1 : r0). Two words of the pass a step fewer (a mul and
+//  a umulh each: 7 cycles a word on Neoverse N1) and no shifts in the step. A divisor of more
+//  than DIVN_STACK words to shift stays with the step above (W in memory, shifted on the fly).
+//  r2: the remainder's word above (r1 : r0): 0, 1 (q^ = β - 1 the estimate) or -1 (W < 0).
+.equ DIVN_STACK, 256
+
+// one step, the window at x6: W[0], W[1] in x11, x12, W[2 ..] in memory; the quotient word to
+// [x2], x2 advanced; after it x11, x12 hold W[1], W[2] (the next window's top two). appr: as
+// DIV_STEP (the pass on the top min(lenB, steps left + 2) words of B; (n2, n1) above (d1, d0)
+// or a remainder from β^n up (r2 = 1) jump to sat).
+.macro DIVN_STEP appr, sat
+    ldr x22, [x6, #16]                  // n0 = W[2]
+    mov x0, xzr                         // r2
+.if \appr
+    cmp x11, x7
+    b.lo 43f
+    b.hi \sat                           // (n2, n1) > (d1, d0): the left-out error only
+    cmp x12, x8
+    b.eq 42f                            // (n2, n1) == (d1, d0)
+    b.hi \sat
+    b 43f
+.else
+    cmp x11, x7
+    b.ne 43f
+    cmp x12, x8
+    b.ne 43f
+.endif
+42: mov x14, #-1                        // q^ = β - 1: (r2 r1 r0) = (n2 n1 n0) - (β - 1)·(d1 d0)
+    adds x12, x8, x22                   //   = (d1 d0) + n0
+    adcs x11, x7, xzr
+    cset x0, hs
+    b 45f
+43: mul x13, x9, x11                    // 3-by-2: (n2 n1 n0) / (d1 d0)
+    umulh x14, x9, x11
+    adds x13, x13, x12
+    adc x14, x14, x11                   // (q : q0) = v·n2 + (n2 : n1)
+    msub x11, x7, x14, x12              // r1 = n1 - d1·q
+    subs x12, x22, x8
+    sbc x11, x11, x7                    // (r1 : r0) = (r1 : n0) - (d1 : d0)
+    mul x15, x8, x14
+    umulh x19, x8, x14                  // d0·q
+    subs x12, x12, x15
+    sbc x11, x11, x19
+    add x14, x14, #1
+    cmp x11, x13
+    csetm x23, hs                       // r1 >= q0: q - 1, (r1 : r0) + (d1 : d0)
+    add x14, x14, x23
+    and x15, x23, x8
+    and x19, x23, x7
+    adds x12, x12, x15
+    adc x11, x11, x19
+    cmp x11, x7                         // (r1 : r0) >= (d1 : d0) (rare): q + 1, (r1 : r0) - (d1 : d0)
+    b.lo 45f
+    b.hi 44f
+    cmp x12, x8
+    b.lo 45f
+44: add x14, x14, #1
+    subs x12, x12, x8
+    sbc x11, x11, x7
+45: cbz x14, 56f                        // q^ = 0: the window below stays
+.if \appr
+    add x15, x4, #2                     // the words of B kept: min(lenB, steps left + 2)
+    cmp x15, x5
+    csel x15, x15, x5, lo
+.else
+    mov x15, x5
+.endif
+    sub x24, x15, #2                    // the pass: B[2 .. k-1] against W[3 .. k]
+    add x19, x1, x15, lsl #3            // past B's kept words
+    add x20, x6, x15, lsl #3
+    add x20, x20, #8                    // past W's word against B's lowest one
+    mov x21, xzr                        // the carry (the amount owed to the next word up)
+    tbz x24, #0, 46f                    // W -= q^·B from the low end: an odd word first,
+    ldr x13, [x19, #-8]!                // then two, then four a step (as DIV_STEP's)
+    ldr x15, [x20, #-8]!
+    mul x16, x13, x14
+    umulh x21, x13, x14
+    subs x15, x15, x16
+    cinc x21, x21, lo
+    str x15, [x20]
+46: tbz x24, #1, 47f
+    ldp x15, x13, [x19, #-16]!
+    mul x16, x13, x14
+    umulh x22, x13, x14
+    mul x17, x15, x14
+    umulh x23, x15, x14
+    ldp x15, x13, [x20, #-16]!
+    subs x13, x13, x16
+    sbcs x15, x15, x17
+    cinc x23, x23, lo
+    subs x13, x13, x21
+    sbcs x15, x15, x22
+    cinc x21, x23, lo
+    stp x15, x13, [x20]
+47: lsr x24, x24, #2
+    cbz x24, 49f
+48: ldp x15, x13, [x19, #-16]!          // b1, b0
+    ldp x17, x16, [x19, #-16]!          // b3, b2
+    mul x22, x13, x14
+    mul x23, x15, x14
+    mul x25, x16, x14
+    mul x26, x17, x14
+    umulh x13, x13, x14
+    umulh x15, x15, x14
+    umulh x16, x16, x14
+    umulh x17, x17, x14
+    ldp x27, x28, [x20, #-16]!
+    subs x22, x28, x22
+    sbcs x23, x27, x23
+    ldp x27, x28, [x20, #-16]!
+    sbcs x25, x28, x25
+    sbcs x26, x27, x26
+    cinc x17, x17, lo
+    subs x22, x22, x21
+    sbcs x23, x23, x13
+    sbcs x25, x25, x15
+    sbcs x26, x26, x16
+    cinc x21, x17, lo
+    stp x26, x25, [x20]
+    stp x23, x22, [x20, #16]
+    sub x24, x24, #1
+    cbnz x24, 48b
+49: subs x12, x12, x21                  // (r2 r1 r0) -= the carry
+    sbcs x11, x11, xzr
+    sbc x0, x0, xzr
+    tbz x0, #63, 52f
+50: sub x14, x14, #1                    // W < 0: q^ - 1, W += B
+.if \appr
+    add x15, x4, #2                     // the same words of B as the pass
+    cmp x15, x5
+    csel x15, x15, x5, lo
+.else
+    mov x15, x5
+.endif
+    sub x24, x15, #2
+    add x19, x1, x15, lsl #3
+    add x20, x6, x15, lsl #3
+    add x20, x20, #8
+    cmn xzr, xzr                        // C = 0
+    cbz x24, 51f
+53: ldr x22, [x19, #-8]!
+    ldr x23, [x20, #-8]!
+    adcs x23, x23, x22
+    str x23, [x20]
+    sub x24, x24, #1
+    cbnz x24, 53b
+51: adcs x12, x12, x8
+    adcs x11, x11, x7
+    adc x0, x0, xzr
+    tbnz x0, #63, 50b                   // still negative
+52:
+.if \appr
+    cbnz x0, \sat                       // the window reached β^n (the left-out error)
+.endif
+56: str x14, [x2], #8
+.endm
+
 .macro DIV_LONG appr
     sxtw x4, w4
     sxtw x5, w5
     SAVE_X19_X24
     SAVE_X25_X28
+    ldr x13, [x1]
+    clz x10, x13                        // sh
+    cbz x10, 59f                        // B normalized: B itself
+    cmp x5, #DIVN_STACK
+    b.ls 58f
     mov x13, x6                         // U = [0, A (, 0)]
     str xzr, [x13], #8
     mov x14, x4
@@ -372,6 +538,94 @@ END Fullint64DivWin
     mov x0, xzr
     ret
 .endif
+
+58: add x15, x5, #1                     // B shifted by sh onto the stack (n rounded up to even)
+    and x15, x15, #-2
+    sub sp, sp, x15, lsl #3
+    neg x11, x10
+    mov x13, x1
+    mov x14, sp
+    sub x16, x5, #1
+    ldr x15, [x13], #8
+57: ldr x17, [x13], #8
+    lsl x15, x15, x10
+    lsr x19, x17, x11
+    orr x15, x15, x19
+    str x15, [x14], #8
+    mov x15, x17
+    subs x16, x16, #1
+    b.ne 57b
+    lsl x15, x15, x10
+    str x15, [x14]
+    mov x1, sp
+59: neg x11, x10                        // U = [0, A (, 0)] shifted by sh (0: copied)
+    cmp x10, #0
+    csetm x12, ne
+    mov x13, x6
+    mov x14, x4
+    mov x15, xzr                        // the word above A
+60: ldr x16, [x0], #8
+    SHLD x17, x15, x16, x10, x11, x12, x19
+    str x17, [x13], #8
+    mov x15, x16
+    subs x14, x14, #1
+    b.ne 60b
+    lsl x17, x15, x10
+    str x17, [x13], #8
+    sub x4, x4, x5
+    add x4, x4, #1                      // steps = lenA - lenB + 1
+.if \appr
+    str xzr, [x13]
+    add x4, x4, #1                      // one more: the guard word
+.endif
+    ldp x7, x8, [x1]                    // d1, d0
+    RECIP x9, x7, x13, x14, x15, x19, x20, x21, x22, x23, x24
+    RECIP_3BY2 x9, x7, x8, x13, x14, x15
+    ldp x11, x12, [x6]                  // the window's top two words
+61: DIVN_STEP \appr, 66f
+    add x6, x6, #8                      // the next window: one word down
+    subs x4, x4, #1
+    b.ne 61b
+.if \appr
+    mov x0, xzr                         // 0: Q' within 1
+    b 67f
+66: mov x13, #-1                        // saturated: the rest of Q' (this word on) β - 1
+65: str x13, [x2], #8
+    subs x4, x4, #1
+    b.ne 65b
+    mov x0, #1
+.else
+    // the remainder: the last window's low n words (x11, x12, then W[3 ..] = x6 + 16 ..)
+    // shifted back by sh -> R[2 ..]; R[0] = R[1] = 0
+    neg x13, x10
+    cmp x10, #0
+    csetm x14, ne
+    stp xzr, xzr, [x3], #16
+    lsr x15, x11, x10
+    str x15, [x3], #8
+    mov x17, x11
+    mov x21, x12
+    add x20, x6, #16
+    sub x19, x5, #1
+62: lsl x16, x17, x13
+    and x16, x16, x14
+    lsr x15, x21, x10
+    orr x15, x15, x16
+    str x15, [x3], #8
+    mov x17, x21
+    subs x19, x19, #1
+    b.eq 63f
+    ldr x21, [x20], #8
+    b 62b
+63: mov x0, xzr
+.endif
+67: cbz x10, 68f                        // the stack copy of B (sh != 0) away
+    add x15, x5, #1
+    and x15, x15, #-2
+    add sp, sp, x15, lsl #3
+68: RESTORE_X25_X28
+    RESTORE_X19_X24
+    ret
 .endm
 
 ENTRY Fullint64DivWIN_recip

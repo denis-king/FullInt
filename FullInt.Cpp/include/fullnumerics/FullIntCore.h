@@ -174,7 +174,10 @@ struct FullIntCore
     // below: the guard word's extra step costs more than the shorter passes save. Kernel, 2N / N
     // against Div (the kernel keeping min(lenB, steps left + 2) words of B): x64 (Zen 3) 6 words
     // 1.0, 8 0.95, 12 0.8, 16 0.77, 32 0.67; x86 6 1.03, 8 0.93, 12 0.88, 16 0.77
-#if FULLINT_WORD64
+#if FULLINT_ARM64
+    // the AArch64 kernel (Neoverse-N1): 6 words 1.0, 8 0.91, 12 0.82, 16 0.76
+    static constexpr size_t QuotientWordsMin = 8;
+#elif FULLINT_WORD64
     static constexpr size_t QuotientWordsMin = 10;
 #else
     static constexpr size_t QuotientWordsMin = 8;
