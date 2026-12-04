@@ -231,7 +231,21 @@ FullInt FullIntEngine::ParseDecimal(std::string_view digits)
     size_t low = (size_t)19 << k;
     FullInt high = ParseDecimal(digits.substr(0, digits.size() - low));
     FullInt lowValue = ParseDecimal(digits.substr(digits.size() - low));
-    return add(mult(high, DecimalPower(k)), lowValue);
+    // high·P_k = (high·P')·β^z: the product with P_k without its zero low words (about 0.7 of its
+    // words, as the divisions of ToString)
+    const ShiftedPower& sp = ShiftedDecimalPower(k, DecimalPower(k));
+    if (sp.zeros == 0) return add(mult(high, sp.p), lowValue);
+    FullInt t = mult(high, sp.p);
+    CSpan tw = t.Words();
+    size_t lead = 0;
+    while (lead + 1 < tw.size() && tw[lead] == 0) lead++;
+    size_t n = tw.size() - lead;
+    FullInt shiftedProduct;
+    uint64_t* p = shiftedProduct.Prepare((uint32_t)(n + sp.zeros));
+    std::memcpy(p, tw.data() + lead, n * sizeof(uint64_t));
+    std::memset(p + n, 0, sp.zeros * sizeof(uint64_t));
+    shiftedProduct.Normalize(false);
+    return add(shiftedProduct, lowValue);
 }
 
 FullInt FullIntEngine::ParseDecimalLeaf(std::string_view digits)

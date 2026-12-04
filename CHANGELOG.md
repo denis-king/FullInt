@@ -26,6 +26,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 - **Changed - C++ products:** the Karatsuba level adds its middle in place (5m words of passes,
   not 6m); on Neoverse-N1 Toom-4 from 128 words: products 0.96 of the time at 128 words, 0.98 at
   16-64 and 256, Toom-6 from 256 (320-384 words 0.93-0.96); x64 0.98.
+- **Changed - unequal products and Parse:** Toom-(4,3) for a shorter operand of half to three
+  quarters of the longer one (six products of a quarter, where Toom-3 took five of a third:
+  Neoverse-N1 0.87-0.93 of the time at 128-1024 words); Parse multiplies by the decimal power
+  without its zero low words. Parse from 128 words: N1 C++ 0.91-0.95, .NET 0.91-0.97; x64 C++
+  0.92-0.95.
 
 ## 1.0.0-preview.1
 

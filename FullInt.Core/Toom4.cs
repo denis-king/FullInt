@@ -133,6 +133,103 @@ namespace FullNumerics
             AddAt(core, r, wm2, len - 5 * k);
         }
 
+        // Toom-(4,3): a in four parts, b (above half of a, up to three quarters) in three - six
+        // products of about k = la/4 words, where Toom-3 took five of la/3 (b's top third nearly
+        // empty) and Toom-4 cannot (b3 empty). The products of decimal parsing (high·P', P' about
+        // 0.7 of P_k's words) and Newton's unequal ones are of this shape.
+        //   a = a3·X³ + a2·X² + a1·X + a0,  b = b2·X² + b1·X + b0,  X = B^k
+        //   r(t) = a(t)·b(t) at t = 0, 1, -1, 2, -2, inf;  r = c5·t⁵ + ... + c0
+        //   O1 = (W1 - Wm1)/2 = c1 + c3 + c5          E1 = (W1 + Wm1)/2 = c0 + c2 + c4
+        //   O2 = (W2 - Wm2)/4 = c1 + 4c3 + 16c5       E2 = (W2 + Wm2)/2 = c0 + 4c2 + 16c4
+        //   S = E1 - c0,  T = E2 - c0:  c4 = (T - 4S)/12,  c2 = S - c4
+        //   O1' = O1 - c5,  O2' = O2 - 16c5:  c3 = (O2' - O1')/3,  c1 = O1' - c3
+        // Every division is exact; every difference is >= 0 (checked). Needs 2k < lb <= 3k
+        // (checked by the caller).
+        private static void Toom43(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> r, Span<ulong> scratch,
+            Limits lim)
+        {
+            int la = a.Length, lb = b.Length, len = la + lb;
+            int k = (la + 3) / 4;
+            Span<ulong> a0 = a.Slice(la - k), a1 = a.Slice(la - 2 * k, k), a2 = a.Slice(la - 3 * k, k), a3 = a.Slice(0, la - 3 * k);
+            Span<ulong> b0 = b.Slice(lb - k), b1 = b.Slice(lb - 2 * k, k), b2 = b.Slice(0, lb - 2 * k);
+
+            int e = k + 1;          // words of a value at 1, -1, 2, -2 (a: < 15·X, b: < 7·X)
+            int l = 2 * e;          // words of their products and of every interpolation value
+            Span<ulong> p1 = scratch.Slice(0, e), pm1 = scratch.Slice(e, e), p2 = scratch.Slice(2 * e, e);
+            Span<ulong> pm2 = scratch.Slice(3 * e, e), ph = scratch.Slice(4 * e, e);
+            Span<ulong> q1 = scratch.Slice(5 * e, e), qm1 = scratch.Slice(6 * e, e), q2 = scratch.Slice(7 * e, e);
+            Span<ulong> qm2 = scratch.Slice(8 * e, e);
+            Span<ulong> e1 = scratch.Slice(10 * e, e), e2 = scratch.Slice(11 * e, e);
+            int o = 12 * e;
+            Span<ulong> w1 = scratch.Slice(o, l), wm1 = scratch.Slice(o + l, l), w2 = scratch.Slice(o + 2 * l, l);
+            Span<ulong> wm2 = scratch.Slice(o + 3 * l, l);
+            Span<ulong> t1 = scratch.Slice(o + 5 * l, l), t2 = scratch.Slice(o + 6 * l, l), t3 = scratch.Slice(o + 7 * l, l);
+            Span<ulong> rest = scratch.Slice(o + 8 * l);
+
+            // a at 1, -1, 2, -2 (Evaluate4's 8·a(1/2) unused); b at the same four points
+            Evaluate4(core, a0, a1, a2, a3, p1, pm1, p2, pm2, ph, e1, e2, out bool nPm1, out bool nPm2);
+            core.Add(b0, b2, e1);                                // b0 + b2
+            core.Add(e1, b1, q1);                                // b(1)
+            bool nQm1 = core.Sub(e1, b1, qm1) < 0;               // b(-1)
+            core.ShiftLeft(b2, 2, e1);                           // 4·b2
+            core.Add(e1, b0, e1);                                // b0 + 4·b2
+            core.Add(b1, b1, e2);                                // 2·b1
+            core.Add(e1, e2, q2);                                // b(2)
+            bool nQm2 = core.Sub(e1, e2, qm2) < 0;               // b(-2)
+
+            Mul(core, p1, q1, w1, rest, lim);
+            Mul(core, pm1, qm1, wm1, rest, lim);
+            Mul(core, p2, q2, w2, rest, lim);
+            Mul(core, pm2, qm2, wm2, rest, lim);
+            bool nWm1 = nPm1 != nQm1, nWm2 = nPm2 != nQm2;
+
+            // c0 and c5 go straight into their final places in r; the 3k words between them are cleared
+            Span<ulong> c0 = r.Slice(len - 2 * k);
+            Span<ulong> c5 = r.Slice(0, len - 5 * k);
+            Mul(core, a0, b0, c0, rest, lim);
+            Mul(core, a3, b2, c5, rest, lim);
+            r.Slice(len - 5 * k, 3 * k).Clear();
+
+            bool neg = false;
+            // O1 -> t1, E1 -> wm1
+            neg |= SignedAdd(core, w1, false, wm1, !nWm1, t1);
+            neg |= SignedAdd(core, w1, false, wm1, nWm1, wm1);
+            core.ShiftRight(t1, 1, t1);
+            core.ShiftRight(wm1, 1, wm1);
+            // O2 -> w1, E2 -> wm2
+            neg |= SignedAdd(core, w2, false, wm2, !nWm2, w1);
+            neg |= SignedAdd(core, w2, false, wm2, nWm2, wm2);
+            core.ShiftRight(w1, 2, w1);
+            core.ShiftRight(wm2, 1, wm2);
+            // S = E1 - c0 -> wm1;  T = E2 - c0 -> wm2
+            neg |= core.Sub(wm1, c0, wm1) < 0;
+            neg |= core.Sub(wm2, c0, wm2) < 0;
+            // c4 = (T - 4S) / 12 -> t2;  c2 = S - c4 -> wm1
+            core.ShiftLeft(wm1.Slice(1), 2, w2);
+            neg |= core.Sub(wm2, w2, wm2) < 0;
+            core.DivExact(wm2, 12UL, t2);                        // exact (the shift by 2 inside)
+            neg |= core.Sub(wm1, t2, wm1) < 0;
+            // O1' = O1 - c5 -> t1;  O2' = O2 - 16·c5 -> w1
+            neg |= core.Sub(t1, c5, t1) < 0;
+            core.ShiftLeft(c5, 4, w2);
+            neg |= core.Sub(w1, w2, w1) < 0;
+            // c3 = (O2' - O1') / 3 -> t3;  c1 = O1' - c3 -> t1
+            neg |= core.Sub(w1, t1, w1) < 0;
+            core.DivExact(w1, 3UL, t3);                          // exact
+            neg |= core.Sub(t1, t3, t1) < 0;
+
+            if (neg)
+            {
+                throw new InvalidOperationException("Toom43: negative interpolation value (internal error)");
+            }
+
+            // r += c1·X + c2·X² + c3·X³ + c4·X⁴  (in place; everything fits len words)
+            AddAt(core, r, t1, len - k);
+            AddAt(core, r, wm1, len - 2 * k);
+            AddAt(core, r, t3, len - 3 * k);
+            AddAt(core, r, t2, len - 4 * k);
+        }
+
         // r[0 .. upTo) += c (the value fits there). Only the words c lands on and one for its
         // carry: the Add kernel walks its whole first operand (it copies it on), so an add into all
         // of r above c's place (as before) cost the length of the product per coefficient - 9 of

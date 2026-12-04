@@ -290,7 +290,14 @@ namespace FullNumerics
             int low = 19 << k;
             var high = ParseDecimal(digits.Slice(0, digits.Length - low));
             var lowValue = ParseDecimal(digits.Slice(digits.Length - low));
-            return add(mult(high, DecimalPower(k)), lowValue);
+            // high·P_k = (high·P')·β^z: the product with P_k without its zero low words (about 0.7
+            // of its words, as the divisions of ToString)
+            var sp = ShiftedDecimalPower(k);
+            if (sp.Zeros == 0) return add(mult(high, sp.P), lowValue);
+            Span<ulong> t = FullHelper.DeleteZeros(mult(high, sp.P).value);
+            var shiftedWords = new ulong[t.Length + sp.Zeros];
+            t.CopyTo(shiftedWords);
+            return add(new FullInt(false, shiftedWords), lowValue);
         }
 
         private FullInt ParseDecimalLeaf(Span<byte> digits)

@@ -189,6 +189,12 @@ namespace FullNumerics
                 return;
             }
 
+            if (la >= lim.Toom4 && la > 3 * ((la + 3) / 4) && lb > 2 * ((la + 3) / 4) && lb <= 3 * ((la + 3) / 4))   // b above half of a, not to its top quarter (a3 not empty)
+            {
+                Toom43(core, a, b, r, scratch, lim);
+                return;
+            }
+
             if (lb >= lim.Toom3 && lb > 2 * ((la + 2) / 3))   // b reaches its top third
             {
                 Toom3(core, a, b, r, scratch, lim);

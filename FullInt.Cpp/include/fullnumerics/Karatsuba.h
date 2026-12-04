@@ -207,6 +207,7 @@ private:
     static void MulUnbalanced(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
     static void Toom3(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
     static void Toom4(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
+    static void Toom43(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
     static void FftMul(CSpan a, CSpan b, Span r, const Limits& lim, int forceK);
     static void ChooseFft(size_t la, size_t lb, int forceK, int& k, size_t& m, int& nBits);
     static void ChooseFftCyclic(size_t mMin, bool exact, int& k, size_t& m, int& nBits);
