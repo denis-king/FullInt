@@ -250,13 +250,13 @@ FullInt FullIntEngine::ParseDecimal(std::string_view digits)
 
 FullInt FullIntEngine::ParseDecimalLeaf(std::string_view digits)
 {
-    // small: stack buffers (as C# stackalloc), large: heap; both zeroed
+    // small: stack buffers (as C# stackalloc; 104 words: the leaf to 1824 digits), large: heap; both zeroed
     int resultWords = (int)(digits.size() / 19 + 1);
-    uint64_t stackWords[2][96];
+    uint64_t stackWords[2][104];
     std::unique_ptr<uint64_t[]> heap;
     uint64_t* valueBuf = stackWords[0];
     uint64_t* resultBuf = stackWords[1];
-    if (resultWords > 96)
+    if (resultWords > 104)
     {
         heap = std::make_unique<uint64_t[]>(2 * (size_t)resultWords);
         valueBuf = heap.get();

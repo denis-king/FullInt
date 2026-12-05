@@ -4,23 +4,20 @@
 ;
 ;  void Fullint64FromDecStringWin(value, valueBuf, resultBuf, int lenValue, ref int lenResult)
 ;    value: ASCII digits; lenResult: in = the result buffer length (words), out = the start
+;    (0 when the buffer ran out); valueBuf is not used.
 ;
-;  Same algorithm: parse 19-digit chunks (the first one shorter) into base-10^19 words, then
-;  each pass divides that number by 2^64 from the top: word = (carry·10^19 + word) >> 64,
-;  carry = the low 64 bits; the final carry is the next result word from the low end. The top
-;  word is dropped once it becomes zero.
-;    rax·10 + digit on 64 bits -> 32-bit mul / imul
-;    carry·10^19 (64x64)       -> four mul r32
+;  Same algorithm: 19-digit chunks (the first one lenValue mod 19 digits; when 0 the value starts
+;  at 0 and every chunk is full), Horner's rule at the buffer's end: value = value·10^19 + chunk,
+;  growing down by a word when the carry out is not zero. The pass runs over the 32-bit halves
+;  from the lowest up (a word: its low half at [q], its high half at [q + 4]), each half x times
+;  10^19 = (B1:B0) with a 64-bit carry (c1:c0):
+;    x·B0 + c0             -> the half out, t = the high 32 bits
+;    x·B1 + t + c1         -> the new carry (<= (2^32 - 1)^2 + 2(2^32 - 1) = 2^64 - 1)
+;  The products do not wait for the carry, the chain is the adds alone (the old scheme, the
+;  chunks divided by 2^64, chained every multiplication to the one before).
 ;
-;  Register map (x64 -> x86)
-;    rdi string item -> esi        rsi temp words -> edi (parse) / esi (passes)
-;    r9 chars / words left -> ebp (parse) / LEFT (passes)
-;    rax chunk / carry -> ecx:ebx (parse) / CHI:CLO (passes)
-;    rbx chunk digits left -> BLK    r10 word count / result index -> CNT / RIDX
-;    rdi value length -> ebp (passes)    r13 temp base -> BASE    rcx result -> edi (passes)
-;
-;  After a pass both versions stop by length with `cmp len, 1` / jb / ja, as ToDecString does
-;  (x64 had `test rdi, 1` there until 898c2aa).
+;  Registers in the pass: edi the pointer (a word's end), esi the half, ebx:ecx the carry
+;  (c0, c1), eax / edx the products, ebp scratch.
 ; =============================================================================
 
 %include "abi86.inc"
@@ -42,16 +39,33 @@ CODE_SECTION
 	and eax, 0FFFFh               ; four
 %endmacro
 
-%define CNT    esp
-%define CLO    esp+4
-%define CHI    esp+8
-%define LEFT   esp+12
-%define BASE   esp+16
-%define RIDX   esp+20
-%define BLK    esp+24
-%define A2     esp+28
-%define A3     esp+32
-%define FRAME  36
+; the half at [edi + %1]: [edi + %1] = low(x·10^19 + carry), carry = the rest
+%macro HALF 1
+	mov esi, [edi + %1]
+	mov eax, esi
+	mov edx, TEN19_LO
+	mul edx
+	add eax, ebx
+	adc edx, 0
+	mov [edi + %1], eax
+	mov ebp, edx                  ; t
+	mov eax, esi
+	mov edx, TEN19_HI
+	mul edx
+	add eax, ebp
+	adc edx, 0
+	add eax, ecx
+	adc edx, 0
+	mov ebx, eax
+	mov ecx, edx
+%endmacro
+
+%define LEFT   esp
+%define SPTR   esp+4
+%define LIM    esp+8
+%define RIDX   esp+12
+%define VEND   esp+16
+%define FRAME  20
 
 %define TEN19_LO 89E80000h        ; 10^19 = 8AC72304_89E80000h
 %define TEN19_HI 8AC72304h
@@ -64,43 +78,50 @@ ENTRY Fullint64FromDecStringWin
 	sub esp, FRAME
 	; arguments: [esp+FRAME+20] value, +24 valueBuf, +28 resultBuf, +32 lenValue, +36 &lenResult
 	mov esi, [esp+FRAME+20]       ; the chars
-	mov edi, [esp+FRAME+24]       ; the temp words
-	mov ebp, [esp+FRAME+32]       ; string len
-	mov dword [CNT], 0
+	mov ebp, [esp+FRAME+32]       ; the digits left
+	mov edi, [esp+FRAME+28]
+	mov eax, [esp+FRAME+36]
+	mov eax, [eax]                ; the buffer's length (ref int)
+	lea edx, [edi + eax*8]
+	mov [VEND], edx               ; the value's end
+	dec eax
+	mov [RIDX], eax               ; the first word's index
 
-	mov eax, ebp                  ; the first chunk takes len % 19 digits (19 when 0)
+	mov eax, ebp                  ; the first chunk: len % 19 digits
 	xor edx, edx
 	mov ecx, 19
 	div ecx
-	mov dword [BLK], 19
-	test edx, edx
-	jz .readLoop
-	mov [BLK], edx
-
-.readLoop:
-	cmp dword [BLK], 19
-	je .full
 	xor ebx, ebx                  ; chunk = 0 (ecx:ebx)
 	xor ecx, ecx
-.parseBloch:
-	dec ebp
-	js .parseBlockDone
-	imul ecx, ecx, 10             ; chunk·10 (< 10^19, fits 64 bits)
+	test edx, edx
+	jz .first
+	sub ebp, edx
+	mov edi, edx
+.digit:                           ; digit by digit: chunk·10 + digit (< 10^19, fits 64 bits)
+	imul ecx, ecx, 10
 	mov eax, ebx
 	mov edx, 10
 	mul edx
 	mov ebx, eax
 	add ecx, edx
-	movzx eax, byte [esi]         ; + digit
+	movzx eax, byte [esi]
 	inc esi
 	sub eax, 30h
 	add ebx, eax
 	adc ecx, 0
-	dec dword [BLK]
-	jnz .parseBloch
-	jmp .parseBlockDone
-.full:                            ; a full chunk, 19 digits = 8 + 8 + 3: four at once (SWAR, as x64's
-	mov eax, [esi]                ; eight), chunk = (A * 10^8 + B) * 1000 + C
+	dec edi
+	jnz .digit
+.first:
+	mov edi, [VEND]
+	mov [edi - 8], ebx
+	mov [edi - 4], ecx
+
+.chunk:
+	test ebp, ebp
+	jz .done
+	; a full chunk, 19 digits = 8 + 8 + 3: four at once (SWAR, as x64's eight),
+	; chunk = (A * 10^8 + B) * 1000 + C
+	mov eax, [esi]
 	DIGITS4
 	mov ebx, eax
 	mov eax, [esi + 4]
@@ -135,105 +156,40 @@ ENTRY Fullint64FromDecStringWin
 	sub edx, 30h
 	lea eax, [eax + eax * 4]
 	lea eax, [edx + eax * 2]
-	add ebx, eax
+	add ebx, eax                  ; the carry in: the chunk
 	adc ecx, 0
 	add esi, 19
 	sub ebp, 19
-.parseBlockDone:
-	mov eax, [CNT]
+	mov [SPTR], esi
+	mov [LEFT], ebp
+
+	mov edi, [esp+FRAME+28]       ; the pass: value = value·10^19 + chunk, from the lowest word up
+	mov eax, [RIDX]
+	lea eax, [edi + eax*8]
+	mov [LIM], eax
+	mov edi, [VEND]
+	align 16
+.word:
+	HALF -8
+	HALF -4
+	sub edi, 8
+	cmp edi, [LIM]
+	jne .word
+
+	mov esi, [SPTR]
+	mov ebp, [LEFT]
+	mov eax, ebx                  ; the carry out: a new top word
+	or eax, ecx
+	jz .chunk
+	mov eax, [RIDX]
+	test eax, eax
+	jz .bufferOut
+	dec eax
+	mov [RIDX], eax
+	mov edi, [esp+FRAME+28]
 	mov [edi + eax*8], ebx
 	mov [edi + eax*8 + 4], ecx
-	inc dword [CNT]
-
-	mov dword [BLK], 19
-	cmp ebp, 0
-	jg .readLoop
-
-.readDone:
-	mov [BASE], edi               ; store the temp base
-	mov ebp, [CNT]                ; value len
-	mov eax, [esp+FRAME+36]
-	mov eax, [eax]
-	mov [RIDX], eax               ; result len value (ref int)
-	mov edi, [esp+FRAME+28]       ; result buffer
-
-.mainLoop:
-	mov [LEFT], ebp
-	mov esi, [BASE]               ; restore the temp address
-	xor eax, eax
-	mov [CLO], eax                ; carry = 0
-	mov [CHI], eax
-.div2longLoop:
-	;exif if it's the end of dividend
-	cmp dword [LEFT], 0
-	je .div2longDone
-
-	; acc = carry·10^19 + word (128 bits: A3 A2 ecx ebx)
-	mov eax, [CLO]
-	mov edx, TEN19_LO
-	mul edx
-	mov ebx, eax                  ; A0
-	mov ecx, edx                  ; A1
-	mov eax, [CLO]
-	mov edx, TEN19_HI
-	mul edx
-	add ecx, eax
-	adc edx, 0
-	mov [A2], edx
-	mov dword [A3], 0
-	mov eax, [CHI]
-	mov edx, TEN19_LO
-	mul edx
-	add ecx, eax
-	adc [A2], edx
-	adc dword [A3], 0
-	mov eax, [CHI]
-	mov edx, TEN19_HI
-	mul edx
-	add [A2], eax
-	adc [A3], edx
-	add ebx, [esi]                ; + word
-	adc ecx, [esi + 4]
-	adc dword [A2], 0
-	adc dword [A3], 0
-
-	mov eax, [A2]                 ; acc >> 64 -> the word
-	mov edx, [A3]
-	mov [esi], eax
-	mov [esi + 4], edx
-	mov [CLO], ebx                ; acc low 64 bits -> carry
-	mov [CHI], ecx
-	add esi, 8
-
-	;decrease the buffer size
-	or eax, edx
-	jnz .div2longDec
-	cmp ebp, [LEFT]
-	jne .div2longDec
-	dec ebp
-	add dword [BASE], 8
-.div2longDec:
-	dec dword [LEFT]
-	jmp .div2longLoop
-
-.div2longDone:
-	dec dword [RIDX]
-	js .bufferOut
-	mov eax, [RIDX]
-	mov ecx, [CLO]
-	mov [edi + eax*8], ecx
-	mov ecx, [CHI]
-	mov [edi + eax*8 + 4], ecx
-
-	;exit if the buffer is empty
-	cmp ebp, 1
-	jb .done
-	ja .mainLoop
-	mov esi, [BASE]
-	mov eax, [esi]
-	or eax, [esi + 4]
-	jz .done
-	jmp .mainLoop
+	jmp .chunk
 
 .bufferOut:
 	mov dword [RIDX], 0

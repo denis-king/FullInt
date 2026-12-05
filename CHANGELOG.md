@@ -34,6 +34,13 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 - **Changed - C++ ToString on narrow ARM64 cores** (Neoverse-N1): the kernel to 24 words, no
   fraction leaves (the paired-pass kernel wins there), the prepared divisions from 64 words: 16
   words 0.74 of the time, 32-64 0.91-0.92, 128-1024 0.95-0.97.
+- **Changed - the FromDecString kernel (Parse below 912 digits) on Horner's rule** (x64, x86,
+  ARM64): value = value · 10^19 + chunk from the lowest word up, the chain through the carry alone
+  where the old passes (the chunks divided by 2^64) chained every multiplication. x64 (Zen 3) the
+  kernel at 3-64 words 0.80 -> 1.1-1.3 of GMP's speed, Parse below 912 digits everywhere again (x64
+  had 456): Parse 0.78-0.90 of the time to 1024 words; x86 0.90-0.98 to 64; Neoverse-N1 0.95-0.97
+  at 4-64; Cortex-X1 0.69-0.94 at 8-4096 (against GMP 1.06-1.27 -> 0.81-1.05), C++ there with the
+  kernel to 1824 digits (wide ARM64 cores). .NET and C++ alike.
 
 ## 1.0.0-preview.1
 

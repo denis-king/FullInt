@@ -62,11 +62,13 @@ struct DecimalConversion
 #else
     static inline int ToStringThreshold = 24;
 #endif
-    // digits; below: the FromDecString kernel. x64: 456 - fullint_tune on Zen 3 (4 runs, 0.93-0.97
-    // of 912), Xeon 6975P, Xeon 8573C, EPYC 7763 (GitHub's runners: 228-456); fullint_bench_api on
-    // Zen 3, of 912: Parse 0.95-0.98 from 16 words. Elsewhere 912 (ARM64: N1 and M1 kept it).
-#if FULLINT_X64
-    static inline int ParseThreshold = 24 * 19;
+    // digits; below: the FromDecString kernel. x64 had 456 while the kernel chained its
+    // multiplications; with Horner's rule (the chain the carry alone) Zen 3 takes 912 again
+    // (fullint_bench_api, of 456: Parse 0.82-0.94 at 32-256 words; 1824 no better), Neoverse-N1
+    // too (1824: 64-256 words 1.06-1.11 of 912). The wide ARM64 cores (Cortex-X1) 1824: of 912,
+    // 64 words 0.86, 128 0.94, 256 0.95.
+#if FULLINT_ARM64
+    static inline int ParseThreshold = Cpu::ArmNarrow() ? 48 * 19 : 96 * 19;
 #else
     static inline int ParseThreshold = 48 * 19;
 #endif

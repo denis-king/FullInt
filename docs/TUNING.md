@@ -119,7 +119,7 @@ Neoverse-N2, Apple M1, Intel Mac). The machine running the tuner was not always 
 
 | | Changed |
 |---|---|
-| C++ x64 | `parse` 912 → 456, `cyclic` 2048 → 724 |
+| C++ x64 | `parse` 912 → 456 (back to 912 on 2026-12-05: the FromDecString kernel on Horner's rule), `cyclic` 2048 → 724 |
 | C++ x86 (AVX2) | `newtonlong` 1024 → 364 |
 | C++ ARM64 narrow (N1) | `sqr` 96 → 24, `mullo` 96 → 36, `tostring` 24 → 12, `cyclic` 2048 → 724 |
 | .NET x64 | `cyclic` 2048 → 1024 |
