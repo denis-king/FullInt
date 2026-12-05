@@ -16,64 +16,99 @@
 //      n >= 1 words each, r may be a or b; s = 1..63. AddRsh keeps the carry (it is shifted in
 //      at the top); SubRsh returns the borrow (0 when a >= b).
 //  Limbs big-endian (index 0 = the most significant word): every pass from the low end up, the
-//  carry chain in the flags (the loop's counters by sub / cbnz, the shifts by register: none
-//  touches them).
+//  carry chain in the flags (the counters by sub / cbnz, the shifts by register: none touches
+//  them). Four words a step; the shifted word (b_i << s) | (b_i-1 >> (64 - s)) one extr for the
+//  shifts the Toom levels use most (Lsh 1, 2, 4; Rsh 1, 2, 3), lsl / lsr / orr for the others
+//  (Neoverse-N1, 88 words: 2.4-2.8 cycles a word with two words a step and no extr).
 // =============================================================================
 
-// one word of a + (b << s) / a - (b << s): x9 the b word, x7 the b word below (out: x9), x12 a
-// word to x12; x5 = s, x6 = 64 - s
-.macro LSH_WORD op, bw, prev, aw, t, u
-    lsl \t, \bw, x5
-    lsr \u, \prev, x6
+// t = the shifted word from hi (this one) and lo (the one below): left by s (Lsh, hi << s with
+// lo's top bits) or right by s (Rsh, lo >> s with hi's low bits); imm = s, or 0: x5 = s, x6 = 64 - s
+.macro SHL_PAIR t, hi, lo, imm, u
+.if \imm
+    extr \t, \hi, \lo, #(64 - \imm)
+.else
+    lsl \t, \hi, x5
+    lsr \u, \lo, x6
     orr \t, \t, \u
-    \op \aw, \aw, \t
+.endif
+.endm
+.macro SHR_PAIR t, hi, lo, imm, u
+.if \imm
+    extr \t, \hi, \lo, #\imm
+.else
+    lsr \t, \lo, x5
+    lsl \u, \hi, x6
+    orr \t, \t, \u
+.endif
 .endm
 
-.macro LSH_BODY op, flags, rest, out, blong
-    sxtw x5, w5
-    mov x6, #64
-    sub x6, x6, x5
-    add x0, x0, x3, lsl #3              // past the lowest words
-    add x1, x1, x4, lsl #3
-.if \blong
-    cmp x3, x4                          // r: max(la, lb) words
-    csel x7, x3, x4, hi
-    add x2, x2, x7, lsl #3
-    b.hs 1f
-    sub x16, x4, x3                     // b longer: its words above a's (x16), the common part
-    mov x4, x3
-    b 7f
-1:  mov x16, xzr
-7:
-.else
-    add x2, x2, x3, lsl #3
-.endif
-    sub x3, x3, x4                      // a's words above b's
-    mov x7, xzr                         // the b word below
+// a ± (b << s); x7 the b word below, x16 b's words above a's (AddLsh), x3 a's words above b's,
+// x4 the common words
+.macro LSH_BODY op, flags, rest, out, blong, imm
     \flags                              // the carry in: none
-    tbz x4, #0, 2f
-    ldr x9, [x1, #-8]!                  // an odd word alone
+    and x17, x4, #3                     // (and: no flags)
+    cbz x17, 2f
+1:  ldr x9, [x1, #-8]!                  // the words below a multiple of four one at a time
     ldr x12, [x0, #-8]!
-    LSH_WORD \op, x9, x7, x12, x10, x11
+    SHL_PAIR x10, x9, x7, \imm, x11
+    \op x12, x12, x10
     str x12, [x2, #-8]!
     mov x7, x9
-2:  lsr x4, x4, #1
+    sub x17, x17, #1
+    cbnz x17, 1b
+2:  lsr x4, x4, #2
     cbz x4, 4f
-3:  ldp x8, x9, [x1, #-16]!             // two words: x9 the lower
-    ldp x13, x12, [x0, #-16]!
-    LSH_WORD \op, x9, x7, x12, x10, x11
-    LSH_WORD \op, x8, x9, x13, x10, x11
-    stp x13, x12, [x2, #-16]!
-    mov x7, x8
+.if \imm
+3:  ldp x8, x9, [x1, #-16]              // four words, every load first (as AddN): b x9 the
+    ldp x15, x14, [x1, #-32]!           // lowest, then x8, x14, x15; a x12, x13, x10, x11
+    ldp x13, x12, [x0, #-16]
+    ldp x11, x10, [x0, #-32]!
+    extr x17, x9, x7, #(64 - \imm)
+    extr x9, x8, x9, #(64 - \imm)
+    extr x8, x14, x8, #(64 - \imm)
+    extr x14, x15, x14, #(64 - \imm)
+    \op x12, x12, x17
+    \op x13, x13, x9
+    \op x10, x10, x8
+    \op x11, x11, x14
+    stp x13, x12, [x2, #-16]
+    stp x11, x10, [x2, #-32]!
+    mov x7, x15
     sub x4, x4, #1
     cbnz x4, 3b
+.else
+3:  ldp x8, x9, [x1, #-16]              // the same with the shifts by register: each word's
+    ldp x15, x14, [x1, #-32]!           // bits for the next one taken before it is shifted
+    ldp x13, x12, [x0, #-16]
+    ldp x11, x10, [x0, #-32]!
+    lsr x17, x7, x6
+    lsr x7, x9, x6
+    lsl x9, x9, x5
+    orr x9, x9, x17                     // word 0
+    lsr x17, x8, x6
+    lsl x8, x8, x5
+    orr x8, x8, x7                      // word 1
+    lsr x7, x14, x6
+    lsl x14, x14, x5
+    orr x14, x14, x17                   // word 2
+    lsl x17, x15, x5
+    orr x17, x17, x7                    // word 3
+    \op x12, x12, x9
+    \op x13, x13, x8
+    \op x10, x10, x14
+    \op x11, x11, x17
+    stp x13, x12, [x2, #-16]
+    stp x11, x10, [x2, #-32]!
+    mov x7, x15
+    sub x4, x4, #1
+    cbnz x4, 3b
+.endif
 4:
 .if \blong
     cbz x16, 8f
 9:  ldr x9, [x1, #-8]!                  // b's words above a's: (b << s) + the carry
-    lsl x10, x9, x5
-    lsr x11, x7, x6
-    orr x10, x10, x11
+    SHL_PAIR x10, x9, x7, \imm, x11
     adcs x12, xzr, x10
     str x12, [x2, #-8]!
     mov x7, x9
@@ -98,6 +133,42 @@
     ret
 .endm
 
+// the entry: pointers past the lowest words, the lengths; then one body for each extr shift
+.macro LSH_ENTRY op, flags, rest, out, blong, name
+    sxtw x5, w5
+    mov x6, #64
+    sub x6, x6, x5
+    add x0, x0, x3, lsl #3
+    add x1, x1, x4, lsl #3
+.if \blong
+    cmp x3, x4                          // r: max(la, lb) words
+    csel x7, x3, x4, hi
+    add x2, x2, x7, lsl #3
+    mov x16, xzr
+    b.hs 1f
+    sub x16, x4, x3                     // b longer: its words above a's (x16), the common part
+    mov x4, x3
+1:
+.else
+    add x2, x2, x3, lsl #3
+.endif
+    sub x3, x3, x4                      // a's words above b's
+    mov x7, xzr                         // the b word below
+    cmp x5, #1
+    b.eq \name\()_1
+    cmp x5, #2
+    b.eq \name\()_2
+    cmp x5, #4
+    b.eq \name\()_4
+    LSH_BODY \op, \flags, \rest, \out, \blong, 0
+\name\()_1:
+    LSH_BODY \op, \flags, \rest, \out, \blong, 1
+\name\()_2:
+    LSH_BODY \op, \flags, \rest, \out, \blong, 2
+\name\()_4:
+    LSH_BODY \op, \flags, \rest, \out, \blong, 4
+.endm
+
 .macro CARRY_CLEAR
     cmn xzr, xzr                        // C = 0
 .endm
@@ -113,23 +184,64 @@
 .endm
 
 ENTRY Fullint64AddLshWIN
-    LSH_BODY adcs, CARRY_CLEAR, adcs, OUT_ADD, 1
+    LSH_ENTRY adcs, CARRY_CLEAR, adcs, OUT_ADD, 1, .Laddlsh
 END Fullint64AddLshWIN
 
 ENTRY Fullint64SubLshWIN
-    LSH_BODY sbcs, CARRY_SET, sbcs, OUT_SUB, 0
+    LSH_ENTRY sbcs, CARRY_SET, sbcs, OUT_SUB, 0, .Lsublsh
 END Fullint64SubLshWIN
 
-// (a ± b) >> s: x7 the sum below (its word goes out when the next one is known); x9 the write
-// pointer; x5 = s, x6 = 64 - s
-.macro RSH_OUT lo, hi, t
-    lsr \t, \lo, x5
-    lsl x10, \hi, x6
-    orr \t, \t, x10
-    str \t, [x9, #-8]!
+// (a ± b) >> s: x7 the sum below (its word goes out when the next one is known), x9 the write
+// pointer, x3 the words after the lowest
+.macro RSH_BODY first, op, last, imm
+    ldr x7, [x0, #-8]!                  // the lowest word: no output yet
+    ldr x8, [x1, #-8]!
+    \first x7, x7, x8
+    and x17, x3, #3
+    cbz x17, 2f
+1:  ldr x12, [x0, #-8]!                 // the words below a multiple of four one at a time
+    ldr x8, [x1, #-8]!
+    \op x12, x12, x8
+    SHR_PAIR x11, x12, x7, \imm, x10
+    str x11, [x9, #-8]!
+    mov x7, x12
+    sub x17, x17, #1
+    cbnz x17, 1b
+2:  lsr x3, x3, #2
+    cbz x3, 4f
+3:  ldp x13, x12, [x0, #-16]            // four words, every load first: x12 the lowest, then
+    ldp x15, x14, [x0, #-32]!           // x13, x14, x15
+    ldp x8, x10, [x1, #-16]
+    ldp x17, x11, [x1, #-32]!
+    \op x12, x12, x10
+    \op x13, x13, x8
+    \op x14, x14, x11
+    \op x15, x15, x17
+    SHR_PAIR x8, x12, x7, \imm, x16
+    SHR_PAIR x10, x13, x12, \imm, x16
+    SHR_PAIR x11, x14, x13, \imm, x16
+    SHR_PAIR x17, x15, x14, \imm, x16
+    stp x10, x8, [x9, #-16]
+    stp x17, x11, [x9, #-32]!
+    mov x7, x15
+    sub x3, x3, #1
+    cbnz x3, 3b
+4:  \last \imm
+    ret
 .endm
 
-.macro RSH_BODY first, op, last
+.macro RSH_LAST_ADD imm
+    cset x8, cs                         // the carry: shifted in at the top
+    SHR_PAIR x11, x8, x7, \imm, x10
+    str x11, [x9, #-8]!
+.endm
+.macro RSH_LAST_SUB imm
+    cset x0, cc                         // the borrow (0 when a >= b)
+    lsr x11, x7, x5
+    str x11, [x9, #-8]!
+.endm
+
+.macro RSH_ENTRY first, op, last, name
     sxtw x4, w4
     mov x5, x4
     mov x6, #64
@@ -138,47 +250,28 @@ END Fullint64SubLshWIN
     add x1, x1, x3, lsl #3
     add x2, x2, x3, lsl #3
     mov x9, x2
-    ldr x7, [x0, #-8]!                  // the lowest word: no output yet
-    ldr x8, [x1, #-8]!
-    \first x7, x7, x8
     sub x3, x3, #1
-    tbz x3, #0, 2f
-    ldr x12, [x0, #-8]!                 // an odd word alone
-    ldr x8, [x1, #-8]!
-    \op x12, x12, x8
-    RSH_OUT x7, x12, x11
-    mov x7, x12
-2:  lsr x3, x3, #1
-    cbz x3, 4f
-3:  ldp x13, x12, [x0, #-16]!           // two words: x12 the lower
-    ldp x15, x14, [x1, #-16]!
-    \op x12, x12, x14
-    \op x13, x13, x15
-    RSH_OUT x7, x12, x11
-    RSH_OUT x12, x13, x11
-    mov x7, x13
-    sub x3, x3, #1
-    cbnz x3, 3b
-4:  \last
-    ret
-.endm
-
-.macro RSH_LAST_ADD
-    cset x8, cs                         // the carry: shifted in at the top
-    RSH_OUT x7, x8, x11
-.endm
-.macro RSH_LAST_SUB
-    cset x0, cc                         // the borrow (0 when a >= b)
-    lsr x11, x7, x5
-    str x11, [x9, #-8]!
+    cmp x5, #1
+    b.eq \name\()_1
+    cmp x5, #2
+    b.eq \name\()_2
+    cmp x5, #3
+    b.eq \name\()_3
+    RSH_BODY \first, \op, \last, 0
+\name\()_1:
+    RSH_BODY \first, \op, \last, 1
+\name\()_2:
+    RSH_BODY \first, \op, \last, 2
+\name\()_3:
+    RSH_BODY \first, \op, \last, 3
 .endm
 
 ENTRY Fullint64AddRshWIN
-    RSH_BODY adds, adcs, RSH_LAST_ADD
+    RSH_ENTRY adds, adcs, RSH_LAST_ADD, .Laddrsh
 END Fullint64AddRshWIN
 
 ENTRY Fullint64SubRshWIN
-    RSH_BODY subs, sbcs, RSH_LAST_SUB
+    RSH_ENTRY subs, sbcs, RSH_LAST_SUB, .Lsubrsh
 END Fullint64SubRshWIN
 
 // uint64 Fullint64MulSmallWIN(x, r, int64 n, uint64 c): r = x·c (n words, r may be x), c < 2^32;
