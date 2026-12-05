@@ -180,3 +180,49 @@ END Fullint64AddRshWIN
 ENTRY Fullint64SubRshWIN
     RSH_BODY subs, sbcs, RSH_LAST_SUB
 END Fullint64SubRshWIN
+
+// uint64 Fullint64MulSmallWIN(x, r, int64 n, uint64 c): r = x·c (n words, r may be x), c < 2^32;
+// returns the carry word. Without umulh (4 cycles of Neoverse-N1's multiplier, mul 3: a word
+// product 7 cycles): x = xh·2^32 + xl, two 32x32 products p0 = xl·c, p1 = xh·c; the word is
+// p0 + (p1 << 32) + (the previous p1 >> 32) + the carry - p0 plus the previous p1's high half
+// cannot overflow ((2^32 - 1)^2 + 2^32 - 1 < 2^64), so one carry chain (adcs) runs through. x7
+// the previous p1.
+
+ENTRY Fullint64MulSmallWIN
+    add x0, x0, x2, lsl #3
+    add x1, x1, x2, lsl #3
+    mov x7, xzr
+    cmn xzr, xzr                        // C = 0
+    tbz x2, #0, 2f
+    ldr x9, [x0, #-8]!                  // an odd word alone
+    lsr x10, x9, #32
+    umull x11, w9, w3
+    umull x12, w10, w3
+    add x11, x11, x7, lsr #32
+    lsl x13, x12, #32
+    adcs x11, x11, x13
+    mov x7, x12
+    str x11, [x1, #-8]!
+2:  lsr x2, x2, #1
+    cbz x2, 4f
+3:  ldp x8, x9, [x0, #-16]!             // two words: x9 the lower
+    lsr x10, x9, #32
+    umull x11, w9, w3
+    umull x12, w10, w3
+    add x11, x11, x7, lsr #32
+    lsl x13, x12, #32
+    adcs x11, x11, x13
+    lsr x10, x8, #32
+    umull x14, w8, w3
+    umull x15, w10, w3
+    add x14, x14, x12, lsr #32
+    lsl x13, x15, #32
+    adcs x14, x14, x13
+    mov x7, x15
+    stp x14, x11, [x1, #-16]!
+    sub x2, x2, #1
+    cbnz x2, 3b
+4:  lsr x0, x7, #32
+    adc x0, x0, xzr                     // the carry word
+    ret
+END Fullint64MulSmallWIN

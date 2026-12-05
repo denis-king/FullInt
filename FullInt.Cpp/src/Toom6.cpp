@@ -40,8 +40,12 @@ namespace {
 // r = x·c (x: l words with a zero top word, r: l words, r != x)
 void MulSmall(CSpan x, uint64_t c, Span r)
 {
+#if FULLINT_TOOM_FUSED
+    Fullint64MulSmallWIN(x.data(), r.data(), (int64_t)x.size(), c);   // (AArch64: no umulh; c < 2^16 here)
+#else
     uint64_t one[1] = { c };
     FullIntCore::Mult(x.subspan(1), CSpan(one, 1), r);
+#endif
 }
 
 // q = x / d, the division known to be exact

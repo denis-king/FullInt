@@ -515,6 +515,20 @@ void ToomLsh()
                     CHECK(ok, Str("SubLsh", la, lb, s * 10 + kind));
                 }
     for (int n : Lengths(12, { 33, 64, 66, 101 }))
+        for (uint64_t c : std::initializer_list<uint64_t>{ 0, 1, 3, 20, 4097, 48195, 0xFFFFFFFFull })
+            for (int kind = 0; kind < Kinds; kind++)
+            {
+                V x = Random(n, kind), ref(n + 1), r1(n + 2, Guard);
+                Fullint64MultWIN_generic(x.data(), &c, ref.data(), n, 1, n + 1);
+                AT("MulSmall n=%d c=%llu", n, (unsigned long long)c);
+                uint64_t top = Fullint64MulSmallWIN(x.data(), r1.data() + 1, n, c);
+                bool ok = top == ref[0] && r1[0] == Guard && r1[n + 1] == Guard && V(r1.begin() + 1, r1.end() - 1) == V(ref.begin() + 1, ref.end());
+                V y = x;
+                Fullint64MulSmallWIN(y.data(), y.data(), n, c);
+                ok = ok && y == V(ref.begin() + 1, ref.end());
+                CHECK(ok, Str("MulSmall", n, (long)(c & 0x7FFFFFFF), kind));
+            }
+    for (int n : Lengths(12, { 33, 64, 66, 101 }))
         for (int s : { 1, 2, 3, 31, 63 })
             for (int kind = 0; kind < Kinds; kind++)
             {

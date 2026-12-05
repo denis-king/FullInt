@@ -173,6 +173,8 @@ uint64_t Fullint64AddLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, i
 uint64_t Fullint64SubLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t la, int64_t lb, int s);
 void     Fullint64AddRshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t n, int s);
 uint64_t Fullint64SubRshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t n, int s);
+// r = x·c (n words, r may be x; c < 2^32: two 32x32 products a word, no umulh); returns the carry word
+uint64_t Fullint64MulSmallWIN(const uint64_t* x, uint64_t* r, int64_t n, uint64_t c);
 #endif
 
 #if FULLINT_GENERIC_KERNELS && FULLINT_ARM_ASM
