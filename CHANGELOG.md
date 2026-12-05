@@ -49,7 +49,10 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   1.27 -> 1.18 of GMP's time, 768 1.25 -> 1.10, 1152 1.44 -> 1.15, 1280 1.25 -> 1.11). Products
   128-256 words 0.975-0.98 of the time, a / b and a % b 0.96-0.98 at 1024-4096. Toom-3 from 80
   words, Toom-4 from 96 (both were 128): 108-120 words 1.16 -> 1.08 of GMP's time, 512 -> 1.14, 640
-  1.24 -> 1.16; Parse 256-1024 words 0.97 of the time.
+  1.24 -> 1.16; Parse 256-1024 words 0.97 of the time. Then the passes four words a step (1.8-2.0
+  cycles a word, were 2.4-2.8), the small multiplications of Toom-6 without umulh (3.2, were 7.0),
+  the middle of a Karatsuba level in one pass: products 32-128 words 0.985, 256 0.95 of the time;
+  against GMP 16-64 words 0.98-1.03, 128 1.07, 256 1.10, 1024 1.03.
 
 ## 1.0.0-preview.1
 
