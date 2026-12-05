@@ -53,6 +53,13 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   cycles a word, were 2.4-2.8), the small multiplications of Toom-6 without umulh (3.2, were 7.0),
   the middle of a Karatsuba level in one pass: products 32-128 words 0.985, 256 0.95 of the time;
   against GMP 16-64 words 0.98-1.03, 128 1.07, 256 1.10, 1024 1.03.
+- **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
+  starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
+  the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
+  one word of the divisor fewer a step (the error still below the guard word's ±1); a first
+  window below twice the divisor by a comparison. Burnikel–Ziegler from 64 words on narrow cores
+  (were 96). Neoverse-N1 against GMP: a / b 8-32 words 1.14-1.19 -> 1.07-1.09, 256 1.17 -> 1.08;
+  a % b 4-16 words 0.83-1.0, 64 1.19 -> 1.08.
 
 ## 1.0.0-preview.1
 

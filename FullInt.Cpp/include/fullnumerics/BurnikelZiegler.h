@@ -13,7 +13,13 @@ struct BurnikelZiegler
     // C# keeps 96 (each kernel call costs it more: Burnikel–Ziegler loses up to 128 words there);
     // here 40..48 are best (x64, Zen 3, a % b and a / b at 2N / N and 3N / N, of 96: 0.84-0.89
     // at 96 words, 0.78-0.83 at 128, 0.85-0.96 at 256-1024; mean 0.935).
+    // AArch64 narrow-multiplier cores (Neoverse-N1): 32 (24-32 alike), of GMP's time a % b at
+    // 64 words 1.19 -> 1.09, a / b at 256 1.17 -> 1.09.
+#if FULLINT_ARM64
+    static inline int Threshold = Cpu::ArmNarrow() ? 32 : 48;
+#else
     static inline int Threshold = 48;
+#endif
 
     // The kernel Div contract: a and b without leading zero words, a.size() >= b.size();
     // q: a.size() - b.size() + 1 words, r: b.size() + 2 words (the value right-aligned).

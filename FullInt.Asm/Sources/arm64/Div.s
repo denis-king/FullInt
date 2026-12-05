@@ -324,7 +324,8 @@ END Fullint64DivWin
 //  The quotient alone, approximately (x64 DivRecip.asm has the analysis): Q' ~ floor(A·β / B)
 //  within 1, lenA - lenB + 2 words (the quotient and a guard word below it), R unused, work:
 //  lenA + 2 words, U = [0, A, 0], lenB >= 3; the pass of a step on the top min(lenB, steps
-//  left + 2) words of B only. Returns 0; or 1 - saturated (the rest of Q' β - 1): the caller
+//  left + 1) words of B only (a divisor above DIVN_STACK words to shift: + 2, DIV_STEP; the
+//  bound at DIVN_STEP). Returns 0; or 1 - saturated (the rest of Q' β - 1): the caller
 //  divides exactly.
 // =============================================================================
 //  The kernels below take B and U normalized (B copied shifted on the stack, U shifted as it is
@@ -339,8 +340,17 @@ END Fullint64DivWin
 
 // one step, the window at x6: W[0], W[1] in x11, x12, W[2 ..] in memory; the quotient word to
 // [x2], x2 advanced; after it x11, x12 hold W[1], W[2] (the next window's top two). appr: as
-// DIV_STEP (the pass on the top min(lenB, steps left + 2) words of B; (n2, n1) above (d1, d0)
-// or a remainder from β^n up (r2 = 1) jump to sat).
+// DIV_STEP, the pass on the top min(lenB, steps left + 1) words of B ((n2, n1) above (d1, d0) or
+// a remainder from β^n up (r2 = 1) jump to sat). Left out: q^·B[k ..] at the step with s steps
+// left, k = s + 1 - below 2/β of B at the last window's scale, below 2·steps/β of B all of them
+// (the bound the result's ±1 needs: below B).
+//
+// The pass does not wait for the estimate's corrections: it multiplies by q (the 3-by-2's first
+// quotient, two multiplications after the window), q^ = q + 1 (x30 = -1: one more B, added to
+// each product's low word - and / adds / cinc on the ALUs, not the multiplier) or q (x30 = 0);
+// the rare q + 2 (r >= d after the correction) multiplies by q + 1 with x30 = -1. The quotient
+// word in x29. (Neoverse N1: the multiplier stood idle while q^ went through the corrections.)
+// x3, x10: scratch (saved around the steps).
 .macro DIVN_STEP appr, sat
     ldr x22, [x6, #16]                  // n0 = W[2]
     mov x0, xzr                         // r2
@@ -359,6 +369,8 @@ END Fullint64DivWin
     b.ne 43f
 .endif
 42: mov x14, #-1                        // q^ = β - 1: (r2 r1 r0) = (n2 n1 n0) - (β - 1)·(d1 d0)
+    mov x29, x14
+    mov x30, xzr
     adds x12, x8, x22                   //   = (d1 d0) + n0
     adcs x11, x7, xzr
     cset x0, hs
@@ -366,7 +378,7 @@ END Fullint64DivWin
 43: mul x13, x9, x11                    // 3-by-2: (n2 n1 n0) / (d1 d0)
     umulh x14, x9, x11
     adds x13, x13, x12
-    adc x14, x14, x11                   // (q : q0) = v·n2 + (n2 : n1)
+    adc x14, x14, x11                   // (q : q0) = v·n2 + (n2 : n1); the pass multiplies by q
     msub x11, x7, x14, x12              // r1 = n1 - d1·q
     subs x12, x22, x8
     sbc x11, x11, x7                    // (r1 : r0) = (r1 : n0) - (d1 : d0)
@@ -374,25 +386,27 @@ END Fullint64DivWin
     umulh x19, x8, x14                  // d0·q
     subs x12, x12, x15
     sbc x11, x11, x19
-    add x14, x14, #1
     cmp x11, x13
-    csetm x23, hs                       // r1 >= q0: q - 1, (r1 : r0) + (d1 : d0)
-    add x14, x14, x23
+    csetm x23, hs                       // r1 >= q0: q^ = q, (r1 : r0) + (d1 : d0); else q + 1
+    mvn x30, x23                        // -1: q^ = q + 1 (the pass adds B once more)
+    sub x29, x14, x30                   // q^
     and x15, x23, x8
     and x19, x23, x7
     adds x12, x12, x15
     adc x11, x11, x19
-    cmp x11, x7                         // (r1 : r0) >= (d1 : d0) (rare): q + 1, (r1 : r0) - (d1 : d0)
+    cmp x11, x7                         // (r1 : r0) >= (d1 : d0) (rare): q^ + 1, (r1 : r0) - (d1 : d0)
     b.lo 45f
     b.hi 44f
     cmp x12, x8
     b.lo 45f
-44: add x14, x14, #1
-    subs x12, x12, x8
+44: subs x12, x12, x8
     sbc x11, x11, x7
-45: cbz x14, 56f                        // q^ = 0: the window below stays
+    sub x14, x14, x30                   // the pass by q^ (q or q + 1) and B once more
+    mov x30, #-1
+    add x29, x29, #1
+45: cbz x29, 56f                        // q^ = 0: the window below stays
 .if \appr
-    add x15, x4, #2                     // the words of B kept: min(lenB, steps left + 2)
+    add x15, x4, #1                     // the words of B kept: min(lenB, steps left + 1)
     cmp x15, x5
     csel x15, x15, x5, lo
 .else
@@ -404,10 +418,13 @@ END Fullint64DivWin
     add x20, x20, #8                    // past W's word against B's lowest one
     mov x21, xzr                        // the carry (the amount owed to the next word up)
     tbz x24, #0, 46f                    // W -= q^·B from the low end: an odd word first,
-    ldr x13, [x19, #-8]!                // then two, then four a step (as DIV_STEP's)
-    ldr x15, [x20, #-8]!
-    mul x16, x13, x14
+    ldr x13, [x19, #-8]!                // then two, then four a step (as DIV_STEP's); each
+    ldr x15, [x20, #-8]!                // product q·b + (b & x30) (< β^2 - β: its high word
+    mul x16, x13, x14                   // + 1 fits)
+    and x3, x13, x30
     umulh x21, x13, x14
+    adds x16, x16, x3
+    cinc x21, x21, hs
     subs x15, x15, x16
     cinc x21, x21, lo
     str x15, [x20]
@@ -417,6 +434,12 @@ END Fullint64DivWin
     umulh x22, x13, x14
     mul x17, x15, x14
     umulh x23, x15, x14
+    and x3, x13, x30
+    and x10, x15, x30
+    adds x16, x16, x3
+    cinc x22, x22, hs
+    adds x17, x17, x10
+    cinc x23, x23, hs
     ldp x15, x13, [x20, #-16]!
     subs x13, x13, x16
     sbcs x15, x15, x17
@@ -433,10 +456,22 @@ END Fullint64DivWin
     mul x23, x15, x14
     mul x25, x16, x14
     mul x26, x17, x14
+    and x3, x13, x30
+    and x10, x15, x30
     umulh x13, x13, x14
     umulh x15, x15, x14
+    adds x22, x22, x3
+    cinc x13, x13, hs
+    adds x23, x23, x10
+    cinc x15, x15, hs
+    and x3, x16, x30
+    and x10, x17, x30
     umulh x16, x16, x14
     umulh x17, x17, x14
+    adds x25, x25, x3
+    cinc x16, x16, hs
+    adds x26, x26, x10
+    cinc x17, x17, hs
     ldp x27, x28, [x20, #-16]!
     subs x22, x28, x22
     sbcs x23, x27, x23
@@ -457,9 +492,9 @@ END Fullint64DivWin
     sbcs x11, x11, xzr
     sbc x0, x0, xzr
     tbz x0, #63, 52f
-50: sub x14, x14, #1                    // W < 0: q^ - 1, W += B
+50: sub x29, x29, #1                    // W < 0: q^ - 1, W += B
 .if \appr
-    add x15, x4, #2                     // the same words of B as the pass
+    add x15, x4, #1                     // the same words of B as the pass
     cmp x15, x5
     csel x15, x15, x5, lo
 .else
@@ -485,7 +520,7 @@ END Fullint64DivWin
 .if \appr
     cbnz x0, \sat                       // the window reached β^n (the left-out error)
 .endif
-56: str x14, [x2], #8
+56: str x29, [x2], #8
 .endm
 
 .macro DIV_LONG appr
@@ -581,15 +616,53 @@ END Fullint64DivWin
     ldp x7, x8, [x1]                    // d1, d0
     RECIP x9, x7, x13, x14, x15, x19, x20, x21, x22, x23, x24
     RECIP_3BY2 x9, x7, x8, x13, x14, x15
-    ldp x11, x12, [x6]                  // the window's top two words
+    stp x3, x10, [sp, #-16]!            // (the steps' scratch; R and sh back after them)
+    stp x29, x30, [sp, #-16]!
+    // U[0] = 0 (sh = 0 always; sh > 0 when A's top sh bits are 0): the first window [0, U[1 .. n]]
+    // is below 2B, its quotient word 0 or 1 - by a comparison and a subtraction (a word a cycle
+    // or two), not a step (the 3-by-2 estimate and a pass of the slow multiplier)
+    ldr x13, [x6]
+    cbnz x13, 74f
+    add x19, x6, #8
+    mov x20, x1
+    mov x21, x5
+70: ldr x16, [x19], #8                  // U[1 ..] against B from the top
+    ldr x17, [x20], #8
+    cmp x16, x17
+    b.ne 71f
+    subs x21, x21, #1
+    b.ne 70b                            // all equal: C set (>=)
+71: mov x14, xzr
+    b.lo 73f                            // U[1 .. n] < B: 0
+    mov x14, #1                         // U[1 .. n] -= B from the low end
+    add x19, x6, x5, lsl #3
+    add x19, x19, #8
+    add x20, x1, x5, lsl #3
+    mov x21, x5
+    cmp xzr, xzr                        // C set: no borrow
+72: ldr x16, [x19, #-8]!
+    ldr x17, [x20, #-8]!
+    sbcs x16, x16, x17
+    str x16, [x19]
+    sub x21, x21, #1
+    cbnz x21, 72b
+73: str x14, [x2], #8
+    add x6, x6, #8                      // the next window: one word down
+    sub x4, x4, #1
+74: ldp x11, x12, [x6]                  // the window's top two words
+    cbz x4, 64f                         // (Div with lenA = lenB: that word was the quotient)
 61: DIVN_STEP \appr, 66f
     add x6, x6, #8                      // the next window: one word down
     subs x4, x4, #1
     b.ne 61b
+64: ldp x29, x30, [sp], #16
+    ldp x3, x10, [sp], #16
 .if \appr
     mov x0, xzr                         // 0: Q' within 1
     b 67f
-66: mov x13, #-1                        // saturated: the rest of Q' (this word on) β - 1
+66: ldp x29, x30, [sp], #16
+    ldp x3, x10, [sp], #16
+    mov x13, #-1                        // saturated: the rest of Q' (this word on) β - 1
 65: str x13, [x2], #8
     subs x4, x4, #1
     b.ne 65b
