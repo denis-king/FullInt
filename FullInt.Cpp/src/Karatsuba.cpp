@@ -163,6 +163,26 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     // (N1: 1-3% slower at 16-256 words).
     size_t hl = len - 3 * m;                                       // z2h's words
     uint64_t* p = r.data() + len;                                  // past the lowest word
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+    // AArch64: the whole middle with ∓ zm in one pass (ToomLsh.s), the two carries it leaves
+    // (-1..3) added here (Neoverse-N1: a call and its passes over m words ~10 cycles each)
+    if (sa != 0 && sb != 0)
+    {
+        uint64_t c = (sa == sb ? Fullint64KaraMidSubWIN : Fullint64KaraMidAddWIN)(p, zm.data() + 2 * m, (int64_t)m, (int64_t)hl);
+        auto ripple = [&](size_t pos, int v)
+        {
+            for (size_t i = pos; i < len && v != 0; i++)
+            {
+                uint64_t& w = *(p - i - 1);
+                if (v > 0) { uint64_t s = w + (uint64_t)v; v = s < w; w = s; }
+                else { v = w == 0 ? -1 : 0; w--; }
+            }
+        };
+        ripple(2 * m, (int)(c & 0xFF) - 1);
+        ripple(3 * m, (int)((c >> 8) & 0xFF) - 1);
+        return;
+    }
+#endif
     auto at = [&](size_t pos, size_t w) { return p - pos - w; };   // the words [pos, pos + w)
     uint64_t cH = Fullint64AddNWIN(at(m, m), at(2 * m, m), at(2 * m, m), (int64_t)m);   // H into z2l's place
     uint64_t c1 = Fullint64AddNWIN(at(0, m), at(2 * m, m), at(m, m), (int64_t)m);       // [m, 2m) = z0l + H

@@ -514,6 +514,44 @@ void ToomLsh()
                     ok = r1[0] == Guard && r1[la + 1] == Guard && d == c && V(r1.begin() + 1, r1.end() - 1) == a;
                     CHECK(ok, Str("SubLsh", la, lb, s * 10 + kind));
                 }
+    // the Karatsuba middle: against the passes of the portable kernels
+    for (int m : Lengths(13, { 16, 17, 33, 64 }))
+        for (int hl = std::max(0, m - 2); hl <= m; hl++)
+            for (int sub = 0; sub < 2; sub++)
+                for (int kind = 0; kind < Kinds; kind++)
+                {
+                    int len = 3 * m + hl;
+                    V r = Random(len, kind), zm = Random(2 * m, (kind + 1) % Kinds), ref = r;
+                    // the reference: H, the blocks, ∓ zm over [m, 3m), as 128-bit sums
+                    auto P = [&](V& v, int pos) -> uint64_t& { return v[len - 1 - pos]; };
+                    V H(m);
+                    unsigned __int128 cH = 0, c1 = 0, c2 = 0;
+                    __int128 d1 = 0, d2 = 0;
+                    for (int i = 0; i < m; i++)
+                    {
+                        unsigned __int128 t = (unsigned __int128)P(r, m + i) + P(r, 2 * m + i) + cH;
+                        H[i] = (uint64_t)t; cH = t >> 64;
+                    }
+                    for (int i = 0; i < m; i++)
+                    {
+                        unsigned __int128 t = (unsigned __int128)P(r, i) + H[i] + c1;
+                        P(ref, m + i) = (uint64_t)t; c1 = t >> 64;
+                        t = (unsigned __int128)H[i] + (i < hl ? P(r, 3 * m + i) : 0) + c2;
+                        P(ref, 2 * m + i) = (uint64_t)t; c2 = t >> 64;
+                    }
+                    for (int i = 0; i < m; i++)
+                    {
+                        __int128 t = (__int128)P(ref, m + i) + (sub ? -(__int128)zm[2 * m - 1 - i] : (__int128)zm[2 * m - 1 - i]) + d1;
+                        P(ref, m + i) = (uint64_t)t; d1 = t >> 64;
+                        t = (__int128)P(ref, 2 * m + i) + (sub ? -(__int128)zm[m - 1 - i] : (__int128)zm[m - 1 - i]) + d2;
+                        P(ref, 2 * m + i) = (uint64_t)t; d2 = t >> 64;
+                    }
+                    int v1 = (int)cH + (int)c1 + (int)d1, v2 = (int)cH + (int)c2 + (int)d2;
+                    V x = r;
+                    AT("KaraMid m=%d hl=%d sub=%d", m, hl, sub);
+                    uint64_t c = (sub ? Fullint64KaraMidSubWIN : Fullint64KaraMidAddWIN)(x.data() + len, zm.data() + 2 * m, m, hl);
+                    CHECK(x == ref && (int)(c & 0xFF) - 1 == v1 && (int)((c >> 8) & 0xFF) - 1 == v2, Str("KaraMid", m, hl, sub * 10 + kind));
+                }
     for (int n : Lengths(12, { 33, 64, 66, 101 }))
         for (uint64_t c : std::initializer_list<uint64_t>{ 0, 1, 3, 20, 4097, 48195, 0xFFFFFFFFull })
             for (int kind = 0; kind < Kinds; kind++)

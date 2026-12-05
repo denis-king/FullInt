@@ -175,6 +175,11 @@ void     Fullint64AddRshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, i
 uint64_t Fullint64SubRshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t n, int s);
 // r = x·c (n words, r may be x; c < 2^32: two 32x32 products a word, no umulh); returns the carry word
 uint64_t Fullint64MulSmallWIN(const uint64_t* x, uint64_t* r, int64_t n, uint64_t c);
+// the middle of a Karatsuba level in one pass (p, zmEnd: past the lowest words of r and zm; hl:
+// z2h's words): H = z0h + z2l, r[m..2m) = z0l + H ± zml, r[2m..3m) = H + z2h ± zmh; returns the
+// carries still to add at 2m (bits 0-7) and 3m (bits 8-15), each + 1 (-1..3)
+uint64_t Fullint64KaraMidAddWIN(uint64_t* p, const uint64_t* zmEnd, int64_t m, int64_t hl);
+uint64_t Fullint64KaraMidSubWIN(uint64_t* p, const uint64_t* zmEnd, int64_t m, int64_t hl);
 #endif
 
 #if FULLINT_GENERIC_KERNELS && FULLINT_ARM_ASM

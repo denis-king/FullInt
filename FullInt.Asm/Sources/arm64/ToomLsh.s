@@ -319,3 +319,175 @@ ENTRY Fullint64MulSmallWIN
     adc x0, x0, xzr                     // the carry word
     ret
 END Fullint64MulSmallWIN
+
+// =============================================================================
+//  The middle of a Karatsuba level in one pass (Karatsuba.cpp; AArch64):
+//    uint64 Fullint64KaraMidAddWIN(uint64* p, const uint64* zmEnd, int64 m, int64 hl)
+//    uint64 Fullint64KaraMidSubWIN(uint64* p, const uint64* zmEnd, int64 m, int64 hl)
+//  p: past the lowest word of r (z0 in r's low 2m words, z2 above; position i at p[-1 - i]);
+//  zmEnd: past the lowest word of zm (2m words); hl: z2h's words (<= m). Writes, for i < m,
+//    H = z0h + z2l,  r[m + i] = z0l + H ± zml,  r[2m + i] = H + z2h ± zmh
+//  (the five carry chains kept in registers between groups of four, each run in the flags)
+//  and returns the two carries still to add, each in -1..3: at 2m (bits 0-7, +1) and at 3m
+//  (bits 8-15, +1). Where a call took 4-5 passes of m to 2m words (Neoverse-N1: ~10 cycles a
+//  call besides).
+//  Registers: x5 z0l, x6 z0h / the low block, x7 z2l / the high block, x8 z2h, x9 zml, x10 zmh
+//  (each past its next word); x11 cH, x12 c1 (the low block), x13 d1 (its zm), x14 c2, x15 d2
+//  (the carries as 0 / 1, the C flag: for a sub chain 1 = no borrow); x16, x17, x19, x20 H;
+//  x21-x24 the block's words, x25-x28 zm's.
+// =============================================================================
+
+// one position (or four): H, the low block, the high block (with z2h or without)
+.macro KM_ONE zop, z2
+    ldr x16, [x6, #-8]                  // z0h
+    ldr x21, [x7, #-8]                  // z2l
+    cmp x11, #1
+    adcs x16, x16, x21                  // H
+    cset x11, cs
+    ldr x21, [x5, #-8]!                 // z0l
+    cmp x12, #1
+    adcs x21, x21, x16
+    cset x12, cs
+    ldr x25, [x9, #-8]!
+    cmp x13, #1
+    \zop x21, x21, x25
+    cset x13, cs
+    str x21, [x6, #-8]!
+.if \z2
+    ldr x21, [x8, #-8]!                 // z2h
+    cmp x14, #1
+    adcs x21, x16, x21
+.else
+    cmp x14, #1
+    adcs x21, x16, xzr
+.endif
+    cset x14, cs
+    ldr x25, [x10, #-8]!
+    cmp x15, #1
+    \zop x21, x21, x25
+    cset x15, cs
+    str x21, [x7, #-8]!
+.endm
+
+.macro KM_FOUR zop, z2
+    ldp x17, x16, [x6, #-16]            // z0h: x16 the lowest, x17, x19, x20
+    ldp x20, x19, [x6, #-32]
+    ldp x22, x21, [x7, #-16]            // z2l
+    ldp x24, x23, [x7, #-32]
+    cmp x11, #1
+    adcs x16, x16, x21                  // H
+    adcs x17, x17, x22
+    adcs x19, x19, x23
+    adcs x20, x20, x24
+    cset x11, cs
+    ldp x22, x21, [x5, #-16]            // z0l
+    ldp x24, x23, [x5, #-32]!
+    ldp x26, x25, [x9, #-16]            // zml
+    ldp x28, x27, [x9, #-32]!
+    cmp x12, #1
+    adcs x21, x21, x16
+    adcs x22, x22, x17
+    adcs x23, x23, x19
+    adcs x24, x24, x20
+    cset x12, cs
+    cmp x13, #1
+    \zop x21, x21, x25
+    \zop x22, x22, x26
+    \zop x23, x23, x27
+    \zop x24, x24, x28
+    cset x13, cs
+    stp x22, x21, [x6, #-16]
+    stp x24, x23, [x6, #-32]!
+.if \z2
+    ldp x22, x21, [x8, #-16]            // z2h
+    ldp x24, x23, [x8, #-32]!
+.endif
+    ldp x26, x25, [x10, #-16]           // zmh
+    ldp x28, x27, [x10, #-32]!
+    cmp x14, #1
+.if \z2
+    adcs x21, x16, x21
+    adcs x22, x17, x22
+    adcs x23, x19, x23
+    adcs x24, x20, x24
+.else
+    adcs x21, x16, xzr
+    adcs x22, x17, xzr
+    adcs x23, x19, xzr
+    adcs x24, x20, xzr
+.endif
+    cset x14, cs
+    cmp x15, #1
+    \zop x21, x21, x25
+    \zop x22, x22, x26
+    \zop x23, x23, x27
+    \zop x24, x24, x28
+    cset x15, cs
+    stp x22, x21, [x7, #-16]
+    stp x24, x23, [x7, #-32]!
+.endm
+
+// n positions (x4, consumed): the singles to a multiple of four, then the groups
+.macro KM_RUN zop, z2
+    and x17, x4, #3
+    cbz x17, 2f
+1:  KM_ONE \zop, \z2
+    sub x17, x17, #1                    // (x17 free again: KM_ONE does not use it)
+    cbnz x17, 1b
+2:  lsr x4, x4, #2
+    cbz x4, 4f
+3:  KM_FOUR \zop, \z2
+    sub x4, x4, #1
+    cbnz x4, 3b
+4:
+.endm
+
+.macro KM_BODY zop, d0
+    stp x19, x20, [sp, #-80]!
+    stp x21, x22, [sp, #16]
+    stp x23, x24, [sp, #32]
+    stp x25, x26, [sp, #48]
+    stp x27, x28, [sp, #64]
+    lsl x4, x2, #3                      // 8m
+    mov x5, x0
+    sub x6, x0, x4
+    sub x7, x6, x4
+    sub x8, x7, x4
+    mov x9, x1
+    sub x10, x1, x4
+    mov x11, xzr
+    mov x12, xzr
+    mov x13, #\d0
+    mov x14, xzr
+    mov x15, #\d0
+    sub x2, x2, x3                      // the positions without z2h
+    mov x4, x3
+    KM_RUN \zop, 1
+    mov x4, x2
+    KM_RUN \zop, 0
+.if \d0
+    sub x13, x13, #1                    // the borrows as -1 / 0
+    sub x15, x15, #1
+.endif
+    add x0, x11, x12
+    add x0, x0, x13
+    add x0, x0, #1                      // at 2m: cH + c1 ± d1, + 1
+    add x1, x11, x14
+    add x1, x1, x15
+    add x1, x1, #1                      // at 3m: cH + c2 ± d2, + 1
+    orr x0, x0, x1, lsl #8
+    ldp x27, x28, [sp, #64]
+    ldp x25, x26, [sp, #48]
+    ldp x23, x24, [sp, #32]
+    ldp x21, x22, [sp, #16]
+    ldp x19, x20, [sp], #80
+    ret
+.endm
+
+ENTRY Fullint64KaraMidAddWIN
+    KM_BODY adcs, 0
+END Fullint64KaraMidAddWIN
+
+ENTRY Fullint64KaraMidSubWIN
+    KM_BODY sbcs, 1
+END Fullint64KaraMidSubWIN
