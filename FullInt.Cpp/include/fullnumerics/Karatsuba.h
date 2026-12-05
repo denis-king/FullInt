@@ -114,9 +114,12 @@ struct Karatsuba
     // N1 again (2026-12-04, the Karatsuba middle in place): Toom-4 from 128 (of Karatsuba alone:
     // 128 0.98, 192 0.93, 256 0.90; Toom-3 from 96 lost 2% at 96 and is behind Toom-4 from 128),
     // Toom-6 from 256 (of Toom-4 from 128: 256 1.0, 320 0.93, 384 0.96, 512-768 equal).
+    // N1 again (2026-12-05, the fused Toom passes), of GMP's time: Toom-3 from 80 (80 1.11 ->
+    // 1.08, 87 1.06 -> 1.02; 64-72 Karatsuba), Toom-4 from 96 (100 1.06 -> 1.01, 108-127 1.15-1.17
+    // -> 1.08-1.10; Toom-3 there 1.12-1.15).
     static inline int Threshold = Cpu::ArmNarrow() ? 12 : 24;
-    static inline int Toom3Threshold = Cpu::ArmNarrow() ? 128 : 192;
-    static inline int Toom4Threshold = Cpu::ArmNarrow() ? 128 : 256;
+    static inline int Toom3Threshold = Cpu::ArmNarrow() ? 80 : 192;
+    static inline int Toom4Threshold = Cpu::ArmNarrow() ? 96 : 256;
     static inline int Toom6Threshold = Cpu::ArmNarrow() ? 256 : 512;
 #elif FULLINT_WORD64
     // Shorter operand below this many words: the basecase (column) multiply.
