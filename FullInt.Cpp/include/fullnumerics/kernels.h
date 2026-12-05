@@ -164,6 +164,17 @@ uint64_t Fullint64NttCrtWIN_neon(const uint32_t* x0, const uint32_t* x1, const u
 #endif
 #endif
 
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+// fused shift-and-add passes for the Toom-Cook levels (arm64/ToomLsh.s; AArch64 only, the
+// references in tests/arm64_kernels.cpp): r = a ± (b << s) (r max(la, lb) words, may be a
+// when la >= lb or b when lb >= la; SubLsh: lb <= la; returns the carry word / what is still to
+// subtract), r = (a ± b) >> s (n words, r may be a or b; SubRsh returns the borrow); s = 1..63
+uint64_t Fullint64AddLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t la, int64_t lb, int s);
+uint64_t Fullint64SubLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t la, int64_t lb, int s);
+void     Fullint64AddRshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t n, int s);
+uint64_t Fullint64SubRshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t n, int s);
+#endif
+
 #if FULLINT_GENERIC_KERNELS && FULLINT_ARM_ASM
 // the portable C++ versions of the entries with an ARM kernel (FullInt.Asm/Sources/arm64, arm32):
 // the reference for the tests and the A/B timings (kernels_generic.cpp)

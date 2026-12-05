@@ -44,18 +44,30 @@ struct Karatsuba
     // the NTT on their products from 448 words 1.15-1.25 of without: from 4096.
     // A narrow-multiplier core (Cpu::ArmNarrow; Neoverse-N1, the Toom levels there cost more):
     // from 1024 - of from 4096: mul 1024 0.83, todec 4096 0.87, parse 4096 0.90 (768..2048 equal).
+    // NttBalancedFrom (0: off): balanced products (a <= 1.25·b) below it take the NTT from
+    // NttThreshold only when they fill 0.9 of the transform (not from half of it); from it always.
+    // Neoverse-N1 again (2026-12-05, the fused Toom passes), balanced, of GMP's time - the NTT /
+    // Toom-6: filled 1024 1.03 / 1.16, 1536 1.05 / 1.17, 2048 0.85 / 1.20; from half of the
+    // threshold (filled) 512 1.27 / 1.18, 768 1.25 / 1.11; not filled 1152 1.44 / 1.15, 1280
+    // 1.25 / 1.11, 1408-2304 equal, 2560 1.04 / 1.18: 2304. The unbalanced ones (Parse: 2100 x
+    // 1412 words at 4096) and the prepared divisions (their transforms kept) keep the NTT from
+    // 512 / 1024 (with this rule there too: parse 4096 1.06, todec 4096-16384 1.02-1.04 of the time).
 #if FULLINT_ARM64
     static inline int NttThreshold = Cpu::ArmNarrow() ? 1024 : 4096;
+    static inline int NttBalancedFrom = Cpu::ArmNarrow() ? 2304 : 0;
 #elif FULLINT_WORD64
     static inline int NttThreshold = 896;   // (and from 448 when filled: 512, 768 words)
+    static inline int NttBalancedFrom = 0;
 #elif FULLINT_ARM32
     // ARMv7 (Neoverse-N1 in AArch32). NEON (arm32/NttNeon.s): from 1024 words - 1024 0.55 of GMP's
     // time (Toom-6: 0.88), 4096 0.51 (the portable NTT: 1.52); from 512 256 words lost (0.98 /
     // 0.84). Without NEON (the portable C++ NTT): from 4096 - 128 words 22.4 us without it, 90 us
     // with it from 128; 1024 words 524 / 818 us (from 2048); 4096 3.74 / 3.69 ms
     static inline int NttThreshold = Cpu::Has(Cpu::Neon) ? 1024 : 4096;
+    static inline int NttBalancedFrom = 0;
 #else
     static inline int NttThreshold = 256;
+    static inline int NttBalancedFrom = 0;
 #endif
     // the NTT product alone (tests): false, r untouched, without the kernels or too long
     static bool NttMultiply(CSpan a, CSpan b, Span r);
@@ -196,7 +208,7 @@ private:
     // the thresholds of one Multiply call, passed down the recursion
     struct Limits
     {
-        int Kara, Toom3, Toom4, Toom6, Fft, SqrKara, Ntt;
+        int Kara, Toom3, Toom4, Toom6, Fft, SqrKara, Ntt, NttBalanced;
     };
 
 
@@ -217,5 +229,40 @@ private:
     static void Evaluate(CSpan x0, CSpan x1, CSpan x2, Span p1, Span pm1, Span pm2, bool& negPm1, bool& negPm2);
     static bool SignedAdd(CSpan x, bool xNegative, CSpan y, bool yNegative, Span r);
 };
+
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+// AArch64: the Toom levels in fused passes (ToomLsh.s) - a shift and an add / sub in one pass,
+// where they took two (Neoverse-N1: a pass over 66 words ~35 ns)
+#define FULLINT_TOOM_FUSED 1
+
+// r = a + (b << s) (r: max(a, b) words, may be the longer one; a empty: a shift); returns the
+// carry word
+inline uint64_t ToomAddLsh(CSpan a, CSpan b, Span r, int s)
+{
+    return Fullint64AddLshWIN(a.data(), b.data(), r.data(), (int64_t)a.size(), (int64_t)b.size(), s);
+}
+
+// a -= b << s (b not longer than a); true when it went negative
+inline bool ToomSubLsh(Span a, CSpan b, int s)
+{
+    return Fullint64SubLshWIN(a.data(), b.data(), a.data(), (int64_t)a.size(), (int64_t)b.size(), s) != 0;
+}
+
+// minus = (w - m) >> sm, plus = (w + m) >> sp for m given as |m| and its sign (both results
+// >= 0 in the Toom levels: sums of non-negative coefficients); minus must not be w or m, plus
+// may be either. True when a difference went negative (an internal error).
+inline bool ToomHalves(CSpan w, CSpan m, bool mNegative, Span minus, int sm, Span plus, int sp)
+{
+    int64_t n = (int64_t)w.size();
+    if (mNegative)
+    {
+        Fullint64AddRshWIN(w.data(), m.data(), minus.data(), n, sm);
+        return Fullint64SubRshWIN(w.data(), m.data(), plus.data(), n, sp) != 0;
+    }
+    bool neg = Fullint64SubRshWIN(w.data(), m.data(), minus.data(), n, sm) != 0;
+    Fullint64AddRshWIN(w.data(), m.data(), plus.data(), n, sp);
+    return neg;
+}
+#endif
 
 }  // namespace fullnumerics

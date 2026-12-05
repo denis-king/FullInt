@@ -410,7 +410,7 @@ void Divisions()
 
     // exact division (Toom-Cook): multiples and not
     for (int len : Lengths(20, { 64, 100 }))
-        for (uint64_t d : std::initializer_list<uint64_t>{ 1ull, 2ull, 3ull, 6ull, 9ull, 12ull, 15ull, 24ull, 45ull, 255ull, 0xFFFFFFFFull, 0x80000000ull << 20, 0xFFFFFFFFull << 31 })
+        for (uint64_t d : std::initializer_list<uint64_t>{ 1ull, 2ull, 3ull, 5ull, 6ull, 7ull, 9ull, 12ull, 15ull, 17ull, 20ull, 24ull, 36ull, 45ull, 56ull, 60ull, 255ull, 15ull << 40, 0xFFFFFFFFull, 0x80000000ull << 20, 0xFFFFFFFFull << 31 })
             for (int kind = 0; kind < Kinds; kind++)
             {
                 V q = Random(len, kind), a(len + 1), x;   // a = q·d (len + 1 words): a multiple
@@ -484,13 +484,73 @@ void Decimal()
         }
 }
 
+// the fused Toom passes (ToomLsh.s) against a shift and an add / sub of the portable kernels
+void ToomLsh()
+{
+    for (int la : Lengths(12, { 33, 64, 66, 101 }))
+        for (int lb = std::max(1, la - 3); lb <= la + 2; lb++)
+            for (int s : { 1, 2, 4, 6, 31, 63 })
+                for (int kind = 0; kind < Kinds; kind++)
+                {
+                    int L = std::max(la, lb);
+                    V a = Random(la, kind), b = Random(lb, (kind + 1) % Kinds);
+                    V bs(lb + 1), sum(L + 2), r1(L + 2, Guard);
+                    Fullint64ShlWIN_generic(b.data(), bs.data(), lb, lb + 1, s);   // b << s, lb + 1 words
+                    // add: a + (b << s) in L + 2 words
+                    Fullint64AddWIN_generic(a.data(), bs.data(), sum.data(), la, lb + 1, L + 2);
+                    AT("AddLsh la=%d lb=%d s=%d", la, lb, s);
+                    uint64_t c = Fullint64AddLshWIN(a.data(), b.data(), r1.data() + 1, la, lb, s);
+                    bool ok = r1[0] == Guard && r1[L + 1] == Guard && sum[0] == 0 && c == sum[1];
+                    for (int i = 0; ok && i < L; i++) ok = r1[1 + i] == sum[2 + i];
+                    V x = la >= lb ? a : b;   // in place: on the longer one
+                    if (la >= lb) Fullint64AddLshWIN(x.data(), b.data(), x.data(), la, lb, s);
+                    else Fullint64AddLshWIN(a.data(), x.data(), x.data(), la, lb, s);
+                    for (int i = 0; ok && i < L; i++) ok = x[i] == sum[2 + i];
+                    CHECK(ok, Str("AddLsh", la, lb, s * 10 + kind));
+                    if (lb > la) continue;
+                    // sub: a' - (b << s) for a' = a + (b << s) (no borrow), then a - (b << s) (any)
+                    V ap(sum.begin() + 2, sum.end());   // a + (b << s) mod B^la
+                    uint64_t d = Fullint64SubLshWIN(ap.data(), b.data(), r1.data() + 1, la, lb, s);
+                    ok = r1[0] == Guard && r1[la + 1] == Guard && d == c && V(r1.begin() + 1, r1.end() - 1) == a;
+                    CHECK(ok, Str("SubLsh", la, lb, s * 10 + kind));
+                }
+    for (int n : Lengths(12, { 33, 64, 66, 101 }))
+        for (int s : { 1, 2, 3, 31, 63 })
+            for (int kind = 0; kind < Kinds; kind++)
+            {
+                V a = Random(n, kind), b = Random(n, (kind + 2) % Kinds);
+                if (Fullint64CompareWIN_generic(a.data(), b.data(), n, n) < 0) std::swap(a, b);
+                V sum(n + 1), ref(n + 1), diff(n), refd(n), r1(n + 2, Guard);
+                sum[0] = Fullint64AddNWIN_generic(a.data(), b.data(), sum.data() + 1, n);
+                Fullint64ShrWIN_generic(sum.data(), ref.data(), n + 1, n + 1, s);
+                AT("AddRsh n=%d s=%d", n, s);
+                Fullint64AddRshWIN(a.data(), b.data(), r1.data() + 1, n, s);
+                bool ok = r1[0] == Guard && r1[n + 1] == Guard && ref[0] == 0;
+                for (int i = 0; ok && i < n; i++) ok = r1[1 + i] == ref[1 + i];
+                V x = a, y = b;
+                Fullint64AddRshWIN(x.data(), b.data(), x.data(), n, s);
+                Fullint64AddRshWIN(a.data(), y.data(), y.data(), n, s);
+                for (int i = 0; ok && i < n; i++) ok = x[i] == ref[1 + i] && y[i] == ref[1 + i];
+                CHECK(ok, Str("AddRsh", n, s, kind));
+                Fullint64SubNWIN_generic(a.data(), b.data(), diff.data(), n);
+                Fullint64ShrWIN_generic(diff.data(), refd.data(), n, n, s);
+                uint64_t bw = Fullint64SubRshWIN(a.data(), b.data(), r1.data() + 1, n, s);
+                ok = bw == 0 && r1[0] == Guard && r1[n + 1] == Guard && V(r1.begin() + 1, r1.end() - 1) == refd;
+                x = a; y = b;
+                Fullint64SubRshWIN(x.data(), b.data(), x.data(), n, s);
+                Fullint64SubRshWIN(a.data(), y.data(), y.data(), n, s);
+                ok = ok && x == refd && y == refd;
+                CHECK(ok, Str("SubRsh", n, s, kind));
+            }
+}
+
 }  // namespace
 
 int main()
 {
     // (a section's name before it runs: under QEMU a kernel caught in a loop shows where)
     const std::pair<const char*, void (*)()> sections[] = { { "AddSub", AddSub }, { "Compares", Compares },
-        { "Logic", Logic }, { "Shifts", Shifts }, { "Products", Products }, { "Divisions", Divisions }, { "Decimal", Decimal } };
+        { "Logic", Logic }, { "Shifts", Shifts }, { "Products", Products }, { "Divisions", Divisions }, { "Decimal", Decimal }, { "ToomLsh", ToomLsh } };
     std::thread([] {
         for (long last = -1;;)
         {

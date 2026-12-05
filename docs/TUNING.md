@@ -68,6 +68,7 @@ kara = 64
 |---|---|
 | `kara`, `toom3`, `toom4`, `toom6` | the multiplication algorithm from this many words of the shorter operand |
 | `ntt`, `fft` | the number-theoretic transform / Schönhage–Strassen from this many words |
+| `nttbalanced` | (C++) balanced products: the transform from `ntt` only when the product fills 0.9 of it, from this many words always (0: the rule of the others, from half of `ntt` when filled) |
 | `sqr` | a Karatsuba square level from this many words (below: the square kernel) |
 | `mullo` | the short (low half) product splits from this many words |
 | `bz`, `bzquotient`, `bzsplit` | Burnikel–Ziegler: the leaf size; `a / b` by its quotient; the quotient's split |

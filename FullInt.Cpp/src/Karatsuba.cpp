@@ -65,7 +65,7 @@ void Karatsuba::Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Thres
     bool defaults = threshold == Threshold && toom3Threshold == Toom3Threshold && toom4Threshold == Toom4Threshold
         && toom6Threshold == Toom6Threshold && fftThreshold == FftThreshold;
     Limits lim{ threshold, toom3Threshold, toom4Threshold, toom6Threshold, fftThreshold, threshold == Threshold ? SqrThreshold : threshold,
-                defaults ? NttThreshold : INT_MAX };
+                defaults ? NttThreshold : INT_MAX, defaults ? NttBalancedFrom : 0 };
     Mul(a, b, r, ThreadScratch(ScratchLength(a.size(), b.size())), lim);
 }
 
@@ -93,7 +93,12 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
         return;
     }
 
-    if (lb >= (size_t)lim.Ntt / 2 && NttWorth(la + lb, lb >= (size_t)lim.Ntt))
+    // the NTT: from half of its threshold when the product fills its transform, from the threshold
+    // always; balanced products on a narrow ARM64 core (NttBalancedFrom): from the threshold when
+    // filled, from NttBalancedFrom always
+    bool nttBalanced = lim.NttBalanced > 0 && 4 * la <= 5 * lb;
+    if (nttBalanced ? lb >= (size_t)lim.Ntt && NttWorth(la + lb, lb >= (size_t)lim.NttBalanced)
+                    : lb >= (size_t)lim.Ntt / 2 && NttWorth(la + lb, lb >= (size_t)lim.Ntt))
     {
         NttMultiply(a, b, r);
         return;

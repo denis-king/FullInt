@@ -22,6 +22,17 @@
 
 namespace fullnumerics {
 
+#if FULLINT_TOOM_FUSED
+namespace {
+
+// the odd and even halves of a value at ±t: o = (w - wm) >> so, wm = (w + wm) >> se
+bool Halves(CSpan w, Span wm, bool wmNegative, Span o, int so, int se)
+{
+    return ToomHalves(w, wm, wmNegative, o, so, wm, se);
+}
+
+}  // namespace
+#endif
 
 void Karatsuba::Toom4(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
 {
@@ -63,6 +74,32 @@ void Karatsuba::Toom4(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     std::memset(r.data() + (len - 6 * k), 0, 4 * k * sizeof(uint64_t));
 
     bool neg = false;
+#if FULLINT_TOOM_FUSED
+    // the same steps in fused passes (27 where there were 38), and c3 from 17·O1 - Ho - O2
+    // (= 15·O1 - V - U: V not needed)
+    neg |= Halves(w1, wm1, nWm1, t1, 1, 1);                 // O1 -> t1, E1 -> wm1
+    neg |= Halves(w2, wm2, nWm2, w1, 2, 1);                 // O2 -> w1, E2 -> wm2
+    neg |= FullIntCore::Sub(wm1, c0, wm1) < 0;              // S = E1 - c0 - c6 -> wm1
+    neg |= FullIntCore::Sub(wm1, c6, wm1) < 0;
+    neg |= FullIntCore::Sub(wm2, c0, wm2) < 0;              // T = E2 - c0 - 64·c6 -> wm2
+    neg |= ToomSubLsh(wm2, c6, 6);
+    neg |= ToomSubLsh(wm2, wm1, 2);                             // c4 = (T - 4S) / 12 -> t2
+    FullIntCore::DivExact(wm2, 12, t2);
+    neg |= FullIntCore::Sub(wm1, t2, wm1) < 0;              // c2 = S - c4 -> wm1
+    neg |= ToomSubLsh(wh, c0, 6);                               // Ho = (Wh - 64·c0 - 16·c2 - 4·c4 - c6) / 2 -> wh
+    neg |= ToomSubLsh(wh, wm1, 4);
+    neg |= ToomSubLsh(wh, t2, 2);
+    neg |= FullIntCore::Sub(wh, c6, wh) < 0;
+    FullIntCore::ShiftRight(wh, 1, wh);
+    ToomAddLsh(t1, t1, w2, 4);                                  // c3 = (17·O1 - Ho - O2) / 9 -> t3
+    neg |= FullIntCore::Sub(w2, wh, w2) < 0;
+    neg |= FullIntCore::Sub(w2, w1, w2) < 0;
+    FullIntCore::DivExact(w2, 9, t3);
+    neg |= FullIntCore::Sub(w1, t1, w1) < 0;                // U = O2 - O1 -> w1
+    neg |= FullIntCore::Sub(w1, t3, w1) < 0;                // c5 = (U - 3·c3) / 15 -> wm2
+    neg |= ToomSubLsh(w1, t3, 1);
+    FullIntCore::DivExact(w1, 15, wm2);
+#else
     // O1 -> t1, E1 -> wm1
     neg |= SignedAdd(w1, false, wm1, !nWm1, t1);
     neg |= SignedAdd(w1, false, wm1, nWm1, wm1);
@@ -107,6 +144,7 @@ void Karatsuba::Toom4(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     FullIntCore::Add(w2, t3, w2);
     neg |= FullIntCore::Sub(w1, w2, w1) < 0;
     FullIntCore::DivExact(w1, 15, wm2);                   // exact
+#endif
     // c1 = O1 - c3 - c5 -> t1
     neg |= FullIntCore::Sub(t1, t3, t1) < 0;
     neg |= FullIntCore::Sub(t1, wm2, t1) < 0;
@@ -156,8 +194,12 @@ void Karatsuba::Toom43(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim
     FullIntCore::Add(b0, b2, e1);                        // b0 + b2
     FullIntCore::Add(e1, b1, q1);                        // b(1)
     bool nQm1 = FullIntCore::Sub(e1, b1, qm1) < 0;       // b(-1)
+#if FULLINT_TOOM_FUSED
+    e1[0] = ToomAddLsh(b0, b2, e1.subspan(1), 2);            // b0 + 4·b2
+#else
     FullIntCore::ShiftLeft(b2, 2, e1);                   // 4·b2
     FullIntCore::Add(e1, b0, e1);                        // b0 + 4·b2
+#endif
     FullIntCore::Add(b1, b1, e2);                        // 2·b1
     FullIntCore::Add(e1, e2, q2);                        // b(2)
     bool nQm2 = FullIntCore::Sub(e1, e2, qm2) < 0;       // b(-2)
@@ -176,6 +218,17 @@ void Karatsuba::Toom43(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim
     std::memset(r.data() + (len - 5 * k), 0, 3 * k * sizeof(uint64_t));
 
     bool neg = false;
+#if FULLINT_TOOM_FUSED
+    neg |= Halves(w1, wm1, nWm1, t1, 1, 1);                // O1 -> t1, E1 -> wm1
+    neg |= Halves(w2, wm2, nWm2, w1, 2, 1);                // O2 -> w1, E2 -> wm2
+    neg |= FullIntCore::Sub(wm1, c0, wm1) < 0;             // S = E1 - c0 -> wm1
+    neg |= FullIntCore::Sub(wm2, c0, wm2) < 0;             // T = E2 - c0 -> wm2
+    neg |= ToomSubLsh(wm2, wm1, 2);                            // c4 = (T - 4S) / 12 -> t2
+    FullIntCore::DivExact(wm2, 12, t2);
+    neg |= FullIntCore::Sub(wm1, t2, wm1) < 0;             // c2 = S - c4 -> wm1
+    neg |= FullIntCore::Sub(t1, c5, t1) < 0;               // O1' = O1 - c5 -> t1
+    neg |= ToomSubLsh(w1, c5, 4);                              // O2' = O2 - 16·c5 -> w1
+#else
     // O1 -> t1, E1 -> wm1
     neg |= SignedAdd(w1, false, wm1, !nWm1, t1);
     neg |= SignedAdd(w1, false, wm1, nWm1, wm1);
@@ -198,6 +251,7 @@ void Karatsuba::Toom43(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim
     neg |= FullIntCore::Sub(t1, c5, t1) < 0;
     FullIntCore::ShiftLeft(c5, 4, w2);
     neg |= FullIntCore::Sub(w1, w2, w1) < 0;
+#endif
     // c3 = (O2' - O1') / 3 -> t3;  c1 = O1' - c3 -> t1
     neg |= FullIntCore::Sub(w1, t1, w1) < 0;
     FullIntCore::DivExact(w1, 3, t3);                    // exact
@@ -221,6 +275,16 @@ void Karatsuba::Evaluate4(CSpan x0, CSpan x1, CSpan x2, CSpan x3, Span p1, Span 
     FullIntCore::Add(x1, x3, u);                         // x1 + x3
     FullIntCore::Add(t, u, p1);                          // p(1)
     negPm1 = FullIntCore::Sub(t, u, pm1) < 0;            // p(-1)
+#if FULLINT_TOOM_FUSED
+    t[0] = ToomAddLsh(x0, x2, t.subspan(1), 2);              // x0 + 4·x2 (x0, x2: k words)
+    u[0] = ToomAddLsh(x1, x3, u.subspan(1), 2);              // x1 + 4·x3
+    FullIntCore::Add(u, u, u);                           // 2·x1 + 8·x3
+    FullIntCore::Add(t, u, p2);                          // p(2)
+    negPm2 = FullIntCore::Sub(t, u, pm2) < 0;            // p(-2)
+    ph[0] = ToomAddLsh(x1, x0, ph.subspan(1), 1);            // 8·p(1/2) = ((2·x0 + x1)·2 + x2)·2 + x3
+    ToomAddLsh(x2, ph, ph, 1);
+    ToomAddLsh(x3, ph, ph, 1);
+#else
     FullIntCore::ShiftLeft(x2, 2, t);                    // 4·x2
     FullIntCore::Add(t, x0, t);                          // x0 + 4·x2
     FullIntCore::ShiftLeft(x3, 2, u);                    // 4·x3
@@ -234,6 +298,7 @@ void Karatsuba::Evaluate4(CSpan x0, CSpan x1, CSpan x2, CSpan x3, Span p1, Span 
     FullIntCore::Add(ph, x2, ph);
     FullIntCore::Add(ph, ph, ph);
     FullIntCore::Add(ph, x3, ph);
+#endif
 }
 
 }  // namespace fullnumerics

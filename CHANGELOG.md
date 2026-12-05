@@ -41,6 +41,13 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   had 456): Parse 0.78-0.90 of the time to 1024 words; x86 0.90-0.98 to 64; Neoverse-N1 0.95-0.97
   at 4-64; Cortex-X1 0.69-0.94 at 8-4096 (against GMP 1.06-1.27 -> 0.81-1.05), C++ there with the
   kernel to 1824 digits (wide ARM64 cores). .NET and C++ alike.
+- **Changed - products on Neoverse-N1 (C++):** the Toom-4 / (4,3) / 6 levels in fused passes
+  (a shift with an add or a sub in one pass: AArch64 ToomLsh.s; the Toom-4 interpolation 27
+  passes where there were 38, the evaluations by Horner's rule); the exact divisions by 3, 5, 7,
+  9, 15 without multiplications in their chain (0.79 of the time, .NET too); balanced products
+  take the NTT from 1024 words only when they fill its transform, from 2304 always (512 words
+  1.27 -> 1.18 of GMP's time, 768 1.25 -> 1.10, 1152 1.44 -> 1.15, 1280 1.25 -> 1.11). Products
+  128-256 words 0.975-0.98 of the time, a / b and a % b 0.96-0.98 at 1024-4096.
 
 ## 1.0.0-preview.1
 

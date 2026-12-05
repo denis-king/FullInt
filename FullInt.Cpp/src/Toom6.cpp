@@ -30,6 +30,7 @@
 #include <fullnumerics/Karatsuba.h>
 
 #include <cstring>
+#include <utility>
 #include <stdexcept>
 
 namespace fullnumerics {
@@ -101,6 +102,18 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     bool neg = false;
 
     // the pairs: E1 -> s1, O1 -> w1;  E2 -> wm1, O2 -> w2;  E4 -> wm2, O4 -> w4;  Eh -> wm4, Oh -> wh
+#if FULLINT_TOOM_FUSED
+    // one pass for each half (the odd half into the free buffer, the even one in place; the
+    // names swapped after)
+    neg |= ToomHalves(w1, wm1, nWm1, s1, 1, w1, 1);
+    std::swap(s1, w1);
+    neg |= ToomHalves(w2, wm2, nWm2, wm1, 2, w2, 1);
+    std::swap(wm1, w2);
+    neg |= ToomHalves(w4, wm4, nWm4, wm2, 3, w4, 1);
+    std::swap(wm2, w4);
+    neg |= ToomHalves(wh, wmh, nWmh, wm4, 2, wh, 1);
+    std::swap(wm4, wh);
+#else
     neg |= SignedAdd(w1, false, wm1, nWm1, s1);
     neg |= SignedAdd(w1, false, wm1, !nWm1, w1);
     FullIntCore::ShiftRight(s1, 1, s1);
@@ -117,8 +130,28 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     neg |= SignedAdd(wh, false, wmh, !nWmh, wh);
     FullIntCore::ShiftRight(wm4, 1, wm4);
     FullIntCore::ShiftRight(wh, 2, wh);
+#endif
 
     // even: A1 -> s1, A4 -> wm1, A16 -> wm2, Ah -> wm4
+#if FULLINT_TOOM_FUSED
+    neg |= FullIntCore::Sub(s1, c0, s1) < 0;
+    neg |= FullIntCore::Sub(s1, c10, s1) < 0;
+    neg |= FullIntCore::Sub(wm1, c0, wm1) < 0;
+    neg |= ToomSubLsh(wm1, c10, 10);
+    FullIntCore::ShiftRight(wm1, 2, wm1);
+    neg |= FullIntCore::Sub(wm2, c0, wm2) < 0;
+    neg |= ToomSubLsh(wm2, c10, 20);
+    FullIntCore::ShiftRight(wm2, 4, wm2);
+    neg |= ToomSubLsh(wm4, c0, 10);
+    neg |= FullIntCore::Sub(wm4, c10, wm4) < 0;
+    FullIntCore::ShiftRight(wm4, 2, wm4);
+    // u = (A4 + Ah - 16·A1 - 4·A1)/45 -> s3;  v = A1 - u -> s1
+    FullIntCore::Add(wm1, wm4, s2);
+    neg |= ToomSubLsh(s2, s1, 4);
+    neg |= ToomSubLsh(s2, s1, 2);
+    DivExact(s2, 45, s3);
+    neg |= FullIntCore::Sub(s1, s3, s1) < 0;
+#else
     neg |= FullIntCore::Sub(s1, c0, s1) < 0;
     neg |= FullIntCore::Sub(s1, c10, s1) < 0;
     neg |= FullIntCore::Sub(wm1, c0, wm1) < 0;
@@ -139,6 +172,7 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     neg |= FullIntCore::Sub(s2, s3, s2) < 0;
     DivExact(s2, 45, s3);
     neg |= FullIntCore::Sub(s1, s3, s1) < 0;
+#endif
     // D = A4 - Ah -> wm4 (signed)
     bool nD = SignedAdd(wm1, false, wm4, true, wm4);
     // G = 2·A16 - 4097u - 272v -> wm2 (signed)
@@ -155,6 +189,30 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     bool nY = SignedAdd(wm4, nD, s2, !nX, wm4);
     DivExact(wm4, 12, wm2);
     // c2 = (u - x)/2 -> s2, c8 = (u + x)/2 -> s3, c4 = (v - y)/2 -> wm1, c6 = (v + y)/2 -> s1
+#if FULLINT_TOOM_FUSED
+    // c2 -> s2, c8 -> wm1 (over x), c4 -> s3 (u's, free), c6 -> s1 (over v)
+    neg |= ToomHalves(s3, wm1, nX, s2, 1, wm1, 1);
+    neg |= ToomHalves(s1, wm2, nY, s3, 1, s1, 1);
+    Span c2 = s2, c4 = s3, c6 = s1, c8 = wm1;
+
+    // Oq = (Wq - 2^20·c0 - 2^16·c2 - 2^12·c4 - 2^8·c6 - 2^4·c8 - c10)/4 -> wq
+    neg |= ToomSubLsh(wq, c0, 20);
+    neg |= ToomSubLsh(wq, c2, 16);
+    neg |= ToomSubLsh(wq, c4, 12);
+    neg |= ToomSubLsh(wq, c6, 8);
+    neg |= ToomSubLsh(wq, c8, 4);
+    neg |= FullIntCore::Sub(wq, c10, wq) < 0;
+    FullIntCore::ShiftRight(wq, 2, wq);
+
+    // odd: P -> wm2, M -> w2 (signed), Q -> wm4, N -> w4 (signed)
+    FullIntCore::Add(w2, wh, wm2);
+    bool nM = SignedAdd(w2, false, wh, true, w2);
+    FullIntCore::Add(w4, wq, wm4);
+    bool nN = SignedAdd(w4, false, wq, true, w4);
+    // P - 32·O1 -> wm2,  Q - 512·O1 -> wm4
+    neg |= ToomSubLsh(wm2, w1, 5);
+    neg |= ToomSubLsh(wm4, w1, 9);
+#else
     neg |= SignedAdd(s3, false, wm1, !nX, s2);
     neg |= SignedAdd(s3, false, wm1, nX, s3);
     neg |= SignedAdd(s1, false, wm2, !nY, wm1);
@@ -189,6 +247,7 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     neg |= FullIntCore::Sub(wm2, s4, wm2) < 0;
     FullIntCore::ShiftLeft(CSpan(w1).subspan(1), 9, s4);
     neg |= FullIntCore::Sub(wm4, s4, wm4) < 0;
+#endif
     // u = (wm4 - 100·wm2)/42525 -> wh;  v = (wm2 - 225u)/36 -> wq;  c5 = O1 - u - v -> w1
     MulSmall(wm2, 100, s4);
     neg |= FullIntCore::Sub(wm4, s4, wm4) < 0;
@@ -206,6 +265,10 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     nY = SignedAdd(w2, nM, s4, !nX, w2);
     DivExact(w2, 60, wm4);
     // c1 = (u - x)/2 -> s4, c9 = (u + x)/2 -> wh, c3 = (v - y)/2 -> s5, c7 = (v + y)/2 -> wq
+#if FULLINT_TOOM_FUSED
+    neg |= ToomHalves(wh, wm2, nX, s4, 1, wh, 1);
+    neg |= ToomHalves(wq, wm4, nY, s5, 1, wq, 1);
+#else
     neg |= SignedAdd(wh, false, wm2, !nX, s4);
     neg |= SignedAdd(wh, false, wm2, nX, wh);
     neg |= SignedAdd(wq, false, wm4, !nY, s5);
@@ -214,6 +277,7 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     FullIntCore::ShiftRight(wh, 1, wh);
     FullIntCore::ShiftRight(s5, 1, s5);
     FullIntCore::ShiftRight(wq, 1, wq);
+#endif
 
     if (neg) throw std::logic_error("Toom6: negative interpolation value (internal error)");
 
@@ -244,6 +308,40 @@ int Karatsuba::Evaluate6(CSpan x0, CSpan x1, CSpan x2, CSpan x3, CSpan x4, CSpan
     FullIntCore::Add(u, x5, u);
     signs |= Pair(t, u, v.subspan(0, e), v.subspan(e, e)) ? 1 : 0;
 
+#if FULLINT_TOOM_FUSED
+    // the sums by Horner's rule in fused passes (x0..x4: k words, x5 up to k; t, u, q: e words)
+    Span t1 = t.subspan(1), u1 = u.subspan(1);
+    // 2: even x0 + 4·x2 + 16·x4, odd 2·(x1 + 4·x3 + 16·x5)
+    t[0] = ToomAddLsh(x0, x2, t1, 2);
+    ToomAddLsh(t, x4, t, 4);
+    u[0] = ToomAddLsh(x1, x3, u1, 2);
+    ToomAddLsh(u, x5, u, 4);
+    FullIntCore::Add(u, u, u);
+    signs |= Pair(t, u, v.subspan(2 * e, e), v.subspan(3 * e, e)) ? 2 : 0;
+    // 4: even x0 + 16·x2 + 256·x4, odd 4·(x1 + 16·x3 + 256·x5)
+    t[0] = ToomAddLsh(x0, x2, t1, 4);
+    ToomAddLsh(t, x4, t, 8);
+    u[0] = ToomAddLsh(x1, x3, u1, 4);
+    ToomAddLsh(u, x5, u, 8);
+    ToomAddLsh(CSpan(), u, u, 2);
+    signs |= Pair(t, u, v.subspan(4 * e, e), v.subspan(5 * e, e)) ? 4 : 0;
+    // 1/2 (times 32): even 2·(x4 + 4·x2 + 16·x0), odd x5 + 4·x3 + 16·x1
+    t[0] = ToomAddLsh(x4, x2, t1, 2);
+    ToomAddLsh(t, x0, t, 4);
+    ToomAddLsh(CSpan(), t, t, 1);
+    u[0] = ToomAddLsh(x5, x3, u1, 2);
+    ToomAddLsh(u, x1, u, 4);
+    signs |= Pair(t, u, v.subspan(6 * e, e), v.subspan(7 * e, e)) ? 8 : 0;
+    // 1/4 (times 1024): ((((4·x0 + x1)·4 + x2)·4 + x3)·4 + x4)·4 + x5
+    Span q = v.subspan(8 * e, e);
+    q[0] = ToomAddLsh(x1, x0, q.subspan(1), 2);
+    ToomAddLsh(x2, q, q, 2);
+    ToomAddLsh(x3, q, q, 2);
+    ToomAddLsh(x4, q, q, 2);
+    ToomAddLsh(x5, q, q, 2);
+    (void)s;
+    return signs;
+#else
     // 2: even x0 + 4·x2 + 16·x4, odd 2·x1 + 8·x3 + 32·x5
     FullIntCore::ShiftLeft(x2, 2, t);
     FullIntCore::Add(t, x0, t);
@@ -293,6 +391,7 @@ int Karatsuba::Evaluate6(CSpan x0, CSpan x1, CSpan x2, CSpan x3, CSpan x4, CSpan
     FullIntCore::Add(q, s, q);
     FullIntCore::Add(q, x5, q);
     return signs;
+#endif
 }
 
 }  // namespace fullnumerics
