@@ -29,8 +29,11 @@ struct NewtonDivision
     // 1.12 / 1.17 at 1024). A wide one (the NTT from 4096): from 5800, a long quotient from 2900 -
     // fullint_tune, twice each, on Cortex-X1 (0.87-0.91 of 16384), Neoverse-N2 and Apple M1 (GitHub's
     // runners); the .NET tuner moved its 2048 up to the same 5796 on N2.
-    static inline int Threshold = Cpu::ArmNarrow() ? 2048 : 5800;
-    static inline int LongQuotientThreshold = Cpu::ArmNarrow() ? 2048 : 2900;
+    // Narrow, the cyclic products of the value's own length (CrtResidue): from 1024 (N1, 2N / N,
+    // of GMP's time, from 2048 -> 1024: 1024 words a / b 1.21 -> 1.12, a % b 1.16 -> 1.08; 1536
+    // 1.26 -> 1.12, 1.30 -> 1.13; 768 worse).
+    static inline int Threshold = Cpu::ArmNarrow() ? 1024 : 5800;
+    static inline int LongQuotientThreshold = Cpu::ArmNarrow() ? 1024 : 2900;
     // narrow: fullint_tune on N1, twice, 0.98 of 2048; wide: X1 1452 twice (0.97-0.98 of 4096), M1 1024-1452
     static inline int CyclicFrom = Cpu::ArmNarrow() ? 724 : 1452;
 #elif FULLINT_ARM32
