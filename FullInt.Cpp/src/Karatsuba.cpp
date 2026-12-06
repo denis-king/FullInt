@@ -30,6 +30,58 @@ Span ThreadScratch(size_t words)
     return Span(buffer.get(), words);
 }
 
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+// d = |x - y| (x: h words, h = m or m - 1 - a zero word above it; y, d: m words); the sign of x - y
+int AbsDiff(const uint64_t* x, size_t h, const uint64_t* y, size_t m, uint64_t* d)
+{
+    size_t off = m - h;                                            // 0 or 1
+    int sign = 0;
+    for (size_t i = 0; i < m; i++)
+    {
+        uint64_t xi = i < off ? 0 : x[i - off];
+        if (xi != y[i]) { sign = xi > y[i] ? 1 : -1; break; }
+    }
+    if (sign == 0) return 0;
+    if (off == 0)
+    {
+        if (sign > 0) Fullint64SubNWIN(x, y, d, (int64_t)m);
+        else Fullint64SubNWIN(y, x, d, (int64_t)m);
+        return sign;
+    }
+    d[0] = 0;
+    std::memcpy(d + 1, x, h * sizeof(uint64_t));
+    if (sign > 0) Fullint64SubNWIN(d, y, d, (int64_t)m);
+    else Fullint64SubNWIN(y, d, d, (int64_t)m);
+    return sign;
+}
+
+// a Karatsuba level over the basecase (n x n words, both halves below the threshold): the
+// kernels directly - no recursive Mul with its dispatch, the |a1 - a0| of one comparison and one
+// pass, the middle of one pass (KaraMid). s: 4m words.
+void KaraLeaf(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, uint64_t* s)
+{
+    size_t m = (n + 1) / 2, h = n - m, len = 2 * n, hl = len - 3 * m;
+    Fullint64MultWIN(a + h, b + h, r + len - 2 * m, (int)m, (int)m, (int)(2 * m));   // z0
+    Fullint64MultWIN(a, b, r, (int)h, (int)h, (int)(2 * h));                         // z2
+    uint64_t *da = s, *db = s + m, *zm = s + 2 * m;
+    int sa = AbsDiff(a, h, a + h, m, da), sb = AbsDiff(b, h, b + h, m, db);
+    if (sa != 0 && sb != 0) Fullint64MultWIN(da, db, zm, (int)m, (int)m, (int)(2 * m));
+    else std::memset(zm, 0, 2 * m * sizeof(uint64_t));
+    uint64_t* p = r + len;
+    uint64_t c = (sa == sb && sa != 0 ? Fullint64KaraMidSubWIN : Fullint64KaraMidAddWIN)(p, zm + 2 * m, (int64_t)m, (int64_t)hl);
+    for (int k = 0; k < 2; k++)
+    {
+        int v = (int)((c >> (8 * k)) & 0xFF) - 1;
+        for (size_t i = (2 + k) * m; i < len && v != 0; i++)
+        {
+            uint64_t& w = *(p - i - 1);
+            if (v > 0) { uint64_t t = w + (uint64_t)v; v = t < w; w = t; }
+            else { v = w == 0 ? -1 : 0; w--; }
+        }
+    }
+}
+#endif
+
 }  // namespace
 
 void Karatsuba::Multiply(CSpan a, CSpan b, Span r)
@@ -87,6 +139,13 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     }
 
     size_t m = (la + 1) / 2;
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+    if (la == lb && !square && m < (size_t)lim.Kara && la < (size_t)lim.Toom3)
+    {
+        KaraLeaf(a.data(), b.data(), r.data(), la, scratch.data());
+        return;
+    }
+#endif
     if (lb <= m)
     {
         MulUnbalanced(a, b, r, scratch, lim);

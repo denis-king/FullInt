@@ -54,6 +54,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   the middle of a Karatsuba level in one pass: products 32-128 words 0.985, 256 0.95 of the time;
   against GMP 16-64 words 0.98-1.03, 128 1.07, 256 1.10, 1024 1.03. Then Toom-6 from 144 words
   (was 256): 160-240 words 1.03-1.14 -> 0.98-1.09 of GMP's time, 960-1344 1.05-1.16 -> 1.04-1.10.
+  A Karatsuba level over the basecase calls the kernels directly (no recursive dispatch, |a1 - a0|
+  in one comparison and one pass; AArch64): its own cost 65-72 -> 51-55 ns at 14-22 words; mul 16-128
+  0.97-0.98 of the time, div / mod / Parse / ToString 128-4096 0.985-0.99.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
