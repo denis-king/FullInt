@@ -128,8 +128,11 @@ struct Karatsuba
     // pass): Toom-6 from 144 (of GMP's time, Toom-4 -> Toom-6: 160-168 1.04 -> 0.98, 176-240
     // 1.07-1.15 -> 1.03-1.09, 960-1344 2-7% faster; from 128 it loses, 128 1.07 -> 1.11; from
     // 136 it wins at 136 but loses at 140 and 832 - pieces of 139 - 3%).
+    // N1 again (2026-12-07, every Karatsuba level below Toom-3 on the kernels directly): Toom-3
+    // from 68 (of GMP's time, from 80 -> 68: 68 1.01 -> 0.98, 74-78 1.01-1.06 -> 0.97-1.00, 80
+    // 1.05 -> 1.04; from 64: 64 0.97 -> 1.04, Karatsuba's halves of 32 there).
     static inline int Threshold = Cpu::ArmNarrow() ? 12 : 24;
-    static inline int Toom3Threshold = Cpu::ArmNarrow() ? 80 : 192;
+    static inline int Toom3Threshold = Cpu::ArmNarrow() ? 68 : 192;
     static inline int Toom4Threshold = Cpu::ArmNarrow() ? 96 : 256;
     static inline int Toom6Threshold = Cpu::ArmNarrow() ? 144 : 512;
     // Toom-8 (Toom8.cpp): 15 products of an eighth against Toom-6's 11 of a sixth, a longer

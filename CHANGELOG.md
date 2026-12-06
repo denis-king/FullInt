@@ -67,7 +67,8 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   independent pairs): 768-896 words 0.96-0.99 of the time, 1152-1664 0.90-0.97, 2112-2496
   0.92-0.955; against GMP 1408-1472 1.09-1.15 -> 1.02-1.04, 2112-2496 1.06-1.11 -> 1.0-1.03.
   The Karatsuba levels below Toom-3 all call the kernels directly, |a1 - a0| of an odd length
-  without the zero-padded copy: products of odd lengths 13-161 words 0.975-0.995 of the time.
+  without the zero-padded copy: products of odd lengths 13-161 words 0.975-0.995 of the time. Toom-3
+  from 68 words (was 80): 68-80 words 0.96-0.99 of the time.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
