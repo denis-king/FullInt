@@ -227,6 +227,7 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         { "toom3", mul, nullptr },
         { "toom4", mul, nullptr },
         { "toom6", mul, nullptr },
+        { "toom8", mul, nullptr },
         { "mullo", mullo, nullptr },
         { "bz", [&](int n) { return rem(n, 2); }, nullptr },
         { "bzquotient", quo, nullptr },

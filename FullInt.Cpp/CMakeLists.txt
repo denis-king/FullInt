@@ -124,6 +124,7 @@ add_library(fullint STATIC
     src/Toom3.cpp
     src/Toom4.cpp
     src/Toom6.cpp
+    src/Toom8.cpp
     src/ShortProduct.cpp
     src/Ntt.cpp
     src/Fft.cpp

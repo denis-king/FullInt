@@ -132,6 +132,12 @@ struct Karatsuba
     static inline int Toom3Threshold = Cpu::ArmNarrow() ? 80 : 192;
     static inline int Toom4Threshold = Cpu::ArmNarrow() ? 96 : 256;
     static inline int Toom6Threshold = Cpu::ArmNarrow() ? 144 : 512;
+    // Toom-8 (Toom8.cpp): 15 products of an eighth against Toom-6's 11 of a sixth, a longer
+    // interpolation (N1 at 1408 words: 60 us of 400, Toom-6's 36 of 416). N1 (2026-12-06), of
+    // Toom-6's time (NTT as by default): from 768 768-896 words 0.96-0.98, 1152-1664 0.90-0.97,
+    // 2112-2496 0.92-0.95, 960-1088 and the NTT sizes equal; from 512 also 512-704 0.96-0.99 but
+    // 960-1088 1.00-1.02 (pieces of 121-137 words, Toom-4, against Toom-6's of 161-182)
+    static inline int Toom8Threshold = Cpu::ArmNarrow() ? 768 : 1 << 24;
 #elif FULLINT_WORD64
     // Shorter operand below this many words: the basecase (column) multiply.
     // C# uses 64: there each core call costs ~10-15 ns more (interop). Here a kernel call is
@@ -155,6 +161,7 @@ struct Karatsuba
     // fullint_kara_tune toom6 (Zen 3), with Toom-6 / without: 512..768 best, 0.92-0.93 at
     // 1024-2048 words, 0.86 at 4096, 0.85 at 6144-8192 (C# 1024: its interop per core call).
     static inline int Toom6Threshold = 512;
+    static inline int Toom8Threshold = 1 << 24;   // Toom-8: off (the NTT from 896 words)
 #else
     // x86: a word product is four 32x32 multiplies, the basecase ~4x dearer than on x64, so
     // every level pays off earlier. fullint_kara_tune on the x86 build (Zen 3): Karatsuba
@@ -165,6 +172,7 @@ struct Karatsuba
     static inline int Toom3Threshold = 96;
     static inline int Toom4Threshold = 256;
     static inline int Toom6Threshold = 512;
+    static inline int Toom8Threshold = 1 << 24;   // Toom-8: off
 #endif
 
     // Squares (a·a, the same words twice) below this many words go to FullIntCore::Sqr (SqrAdx.asm),
@@ -194,6 +202,8 @@ struct Karatsuba
     static void Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Threshold, int toom4Threshold);
     static void Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Threshold, int toom4Threshold, int fftThreshold);
     static void Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Threshold, int toom4Threshold, int toom6Threshold, int fftThreshold);
+    static void Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Threshold, int toom4Threshold, int toom6Threshold,
+                         int toom8Threshold, int fftThreshold);
     // the FFT product alone with K = 2^k pieces (tests: the FFT on small numbers)
     static void FftMultiply(CSpan a, CSpan b, Span r, int k);
 
@@ -222,11 +232,13 @@ private:
     // the thresholds of one Multiply call, passed down the recursion
     struct Limits
     {
-        int Kara, Toom3, Toom4, Toom6, Fft, SqrKara, Ntt, NttBalanced;
+        int Kara, Toom3, Toom4, Toom6, Fft, SqrKara, Ntt, NttBalanced, Toom8;
     };
 
 
     static void Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
+    static void Toom8(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
+    static int Evaluate8(const CSpan* x, Span v, size_t e, Span tmp);
     static int Evaluate6(CSpan x0, CSpan x1, CSpan x2, CSpan x3, CSpan x4, CSpan x5, Span v, size_t e, Span tmp);
     static void Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
     static void AddAt(Span r, CSpan c, size_t upTo);

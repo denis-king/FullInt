@@ -36,6 +36,7 @@ const Tuning::Setting settings[] = {
     { "toom3", &Karatsuba::Toom3Threshold, 3, Never, "Toom-3 from this many words" },
     { "toom4", &Karatsuba::Toom4Threshold, 4, Never, "Toom-4 from this many words" },
     { "toom6", &Karatsuba::Toom6Threshold, 6, Never, "Toom-6 from this many words" },
+    { "toom8", &Karatsuba::Toom8Threshold, 8, Never, "Toom-8 from this many words" },
     { "ntt", &Karatsuba::NttThreshold, 8, Never, "the NTT product from this many words" },
     { "nttbalanced", &Karatsuba::NttBalancedFrom, 0, Never, "balanced products: the NTT from ntt only when it fills its transform, from this many words always (0: as the others)" },
     { "fft", &Karatsuba::FftThreshold, 8, Never, "the FFT product from this many words" },

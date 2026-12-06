@@ -106,18 +106,25 @@ void Karatsuba::Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Thres
 
 void Karatsuba::Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Threshold, int toom4Threshold, int toom6Threshold, int fftThreshold)
 {
+    Multiply(a, b, r, threshold, toom3Threshold, toom4Threshold, toom6Threshold, Toom8Threshold, fftThreshold);
+}
+
+void Karatsuba::Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Threshold, int toom4Threshold, int toom6Threshold,
+                         int toom8Threshold, int fftThreshold)
+{
     if (fftThreshold < 8) throw std::out_of_range("fftThreshold");
     if (threshold < 2) throw std::out_of_range("threshold");
     if (toom3Threshold < 3) throw std::out_of_range("toom3Threshold");
     if (toom4Threshold < 4) throw std::out_of_range("toom4Threshold");
     if (toom6Threshold < 6) throw std::out_of_range("toom6Threshold");
+    if (toom8Threshold < 8) throw std::out_of_range("toom8Threshold");
     if (r.size() != a.size() + b.size()) throw std::invalid_argument("r.size() must be a.size() + b.size()");
 
     // the NTT only with the default thresholds: explicit ones (tests, tuning) keep the levels they name
     bool defaults = threshold == Threshold && toom3Threshold == Toom3Threshold && toom4Threshold == Toom4Threshold
-        && toom6Threshold == Toom6Threshold && fftThreshold == FftThreshold;
+        && toom6Threshold == Toom6Threshold && toom8Threshold == Toom8Threshold && fftThreshold == FftThreshold;
     Limits lim{ threshold, toom3Threshold, toom4Threshold, toom6Threshold, fftThreshold, threshold == Threshold ? SqrThreshold : threshold,
-                defaults ? NttThreshold : INT_MAX, defaults ? NttBalancedFrom : 0 };
+                defaults ? NttThreshold : INT_MAX, defaults ? NttBalancedFrom : 0, toom8Threshold };
     Mul(a, b, r, ThreadScratch(ScratchLength(a.size(), b.size())), lim);
 }
 
@@ -166,6 +173,12 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     if (lb >= (size_t)lim.Fft)
     {
         FftMul(a, b, r, lim, 0);
+        return;
+    }
+
+    if (lb >= (size_t)lim.Toom8 && lb > 7 * ((la + 7) / 8) && la >= 64)   // b reaches its top eighth
+    {
+        Toom8(a, b, r, scratch, lim);
         return;
     }
 

@@ -231,14 +231,15 @@ void MultiplyThresholds()
         int threshold = 2 + (int)(rng() % 10), toom3 = 3 + (int)(rng() % 20);
         int toom4 = rng() % 3 == 0 ? 1 << 30 : 4 + (int)(rng() % 40);   // Toom-4 levels too
         int toom6 = rng() % 3 == 0 ? 1 << 30 : 6 + (int)(rng() % 60);   // Toom-6 levels too (from 36 words)
-        fullnumerics::Karatsuba::Multiply(a.Words(), b.Words(), r, threshold, toom3, toom4, toom6, fullnumerics::Karatsuba::FftThreshold);
+        int toom8 = rng() % 3 == 0 ? 1 << 30 : 8 + (int)(rng() % 100);  // Toom-8 levels too (from 64 words)
+        fullnumerics::Karatsuba::Multiply(a.Words(), b.Words(), r, threshold, toom3, toom4, toom6, toom8, fullnumerics::Karatsuba::FftThreshold);
         Mpz ma, mb, e, got;
         ToMpz(Abs(a), ma.v);
         ToMpz(Abs(b), mb.v);
         mpz_mul(e.v, ma.v, mb.v);
         mpz_import(got.v, r.size(), 1, sizeof(uint64_t), 0, 0, r.data());
         CHECK(mpz_cmp(e.v, got.v) == 0, "Karatsuba thresholds " + std::to_string(threshold) + "/" + std::to_string(toom3) + "/" +
-                                            std::to_string(toom4) + "/" + std::to_string(toom6) + " " + std::to_string(la) + "x" + std::to_string(lb));
+                                            std::to_string(toom4) + "/" + std::to_string(toom6) + "/" + std::to_string(toom8) + " " + std::to_string(la) + "x" + std::to_string(lb));
     }
 }
 
@@ -335,11 +336,12 @@ void SquaresCheck()
         auto a = shaped(n);
         std::vector<uint64_t> r(2 * n, 0xDEADBEEFDEADBEEFull);
         int t2 = 2 + (int)(rng() % 18), t3 = 3 + (int)(rng() % 57), t4 = 4 + (int)(rng() % 86), t6 = 6 + (int)(rng() % 114);
-        if (rng() % 3 == 0) t3 = t4 = t6 = 1 << 30;
+        int t8 = 8 + (int)(rng() % 200);
+        if (rng() % 3 == 0) t3 = t4 = t6 = t8 = 1 << 30;
         int fft = rng() % 4 == 0 ? 8 + (int)(rng() % 56) : fullnumerics::Karatsuba::FftThreshold;
-        fullnumerics::Karatsuba::Multiply(a, a, r, t2, t3, t4, t6, fft);
+        fullnumerics::Karatsuba::Multiply(a, a, r, t2, t3, t4, t6, t8, fft);
         check(a, r, "square thresholds " + std::to_string(t2) + "/" + std::to_string(t3) + "/" + std::to_string(t4) + "/" +
-                        std::to_string(t6) + "/" + std::to_string(fft));
+                        std::to_string(t6) + "/" + std::to_string(t8) + "/" + std::to_string(fft));
     }
     for (int round = 0; round < 60; round++)
     {
