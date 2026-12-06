@@ -625,6 +625,40 @@ void ToomLsh()
                 ok = ok && c != 0;
                 CHECK(ok, Str("DivExact2", len, (long)(d1 & 0x7FFFFFFF), kind));
             }
+
+    // the two differences of a Karatsuba level against a big-integer reference: equal halves,
+    // a top word deciding, the borrow into the top word (m = h + 1)
+    for (int n = 2; n <= 90; n++)
+        for (int kind = 0; kind < Kinds; kind++)
+            for (int shape = 0; shape < 6; shape++)
+            {
+                size_t m = (n + 1) / 2, h = n - m;
+                V a = Random(n, kind), b = Random(n, (kind + shape) % Kinds);
+                if (shape == 1) for (size_t i = 0; i < h; i++) a[i] = a[i + n - h], (m > h ? a[h] = 0 : 0);   // a1 = a0
+                if (shape == 2 && m > h) b[h] = 1;                                        // b0's top word small
+                if (shape == 3) for (size_t i = 0; i < h; i++) b[i] = b[n - h + i] + (i + 1 == h);   // b1 just above b0's low h
+                if (shape == 4 && m > h) { a[h] = 0; a[0] = 0; }
+                if (shape == 5) { for (size_t i = 0; i < h; i++) a[i] = a[n - h + i]; if (m > h) a[h] = 0; a[h - 1] ^= 1; }
+                auto ref = [&](const V& x, V& d) {
+                    V hi(m, 0), lo(x.begin() + h, x.end());
+                    std::copy(x.begin(), x.begin() + h, hi.begin() + (m - h));
+                    if (hi == lo) return 0;
+                    bool gt = hi > lo;   // big-endian, equal lengths: lexicographic
+                    const V& p = gt ? hi : lo; const V& q = gt ? lo : hi;
+                    d.assign(m, 0);
+                    Fullint64SubNWIN_generic(p.data(), q.data(), d.data(), (int64_t)m);
+                    return gt ? 1 : 2;
+                };
+                V ea, eb, da(m + 2, Guard), db(m + 2, Guard);
+                int ca = ref(a, ea), cb = ref(b, eb);
+                AT("KaraDiff n=%d kind=%d shape=%d", n, kind, shape);
+                uint64_t c = Fullint64KaraDiffWIN(a.data(), b.data(), da.data() + 1, db.data() + 1, (int64_t)m, (int64_t)h);
+                bool ok = (int)(c & 0xFF) == ca && (int)((c >> 8) & 0xFF) == cb && da[0] == Guard && db[0] == Guard
+                    && da[m + 1] == Guard && db[m + 1] == Guard;
+                if (ca) ok = ok && V(da.begin() + 1, da.end() - 1) == ea;
+                if (cb) ok = ok && V(db.begin() + 1, db.end() - 1) == eb;
+                CHECK(ok, Str("KaraDiff", n, shape, kind));
+            }
 }
 #endif
 

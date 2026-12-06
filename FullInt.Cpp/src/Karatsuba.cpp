@@ -31,36 +31,10 @@ Span ThreadScratch(size_t words)
 }
 
 #if FULLINT_ARM64 && FULLINT_ARM64_ASM
-// d = |x - y| (x: h words, h = m or m - 1 - a zero word above it; y, d: m words); the sign of x - y
-int AbsDiff(const uint64_t* x, size_t h, const uint64_t* y, size_t m, uint64_t* d)
-{
-    if (m == h)
-    {
-        size_t i = 0;
-        while (i < m && x[i] == y[i]) i++;
-        if (i == m) return 0;
-        if (x[i] > y[i]) { Fullint64SubNWIN(x, y, d, (int64_t)m); return 1; }
-        Fullint64SubNWIN(y, x, d, (int64_t)m);
-        return -1;
-    }
-    // m = h + 1: x's missing top word 0 - h words subtracted, the top word apart (no padded copy)
-    if (y[0] != 0)
-    {
-        d[0] = y[0] - Fullint64SubNWIN(y + 1, x, d + 1, (int64_t)h);
-        return -1;
-    }
-    d[0] = 0;
-    size_t i = 0;
-    while (i < h && x[i] == y[i + 1]) i++;
-    if (i == h) return 0;
-    if (x[i] > y[i + 1]) { Fullint64SubNWIN(x, y + 1, d + 1, (int64_t)h); return 1; }
-    Fullint64SubNWIN(y + 1, x, d + 1, (int64_t)h);
-    return -1;
-}
-
 // Karatsuba levels down to the basecase (n x n words below Toom3Threshold): the kernels
-// directly - no recursive Mul with its dispatch, the |a1 - a0| of one comparison and one pass,
-// the middle of one pass (KaraMid); pieces below kara words go to the basecase. s: 8m words.
+// directly - no recursive Mul with its dispatch, |a1 - a0| and |b1 - b0| in one call (KaraDiff:
+// the comparisons and the passes, an odd length without a padded copy), the middle of one pass
+// (KaraMid); pieces below kara words go to the basecase. s: 8m words.
 void KaraDirect(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, uint64_t* s, size_t kara)
 {
     if (n < kara)
@@ -72,7 +46,9 @@ void KaraDirect(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, uin
     uint64_t *da = s, *db = s + m, *zm = s + 2 * m, *rest = s + 4 * m;
     KaraDirect(a + h, b + h, r + len - 2 * m, m, rest, kara);   // z0
     KaraDirect(a, b, r, h, rest, kara);                         // z2
-    int sa = AbsDiff(a, h, a + h, m, da), sb = AbsDiff(b, h, b + h, m, db);
+    uint64_t codes = Fullint64KaraDiffWIN(a, b, da, db, (int64_t)m, (int64_t)h);   // |a1 - a0|, |b1 - b0| in one call
+    auto sign = [](uint64_t c) { return c == 0 ? 0 : c == 1 ? 1 : -1; };
+    int sa = sign(codes & 0xFF), sb = sign((codes >> 8) & 0xFF);
     if (sa != 0 && sb != 0) KaraDirect(da, db, zm, m, rest, kara);
     else std::memset(zm, 0, 2 * m * sizeof(uint64_t));
     uint64_t* p = r + len;
@@ -94,6 +70,18 @@ void KaraDirect(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, uin
 
 void Karatsuba::Multiply(CSpan a, CSpan b, Span r)
 {
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+    // equal lengths below Toom-3 (the products of the API from Threshold words): KaraDirect with
+    // its scratch on the stack, not the dispatch's overloads, checks and thread scratch (N1:
+    // ~15 ns a call, 2-4% at 14-22 words)
+    size_t n = a.size();
+    if (n == b.size() && n >= (size_t)Threshold && n < (size_t)Toom3Threshold && n <= 128 && r.size() == 2 * n && !Same(a, b))
+    {
+        uint64_t s[8 * 64 + 8];
+        KaraDirect(a.data(), b.data(), r.data(), n, s, (size_t)Threshold);
+        return;
+    }
+#endif
     Multiply(a, b, r, Threshold, Toom3Threshold);
 }
 

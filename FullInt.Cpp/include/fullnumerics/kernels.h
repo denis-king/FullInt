@@ -180,6 +180,10 @@ uint64_t Fullint64MulSmallWIN(const uint64_t* x, uint64_t* r, int64_t n, uint64_
 // carries still to add at 2m (bits 0-7) and 3m (bits 8-15), each + 1 (-1..3)
 uint64_t Fullint64KaraMidAddWIN(uint64_t* p, const uint64_t* zmEnd, int64_t m, int64_t hl);
 uint64_t Fullint64KaraMidSubWIN(uint64_t* p, const uint64_t* zmEnd, int64_t m, int64_t hl);
+// the two differences of a Karatsuba level (arm64/ToomLsh.s): da = |a1 - a0|, db = |b1 - b0| for
+// a, b of m + h words (a1 the top h, a0 the low m; m = h or h + 1; da, db: m words); returns the
+// codes of a (bits 0-7) and b (bits 8-15): 0 equal, 1 a1 > a0, 2 a1 < a0
+uint64_t Fullint64KaraDiffWIN(const uint64_t* a, const uint64_t* b, uint64_t* da, uint64_t* db, int64_t m, int64_t h);
 // two exact divisions in one pass (arm64/ToomOps.s): q = a / da, r = b / db (len words each,
 // both multiples; q may be a, r may be b; the odd parts of da, db below 2^32); returns 0 when
 // both were multiples

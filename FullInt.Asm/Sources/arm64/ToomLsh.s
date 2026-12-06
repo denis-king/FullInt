@@ -491,3 +491,63 @@ END Fullint64KaraMidAddWIN
 ENTRY Fullint64KaraMidSubWIN
     KM_BODY sbcs, 1
 END Fullint64KaraMidSubWIN
+
+// =============================================================================
+//    uint64 Fullint64KaraDiffWIN(const uint64* a, const uint64* b, uint64* da, uint64* db, int64 m, int64 h)
+//  The two differences of a Karatsuba level in one call: da = |a1 - a0|, db = |b1 - b0| for
+//  a, b of m + h words (a1: the top h words, a0: the low m; m = h or h + 1, h >= 1; da, db: m
+//  words). Each: the comparison from the top (m = h + 1: a0's top word nonzero says a0 > a1),
+//  then the larger minus the smaller over h words, the top word apart (no zero-padded copy).
+//  Returns the codes of a (bits 0-7) and b (bits 8-15): 0 equal (d not written beyond its
+//  top word), 1 a1 > a0, 2 a1 < a0. Where two AbsDiff calls took ~14-22 ns at 14-20 words
+//  (Neoverse-N1).
+//  Registers: x4 m - h, x5 h, x6 the code, x7 the larger / y, x8 the smaller / x, x9 the count,
+//  x20 y's top word; x10-x17 the loop's words.
+// =============================================================================
+.macro KARADIFF xp, dp
+    add x7, \xp, x5, lsl #3             // y = the low part (m words)
+    mov x8, \xp                         // x = the high part (h words)
+    mov x20, xzr
+    cbz x4, 81f
+    ldr x20, [x7], #8                   // y's top word; y from its next (h words now)
+    str x20, [\dp], #8                  // d's top word (the borrow taken off below)
+81: mov x6, #2
+    cbnz x20, 84f                       // y's top word: y > x
+    mov x9, xzr
+82: cmp x9, x5
+    b.eq 86f                            // equal
+    ldr x10, [x8, x9, lsl #3]
+    ldr x11, [x7, x9, lsl #3]
+    add x9, x9, #1
+    cmp x10, x11
+    b.eq 82b
+    b.lo 84f
+    mov x6, #1                          // x > y: x - y
+    mov x9, x7
+    mov x7, x8
+    mov x8, x9
+84: add x7, x7, x5, lsl #3
+    add x8, x8, x5, lsl #3
+    add \dp, \dp, x5, lsl #3
+    mov x9, x5
+    cmp xzr, xzr                        // C = 1: no borrow
+    ADDSUB_LOOP sbcs, x7, x8, \dp, x9, x10, x11, x12, x13, x14, x15, x16, x17
+    b.cs 87f
+    ldr x10, [\dp, #-8]                 // a borrow (y's top word above): off the top word
+    sub x10, x10, #1
+    str x10, [\dp, #-8]
+    b 87f
+86: mov x6, xzr
+87:
+.endm
+
+ENTRY Fullint64KaraDiffWIN
+    stp x19, x20, [sp, #-16]!
+    sub x4, x4, x5                      // m - h: 0 or 1
+    KARADIFF x0, x2
+    mov x19, x6
+    KARADIFF x1, x3
+    orr x0, x19, x6, lsl #8
+    ldp x19, x20, [sp], #16
+    ret
+END Fullint64KaraDiffWIN
