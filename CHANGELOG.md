@@ -52,7 +52,8 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   1.24 -> 1.16; Parse 256-1024 words 0.97 of the time. Then the passes four words a step (1.8-2.0
   cycles a word, were 2.4-2.8), the small multiplications of Toom-6 without umulh (3.2, were 7.0),
   the middle of a Karatsuba level in one pass: products 32-128 words 0.985, 256 0.95 of the time;
-  against GMP 16-64 words 0.98-1.03, 128 1.07, 256 1.10, 1024 1.03.
+  against GMP 16-64 words 0.98-1.03, 128 1.07, 256 1.10, 1024 1.03. Then Toom-6 from 144 words
+  (was 256): 160-240 words 1.03-1.14 -> 0.98-1.09 of GMP's time, 960-1344 1.05-1.16 -> 1.04-1.10.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

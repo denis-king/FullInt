@@ -117,10 +117,14 @@ struct Karatsuba
     // N1 again (2026-12-05, the fused Toom passes), of GMP's time: Toom-3 from 80 (80 1.11 ->
     // 1.08, 87 1.06 -> 1.02; 64-72 Karatsuba), Toom-4 from 96 (100 1.06 -> 1.01, 108-127 1.15-1.17
     // -> 1.08-1.10; Toom-3 there 1.12-1.15).
+    // N1 again (2026-12-06, the passes four words a step, MulSmall, the Karatsuba middle in one
+    // pass): Toom-6 from 144 (of GMP's time, Toom-4 -> Toom-6: 160-168 1.04 -> 0.98, 176-240
+    // 1.07-1.15 -> 1.03-1.09, 960-1344 2-7% faster; from 128 it loses, 128 1.07 -> 1.11; from
+    // 136 it wins at 136 but loses at 140 and 832 - pieces of 139 - 3%).
     static inline int Threshold = Cpu::ArmNarrow() ? 12 : 24;
     static inline int Toom3Threshold = Cpu::ArmNarrow() ? 80 : 192;
     static inline int Toom4Threshold = Cpu::ArmNarrow() ? 96 : 256;
-    static inline int Toom6Threshold = Cpu::ArmNarrow() ? 256 : 512;
+    static inline int Toom6Threshold = Cpu::ArmNarrow() ? 144 : 512;
 #elif FULLINT_WORD64
     // Shorter operand below this many words: the basecase (column) multiply.
     // C# uses 64: there each core call costs ~10-15 ns more (interop). Here a kernel call is
