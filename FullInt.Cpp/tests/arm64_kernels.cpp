@@ -484,7 +484,9 @@ void Decimal()
         }
 }
 
-// the fused Toom passes (ToomLsh.s) against a shift and an add / sub of the portable kernels
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+// the fused Toom passes (ToomLsh.s, AArch64 only) against a shift and an add / sub of the
+// portable kernels
 void ToomLsh()
 {
     for (int la : Lengths(12, { 33, 64, 66, 101 }))
@@ -595,6 +597,7 @@ void ToomLsh()
                 CHECK(ok, Str("SubRsh", n, s, kind));
             }
 }
+#endif
 
 }  // namespace
 
@@ -602,7 +605,11 @@ int main()
 {
     // (a section's name before it runs: under QEMU a kernel caught in a loop shows where)
     const std::pair<const char*, void (*)()> sections[] = { { "AddSub", AddSub }, { "Compares", Compares },
-        { "Logic", Logic }, { "Shifts", Shifts }, { "Products", Products }, { "Divisions", Divisions }, { "Decimal", Decimal }, { "ToomLsh", ToomLsh } };
+        { "Logic", Logic }, { "Shifts", Shifts }, { "Products", Products }, { "Divisions", Divisions }, { "Decimal", Decimal },
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+        { "ToomLsh", ToomLsh },
+#endif
+    };
     std::thread([] {
         for (long last = -1;;)
         {
