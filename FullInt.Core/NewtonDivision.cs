@@ -158,7 +158,7 @@ namespace FullNumerics
             internal readonly int Sigma;
             // with the NTT (n from half of NttThreshold) the two products of every block keep their
             // fixed factor transformed: I' (the reciprocal without its top word) for q̂, and B' for
-            // q̂·B' modulo β^m - 1 (cyclic: m from n + 2, below CyclicFrom too)
+            // q̂·B' modulo β^m - 1 (cyclic: m from n and the low words apart, below CyclicFrom too)
             internal NttOps.Image? InverseImage, DivisorImage;
 
             internal Prepared(ulong[] shifted, ulong[] inverse, int sigma)
@@ -176,7 +176,7 @@ namespace FullNumerics
             core.ShiftLeft(b, sigma, shifted);
             var p = new Prepared(shifted, Inverse(core, shifted.AsSpan(1), InverseBase, CyclicFrom), sigma);
             p.InverseImage = Karatsuba.NttPrepare(core, p.Inverse.AsSpan(1), 2 * n, false, n);
-            int m = p.InverseImage != null ? Karatsuba.NttCyclicLength(core, n + 2) : 0;
+            int m = p.InverseImage != null ? Karatsuba.NttCyclicLength(core, n) : 0;
             if (m != 0) p.DivisorImage = NttOps.Prepare(shifted.AsSpan(1), m, true);
             return p;
         }
@@ -240,14 +240,17 @@ namespace FullNumerics
                 var x = new ulong[n + s];
                 var prod = new ulong[2 * s + 1];
                 var tb = new ulong[n + s];
-                // long: T = q̂·B' only modulo β^m - 1 (m >= n + 2, the cyclic FFT, about half the
-                // product): R = X - T is below 8·B' < β^m / 2 in size, so its residue gives it back
+                // long: T = q̂·B' only modulo β^m - 1 (m >= n, the cyclic NTT / FFT, about half the
+                // product) and its low CrtWords words: R = X - T is below 8·B' < β^(m+k) / 2 in
+                // size, so the two residues give it back (CrtResidue)
                 // (a prepared divisor with its transform: always the cyclic product, with that transform)
                 NttOps.Image? bImage = prepared?.DivisorImage, iImage = prepared?.InverseImage;
-                bool wrap = bImage != null || n + 2 >= cyclicFrom;
-                int mw = bImage != null ? bImage.Words : wrap ? Karatsuba.MulModLength(core, n + 2, cyclicFrom) : 0;
+                bool wrap = bImage != null || n >= cyclicFrom;
+                int mw = bImage != null ? bImage.Words : wrap ? Karatsuba.MulModLength(core, n, cyclicFrom) : 0;
                 var xm = new ulong[mw];
                 var tm = new ulong[mw];
+                var xv = new ulong[wrap ? mw + CrtWords : 0];
+                var tl3 = new ulong[CrtWords];
                 for (int pos = n; pos < at.Length; pos += t, t = s)
                 {
                     // X = [R, next t words]
@@ -284,19 +287,21 @@ namespace FullNumerics
                         Karatsuba.FoldMod(core, xs, xm);
                         if (bImage != null) NttOps.MultiplyImage(qb, bImage, tm);
                         else Karatsuba.MultiplyMod(core, bn, qb, tm, cyclicFrom);
-                        bool negative = SignedResidue(core, xm, tm);   // R = X - T, |R| in xm
+                        LowProduct(bn, qb, tl3);
+                        bool negative = CrtResidue(core, xm, tm, xs.Slice(xs.Length - CrtWords), tl3, xv);   // R = X - T, |R| in xv
+                        int lv = xv.Length;
                         // R < 0: R += B', q̂ -= 1 (|R| > B' stays negative: |R| - B'; else B' - |R|)
                         while (negative)
                         {
                             Decrement(qb);
-                            negative = core.Sub(xm, bn, xm) > 0;
+                            negative = core.Sub(xv, bn, xv) > 0;
                         }
-                        while (!IsZero(xm.AsSpan(0, mw - n)) || CompareEqualLength(xm.AsSpan(mw - n), bn) >= 0)
+                        while (!IsZero(xv.AsSpan(0, lv - n)) || CompareEqualLength(xv.AsSpan(lv - n), bn) >= 0)
                         {
-                            core.Sub(xm, bn, xm);
+                            core.Sub(xv, bn, xv);
                             Increment(qb);
                         }
-                        xm.AsSpan(mw - n).CopyTo(rem);
+                        xv.AsSpan(lv - n).CopyTo(rem);
                         continue;
                     }
 
@@ -378,18 +383,21 @@ namespace FullNumerics
             // e = β^(s+h) - D·Ih  (|e| < β^(s+2))
             bool eNegative;
             Span<ulong> et;
-            if (s + 3 >= cyclicFrom)
+            if (s >= cyclicFrom)
             {
-                // long: D·Ih only modulo β^m - 1 (m >= s + 3): e = β^((s+h) mod m) - P̃ there, and
-                // |e| < β^m / 2 gives it back
-                int m = Karatsuba.MulModLength(core, s + 3, cyclicFrom);
+                // long: D·Ih only modulo β^m - 1 (m >= s) and its low CrtWords words: e = β^(s+h) - P
+                // (β^((s+h) mod m) there, its low words 0), |e| < β^(s+2) < β^(m+k) / 2 (CrtResidue)
+                int m = Karatsuba.MulModLength(core, s, cyclicFrom);
                 var pm = new ulong[m];
                 Karatsuba.MultiplyMod(core, d, ih, pm, cyclicFrom);
-                var em = new ulong[m];
-                em[m - 1 - (s + h) % m] = 1;
-                eNegative = SignedResidue(core, em, pm);
+                var xm = new ulong[m];
+                xm[m - 1 - (s + h) % m] = 1;
+                var pl = new ulong[CrtWords];
+                LowProduct(d, ih, pl);
+                var em = new ulong[m + CrtWords];
+                eNegative = CrtResidue(core, xm, pm, new ulong[CrtWords], pl, em);
                 // Ih·e/β^(2h): e without its low h - 1 words (the error that drops is below 2/β)
-                et = FullHelper.DeleteZeros(em.AsSpan(0, m - (h - 1)));
+                et = FullHelper.DeleteZeros(em.AsSpan(0, em.Length - (h - 1)));
             }
             else
             {
@@ -418,18 +426,81 @@ namespace FullNumerics
             return inv;
         }
 
-        // x = |x - y| for the value v ≡ x - y mod β^m - 1 (x, y: m-word residues) with |v| < β^m / 2;
-        // returns v < 0. x - y is v or v ± (β^m - 1): above β^m / 2 in size it is the latter,
-        // and (β^m - 1) - |x - y| is the complement of its words.
-        private static bool SignedResidue(IFullIntCore core, Span<ulong> x, Span<ulong> y)
+        // The residue v = X - P taken modulo β^m - 1 and, apart, modulo β^k (k = CrtWords) -
+        // coprime, so the two give X - P exactly when |X - P| < β^(m+k) / 2: the cyclic product
+        // then needs m words for the value's own length, not two or three more (on the transform
+        // sizes, 2^a and 3·2^a, a power-of-two length went to the next size: half as long again).
+        private const int CrtWords = 3;
+
+        // the low CrtWords words of a·b (big-endian; a shorter operand: zero words above it)
+        private static void LowProduct(Span<ulong> a, Span<ulong> b, Span<ulong> r)
         {
-            bool negative = core.Sub(x, y, x) < 0;
-            if ((x[0] >> 63) != 0)
+            Span<ulong> acc = stackalloc ulong[CrtWords];   // little-endian
+            acc.Clear();
+            for (int i = 0; i < CrtWords; i++)
             {
-                for (int i = 0; i < x.Length; i++) x[i] = ~x[i];
-                negative = !negative;
+                if (i >= a.Length) break;
+                ulong ai = a[a.Length - 1 - i], carry = 0;
+                for (int j = 0; i + j < CrtWords; j++)
+                {
+                    ulong bj = j < b.Length ? b[b.Length - 1 - j] : 0;
+                    ulong hi = FullHelper.BigMul(ai, bj, out ulong lo);
+                    ulong s1 = acc[i + j] + lo;
+                    hi += s1 < lo ? 1UL : 0;
+                    ulong s2 = s1 + carry;
+                    hi += s2 < s1 ? 1UL : 0;
+                    acc[i + j] = s2;
+                    carry = hi;
+                }
             }
-            return negative && !IsZero(x);
+            for (int i = 0; i < CrtWords; i++) r[CrtWords - 1 - i] = acc[i];
+        }
+
+        // x - y modulo β^len, in place (two's complement words)
+        private static void SubLow(Span<ulong> x, Span<ulong> y)
+        {
+            ulong borrow = 0;
+            for (int i = x.Length - 1; i >= 0; i--)
+            {
+                ulong a = x[i], b = y[i], d = a - b;
+                ulong b1 = a < b ? 1UL : 0;
+                x[i] = d - borrow;
+                borrow = b1 | (d < borrow ? 1UL : 0);
+            }
+        }
+
+        // v = X - P from xm, pm (X, P modulo β^m - 1, m words) and xl, pl (X, P modulo β^k, their
+        // low k words), |X - P| < β^(m+k) / 2: |v| in v (m + k words); returns X - P < 0.
+        // v1 = (X - P) mod β^m - 1, then X - P = v1 + j·(β^m - 1) with j = v1 - (X - P) modulo
+        // β^k; j above β^k / 2: the value below zero (v1 + j·(β^m - 1) - β^k·(β^m - 1)).
+        private static bool CrtResidue(IFullIntCore core, Span<ulong> xm, Span<ulong> pm, Span<ulong> xl, Span<ulong> pl, Span<ulong> v)
+        {
+            int m = xm.Length, k = CrtWords;
+            Span<ulong> v1 = v.Slice(k, m);
+            // |x - p| and its sign; below zero: + β^m - 1, the complement of the words (x - p is
+            // never -(β^m - 1): both residues below β^m - 1)
+            if (core.Sub(xm, pm, v1) < 0)
+                for (int i = 0; i < m; i++) v1[i] = ~v1[i];
+            Span<ulong> w = stackalloc ulong[CrtWords], j = stackalloc ulong[CrtWords];
+            xl.CopyTo(w);
+            SubLow(w, pl);                                                 // (X - P) mod β^k
+            v1.Slice(m - k).CopyTo(j);
+            SubLow(j, w);                                                  // j
+            j.CopyTo(v);                                                   // v = j·β^m + v1 - j
+            ulong c = 0;
+            for (int i = 0; i < m + k; i++)
+            {
+                int at = m + k - 1 - i;
+                ulong a = v[at], b = i < k ? j[k - 1 - i] : 0, d = a - b;
+                ulong b1 = a < b ? 1UL : 0;
+                v[at] = d - c;
+                c = b1 | (d < c ? 1UL : 0);
+                if (i >= k && c == 0) break;
+            }
+            if ((j[0] >> 63) == 0) return false;
+            NegateLow(v);                                                  // β^(m+k) - v
+            Decrement(v.Slice(0, m));                                      // - β^k
+            return !IsZero(v);
         }
 
         // x = |x - y| for the value v = x - y mod β^m (x, y: m-word low parts) with |v| < β^m / 2;

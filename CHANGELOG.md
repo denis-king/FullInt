@@ -60,6 +60,13 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   window below twice the divisor by a comparison. Burnikel–Ziegler from 64 words on narrow cores
   (were 96). Neoverse-N1 against GMP: a / b 8-32 words 1.14-1.19 -> 1.07-1.09, 256 1.17 -> 1.08;
   a % b 4-16 words 0.83-1.0, 64 1.19 -> 1.08.
+- **Changed - Newton division (.NET and C++, all platforms):** the products taken modulo β^m - 1
+  (q̂·B' of a block, D·Ih of the reciprocal) need m words for the value's own length, not two or
+  three more: the low words apart (modulo β^3) give the value back with the residue. The cyclic
+  transforms come in 2^a and 3·2^a words, so a power-of-two divisor no longer goes to a transform
+  half as long again (4096 words: 6144, the full product's length). Neoverse-N1 against GMP: a / b
+  at 4096 words 1.19 -> 0.97, a % b 1.26 -> 0.96; 16384: 1.07 -> 0.88, 1.13 -> 0.88. x64 (Zen 3):
+  a / b and a % b 0.80-0.86 of the time at 4096-16384 words.
 
 ## 1.0.0-preview.1
 

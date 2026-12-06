@@ -62,20 +62,6 @@ void NegateLow(Span x)
     Increment(x);
 }
 
-// x = |x - y| for the value v = x - y mod β^m - 1 (x, y: m-word residues) with |v| < β^m / 2;
-// returns v < 0. x - y is v or v ± (β^m - 1): above β^m / 2 in size it is the latter, and
-// (β^m - 1) - |x - y| is the complement of its words.
-bool SignedResidue(Span x, CSpan y)
-{
-    bool negative = FullIntCore::Sub(x, y, x) < 0;
-    if ((x[0] >> 63) != 0)
-    {
-        for (auto& w : x) w = ~w;
-        negative = !negative;
-    }
-    return negative && !IsZero(x);
-}
-
 // x = |x - y| for the value v = x - y mod β^m (x, y: m-word low parts) with |v| < β^m / 2;
 // returns v < 0. x - y is v or v ± β^m: above β^m / 2 in size it is the latter, and β^m - |x - y|
 // is its two's complement.
@@ -89,6 +75,72 @@ bool SignedLow(Span x, CSpan y)
         negative = !negative;
     }
     return negative && !IsZero(x);
+}
+
+// The words of the residue v = X - P taken modulo β^m - 1 and, apart, modulo β^k (k = CrtWords)
+// - coprime, so the two give X - P exactly when |X - P| < β^(m+k) / 2: the cyclic product then
+// needs m words for the value's own length, not two or three more (on the transform sizes,
+// 2^a and 3·2^a, a power-of-two length went to the next size: half as long again).
+constexpr size_t CrtWords = 3;
+
+// the low CrtWords words of a·b (a shorter operand: zero words above it)
+void LowProduct(CSpan a, CSpan b, Span r)
+{
+    uint64_t x[CrtWords] = {}, y[CrtWords] = {}, prod[2 * CrtWords];
+    size_t ka = std::min(a.size(), CrtWords), kb = std::min(b.size(), CrtWords);
+    std::copy(a.end() - ka, a.end(), x + CrtWords - ka);
+    std::copy(b.end() - kb, b.end(), y + CrtWords - kb);
+    FullIntCore::Mult(CSpan(x, CrtWords), CSpan(y, CrtWords), Span(prod, 2 * CrtWords));
+    std::copy(prod + CrtWords, prod + 2 * CrtWords, r.begin());
+}
+
+// x - y modulo β^len, in place (two's complement words)
+void SubLow(Span x, CSpan y)
+{
+    uint64_t borrow = 0;
+    for (size_t i = x.size(); i-- > 0;)
+    {
+        uint64_t a = x[i], b = y[i];
+        uint64_t d = a - b;
+        uint64_t b1 = a < b ? 1 : 0;
+        x[i] = d - borrow;
+        borrow = b1 | (d < borrow ? 1 : 0);
+    }
+}
+
+// v = X - P from xm, pm (X, P modulo β^m - 1, m words) and xl, pl (X, P modulo β^k, their low k
+// words), |X - P| < β^(m+k) / 2: |v| in v (m + k words); returns X - P < 0.
+// v1 = (X - P) mod β^m - 1, then X - P = v1 + j·(β^m - 1) with j = v1 - (X - P) modulo β^k;
+// j above β^k / 2: the value below zero (v1 + j·(β^m - 1) - β^k·(β^m - 1)).
+bool CrtResidue(CSpan xm, CSpan pm, CSpan xl, CSpan pl, Span v)
+{
+    size_t m = xm.size(), k = CrtWords;
+    Span v1 = v.subspan(k, m);
+    // |x - p| and its sign; below zero: + β^m - 1, the complement of the words (x - p is never
+    // -(β^m - 1): both residues below β^m - 1)
+    if (FullIntCore::Sub(xm, pm, v1) < 0)
+        for (auto& w : v1) w = ~w;
+    uint64_t w[CrtWords], j[CrtWords];
+    std::copy(xl.begin(), xl.end(), w);
+    SubLow(Span(w, k), pl);                                          // (X - P) mod β^k
+    std::copy(v1.end() - k, v1.end(), j);
+    SubLow(Span(j, k), CSpan(w, k));                                 // j
+    std::copy(j, j + k, v.begin());                                  // v = j·β^m + v1 - j
+    uint64_t c = 0;
+    for (size_t i = 0; i < m + k; i++)
+    {
+        size_t at = m + k - 1 - i;
+        uint64_t a = v[at], b = i < k ? j[k - 1 - i] : 0;
+        uint64_t d = a - b;
+        uint64_t b1 = a < b ? 1 : 0;
+        v[at] = d - c;
+        c = b1 | (d < c ? 1 : 0);
+        if (i >= k && c == 0) break;
+    }
+    if ((j[0] >> 63) == 0) return false;
+    NegateLow(v);                                                    // β^(m+k) - v
+    Decrement(v.subspan(0, m));                                      // - β^k
+    return !IsZero(v);
 }
 
 // r = R >> sigma: n words, right-aligned in r
@@ -135,7 +187,7 @@ NewtonDivision::Prepared NewtonDivision::Prepare(CSpan b)
     if (n >= (size_t)Karatsuba::NttThreshold / 2 && Karatsuba::NttWorth(2 * n, n >= (size_t)Karatsuba::NttThreshold))
     {
         p.inverseImage = Karatsuba::NttPrepare(CSpan(p.inverse).subspan(1), 2 * n, false);
-        if (size_t m = Karatsuba::NttCyclicLength(n + 2)) p.divisorImage = Karatsuba::NttPrepare(CSpan(p.shifted).subspan(1), m, true);
+        if (size_t m = Karatsuba::NttCyclicLength(n)) p.divisorImage = Karatsuba::NttPrepare(CSpan(p.shifted).subspan(1), m, true);
     }
     return p;
 }
@@ -210,14 +262,15 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
 
         size_t t = qn - (qn - 1) / s * s;                            // the first block: 1..s words
         Words x(n + s), prod(2 * s + 1), tb(n + s);
-        // long: T = q̂·B' only modulo β^m - 1 (m >= n + 2, the cyclic FFT, about half the
-        // product): R = X - T is below 8·B' < β^m / 2 in size, so its residue gives it back
+        // long: T = q̂·B' only modulo β^m - 1 (m >= n, the cyclic NTT / FFT, about half the
+        // product) and its low CrtWords words: R = X - T is below 8·B' < β^(m+k) / 2 in size, so
+        // the two residues give it back (CrtResidue)
         // (a prepared divisor with its transform: always the cyclic product, with that transform)
         const Karatsuba::NttImage* bImage = prepared && prepared->divisorImage.L ? &prepared->divisorImage : nullptr;
         const Karatsuba::NttImage* iImage = prepared && prepared->inverseImage.L ? &prepared->inverseImage : nullptr;
-        bool wrap = bImage || n + 2 >= cyclicFrom;
-        size_t mw = bImage ? bImage->words : wrap ? Karatsuba::MulModLength(n + 2, cyclicFrom) : 0;
-        Words xm(mw), tm(mw);
+        bool wrap = bImage || n >= cyclicFrom;
+        size_t mw = bImage ? bImage->words : wrap ? Karatsuba::MulModLength(n, cyclicFrom) : 0;
+        Words xm(mw), tm(mw), xv(wrap ? mw + CrtWords : 0);
         for (size_t pos = n; pos < at.size(); pos += t, t = s)
         {
             // X = [R, next t words]
@@ -254,19 +307,22 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
                 Karatsuba::FoldMod(xs, xm);
                 if (bImage) Karatsuba::NttMultiplyImage(qb, *bImage, tm);
                 else Karatsuba::MultiplyMod(bn, qb, tm, cyclicFrom);
-                bool negative = SignedResidue(xm, tm);              // R = X - T, |R| in xm
+                uint64_t tl[CrtWords];
+                LowProduct(bn, qb, Span(tl, CrtWords));
+                bool negative = CrtResidue(xm, tm, CSpan(xs).subspan(xs.size() - CrtWords), CSpan(tl, CrtWords), xv);   // R = X - T, |R| in xv
+                size_t lv = xv.size();
                 // R < 0: R += B', q̂ -= 1 (|R| > B' stays negative: |R| - B'; else B' - |R|)
                 while (negative)
                 {
                     Decrement(qb);
-                    negative = FullIntCore::Sub(xm, bn, xm) > 0;
+                    negative = FullIntCore::Sub(xv, bn, xv) > 0;
                 }
-                while (!IsZero(CSpan(xm).subspan(0, mw - n)) || CompareEqualLength(CSpan(xm).subspan(mw - n), bn) >= 0)
+                while (!IsZero(CSpan(xv).subspan(0, lv - n)) || CompareEqualLength(CSpan(xv).subspan(lv - n), bn) >= 0)
                 {
-                    FullIntCore::Sub(xm, bn, xm);
+                    FullIntCore::Sub(xv, bn, xv);
                     Increment(qb);
                 }
-                std::copy(xm.end() - n, xm.end(), rem.begin());
+                std::copy(xv.end() - n, xv.end(), rem.begin());
                 continue;
             }
 
@@ -344,18 +400,20 @@ std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t c
     bool eNegative;
     Words p;
     CSpan et;
-    if (s + 3 >= cyclicFrom)
+    if (s >= cyclicFrom)
     {
-        // long: D·Ih only modulo β^m - 1 (m >= s + 3): e = β^((s+h) mod m) - P̃ there, and
-        // |e| < β^m / 2 gives it back
-        size_t m = Karatsuba::MulModLength(s + 3, cyclicFrom);
-        Words pm(m);
+        // long: D·Ih only modulo β^m - 1 (m >= s) and its low CrtWords words: e = β^(s+h) - P
+        // (β^((s+h) mod m) there, its low words 0), |e| < β^(s+2) < β^(m+k) / 2 (CrtResidue)
+        size_t m = Karatsuba::MulModLength(s, cyclicFrom);
+        Words pm(m), xm(m);
         Karatsuba::MultiplyMod(d, ih, pm, cyclicFrom);
-        p.assign(m, 0);
-        p[m - 1 - (s + h) % m] = 1;
-        eNegative = SignedResidue(p, pm);
+        xm[m - 1 - (s + h) % m] = 1;
+        uint64_t pl[CrtWords], zl[CrtWords] = {};
+        LowProduct(d, ih, Span(pl, CrtWords));
+        p.assign(m + CrtWords, 0);
+        eNegative = CrtResidue(xm, pm, CSpan(zl, CrtWords), CSpan(pl, CrtWords), p);
         // Ih·e/β^(2h): e without its low h - 1 words (the error that drops is below 2/β)
-        et = DeleteZeros(CSpan(p).subspan(0, m - (h - 1)));
+        et = DeleteZeros(CSpan(p).subspan(0, p.size() - (h - 1)));
     }
     else
     {

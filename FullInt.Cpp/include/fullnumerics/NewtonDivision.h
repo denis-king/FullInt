@@ -86,7 +86,7 @@ struct NewtonDivision
     // computed once; DivRem then divides in blocks of n words with it, nothing recomputed.
     // With the NTT (n from half of NttThreshold) the two products of every block keep their
     // fixed factor transformed: I' (the reciprocal without its top word) for q̂, and B' for
-    // q̂·B' modulo β^m - 1 (cyclic: m from n + 2, below CyclicFrom too).
+    // q̂·B' modulo β^m - 1 (cyclic: m from n and the low words apart, below CyclicFrom too).
     struct Prepared
     {
         std::vector<uint64_t> shifted;   // n + 1 words: [0] = the word shifted out (0), then B'
