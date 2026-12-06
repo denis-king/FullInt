@@ -596,6 +596,35 @@ void ToomLsh()
                 ok = ok && x == refd && y == refd;
                 CHECK(ok, Str("SubRsh", n, s, kind));
             }
+
+    // two exact divisions in one pass (Toom-6) against one at a time
+    const uint64_t ds[] = { 3, 5, 9, 12, 15, 36, 45, 60, 2835, 42525, 48195, 17ull << 5, 0xFFFFFFFFull, 0x7FFFFFFFull << 33 };
+    for (int len : Lengths(10, { 33, 84 }))
+        for (size_t i = 0; i < std::size(ds); i++)
+            for (int kind = 0; kind < Kinds; kind++)
+            {
+                uint64_t d1 = ds[i], d2 = ds[(i * 5 + kind + 3) % std::size(ds)];
+                V q = Random(len, kind), p = Random(len, (kind + 1) % Kinds), a(len + 1), b(len + 1);
+                Fullint64MultWIN_generic(q.data(), &d1, a.data(), len, 1, len + 1);
+                Fullint64MultWIN_generic(p.data(), &d2, b.data(), len, 1, len + 1);
+                int la = len + 1;
+                V ra(la), rb(la), q1(la + 2, Guard), r1(la + 2, Guard);
+                Fullint64DivExactWIN_generic(a.data(), ra.data(), la, d1);
+                Fullint64DivExactWIN_generic(b.data(), rb.data(), la, d2);
+                AT("DivExact2 len=%d d1=%llx d2=%llx kind=%d", len, (unsigned long long)d1, (unsigned long long)d2, kind);
+                uint64_t c = Fullint64DivExact2WIN(a.data(), q1.data() + 1, b.data(), r1.data() + 1, la, d1, d2);
+                bool ok = c == 0 && q1[0] == Guard && q1[la + 1] == Guard && r1[0] == Guard && r1[la + 1] == Guard
+                    && V(q1.begin() + 1, q1.end() - 1) == ra && V(r1.begin() + 1, r1.end() - 1) == rb;
+                V x = a, y = b;
+                c = Fullint64DivExact2WIN(x.data(), x.data(), y.data(), y.data(), la, d1, d2);
+                ok = ok && c == 0 && x == ra && y == rb;
+                int t2 = 0;
+                while (((d2 >> t2) & 1) == 0) t2++;
+                b[la - 1] ^= 1ull << t2;                          // b not a multiple (d2's odd part > 1): c != 0
+                c = Fullint64DivExact2WIN(a.data(), q1.data() + 1, b.data(), r1.data() + 1, la, d1, d2);
+                ok = ok && c != 0;
+                CHECK(ok, Str("DivExact2", len, (long)(d1 & 0x7FFFFFFF), kind));
+            }
 }
 #endif
 

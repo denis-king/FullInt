@@ -150,3 +150,81 @@ ENTRY Fullint64DivExactWIN
     b 5b
 24: DIVEX_FAST 0, 4                     // 15 = 16 - 1
 END Fullint64DivExactWIN
+
+// =============================================================================
+//  Two exact divisions in one pass (Toom6.cpp; AArch64):
+//    uint64 Fullint64DivExact2WIN(a, q, b, r, int64 len, uint64 da, uint64 db)
+//  q = a / da and r = b / db (len words each, both multiples; q may be a, r may be b);
+//  da = da'·2^ta, db = db'·2^tb with da', db' odd and below 2^32. The two Hensel chains of
+//  Fullint64DivExactWIN interleaved: one chain is latency-bound (x_i - c, mul, the high word,
+//  c' - ~11 cycles a word on Neoverse-N1), two of them overlap. The high word of q_i·d' (d' <
+//  2^32) of two 32x32 products, no umulh (4 cycles of the multiplier, umull 1):
+//    hi = (qh·d' + (ql·d' >> 32)) >> 32  (the sum below 2^64)
+//  Returns ca | cb: 0 when both were multiples.
+//
+//  Registers: x0 a, x1 q, x2 b, x3 r, x4 the word index (from the low end), x5 da', x6 db';
+//  a: x7 ta, x8 -ta, x9 its mask (0 when ta = 0), x10 inv, x11 c; b: x12-x16 the same;
+//  x17, x19-x22 scratch.
+// =============================================================================
+
+// t (the power of two), d' >>= t, -t, mask, inv = d'^-1 mod 2^64, c = 0 (registers by number)
+.macro DIVEX2_SETUP d, t, nt, mask, inv, c, s
+    rbit x\t, x\d
+    clz x\t, x\t
+    lsr x\d, x\d, x\t
+    neg x\nt, x\t
+    cmp x\t, #0
+    csetm x\mask, ne
+    add x\inv, x\d, x\d, lsl #1
+    eor x\inv, x\inv, #2                // 5 bits of the inverse
+    .rept 4
+    mul x\s, x\d, x\inv
+    neg x\s, x\s
+    add x\s, x\s, #2                    // 2 - d'·x
+    mul x\inv, x\inv, x\s
+    .endr
+    mov x\c, xzr
+.endm
+
+// one word of one chain: x_i (top = 1: the top word, nothing above it) - c, times inv -> q_i
+// to [dst + 8·x4]; c' = hi(q_i·d') + the borrow
+.macro DIVEX2_WORD top, src, dst, d, t, nt, mask, inv, c, s0, s1, s2
+.if \top
+    ldr x\s0, [x\src]
+    lsr x\s0, x\s0, x\t
+.else
+    add x\s2, x\src, x4, lsl #3
+    ldp x\s1, x\s0, [x\s2, #-8]         // the next word up, the word
+    lsr x\s0, x\s0, x\t
+    lsl x\s1, x\s1, x\nt
+    and x\s1, x\s1, x\mask
+    orr x\s0, x\s0, x\s1                // x_i
+.endif
+    subs x\s0, x\s0, x\c
+    cset x\s1, lo                       // the borrow
+    mul x\s0, x\s0, x\inv               // q_i
+    str x\s0, [x\dst, x4, lsl #3]
+    umull x\s2, w\s0, w\d               // ql·d'
+    lsr x\c, x\s0, #32
+    umull x\c, w\c, w\d                 // qh·d'
+    add x\c, x\c, x\s2, lsr #32
+    add x\c, x\s1, x\c, lsr #32
+.endm
+
+ENTRY Fullint64DivExact2WIN
+    SAVE_X19_X24
+    DIVEX2_SETUP 5, 7, 8, 9, 10, 11, 17
+    DIVEX2_SETUP 6, 12, 13, 14, 15, 16, 17
+    subs x4, x4, #1                     // the low word
+    b.lt 3f
+    b.eq 2f
+1:  DIVEX2_WORD 0, 0, 1, 5, 7, 8, 9, 10, 11, 17, 19, 20
+    DIVEX2_WORD 0, 2, 3, 6, 12, 13, 14, 15, 16, 21, 22, 23
+    subs x4, x4, #1
+    b.ne 1b
+2:  DIVEX2_WORD 1, 0, 1, 5, 7, 8, 9, 10, 11, 17, 19, 20
+    DIVEX2_WORD 1, 2, 3, 6, 12, 13, 14, 15, 16, 21, 22, 23
+3:  orr x0, x11, x16
+    RESTORE_X19_X24
+    ret
+END Fullint64DivExact2WIN

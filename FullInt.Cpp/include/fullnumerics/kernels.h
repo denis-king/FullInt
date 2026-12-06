@@ -180,6 +180,10 @@ uint64_t Fullint64MulSmallWIN(const uint64_t* x, uint64_t* r, int64_t n, uint64_
 // carries still to add at 2m (bits 0-7) and 3m (bits 8-15), each + 1 (-1..3)
 uint64_t Fullint64KaraMidAddWIN(uint64_t* p, const uint64_t* zmEnd, int64_t m, int64_t hl);
 uint64_t Fullint64KaraMidSubWIN(uint64_t* p, const uint64_t* zmEnd, int64_t m, int64_t hl);
+// two exact divisions in one pass (arm64/ToomOps.s): q = a / da, r = b / db (len words each,
+// both multiples; q may be a, r may be b; the odd parts of da, db below 2^32); returns 0 when
+// both were multiples
+uint64_t Fullint64DivExact2WIN(const uint64_t* a, uint64_t* q, const uint64_t* b, uint64_t* r, int64_t len, uint64_t da, uint64_t db);
 #endif
 
 #if FULLINT_GENERIC_KERNELS && FULLINT_ARM_ASM

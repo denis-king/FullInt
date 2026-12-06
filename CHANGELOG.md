@@ -57,6 +57,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   A Karatsuba level over the basecase calls the kernels directly (no recursive dispatch, |a1 - a0|
   in one comparison and one pass; AArch64): its own cost 65-72 -> 51-55 ns at 14-22 words; mul 16-128
   0.97-0.98 of the time, div / mod / Parse / ToString 128-4096 0.985-0.99.
+  The Toom-6 interpolation's exact divisions in pairs, two independent chains in one pass, the
+  high word of q·d by two 32x32 products (x of the even part without u: 4097u + 272v = 272·A1 +
+  85·45u): products 144-832 words 0.98-0.985 of the time, 896-1344 0.96-0.97.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

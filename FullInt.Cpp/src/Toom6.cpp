@@ -54,6 +54,16 @@ void DivExact(CSpan x, uint64_t d, Span q)
     if (FullIntCore::DivExact(x, d, q) != 0) throw std::logic_error("Toom6: inexact division (internal error)");
 }
 
+#if FULLINT_TOOM_FUSED
+// q1 = x1 / d1 and q2 = x2 / d2 (both exact, the same length) in one pass: two independent
+// chains interleaved (AArch64, Neoverse-N1: one chain is latency-bound)
+void DivExact2(CSpan x1, uint64_t d1, Span q1, CSpan x2, uint64_t d2, Span q2)
+{
+    if (Fullint64DivExact2WIN(x1.data(), q1.data(), x2.data(), q2.data(), (int64_t)x1.size(), d1, d2) != 0)
+        throw std::logic_error("Toom6: inexact division (internal error)");
+}
+#endif
+
 // plus = even + odd, minus = |even - odd|; returns true when even - odd < 0
 bool Pair(CSpan even, CSpan odd, Span plus, Span minus)
 {
@@ -149,12 +159,28 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     neg |= ToomSubLsh(wm4, c0, 10);
     neg |= FullIntCore::Sub(wm4, c10, wm4) < 0;
     FullIntCore::ShiftRight(wm4, 2, wm4);
-    // u = (A4 + Ah - 16·A1 - 4·A1)/45 -> s3;  v = A1 - u -> s1
+    // S = A4 + Ah - 16·A1 - 4·A1 = 45u -> s2
     FullIntCore::Add(wm1, wm4, s2);
     neg |= ToomSubLsh(s2, s1, 4);
     neg |= ToomSubLsh(s2, s1, 2);
-    DivExact(s2, 45, s3);
+    // D = A4 - Ah -> wm4 (signed)
+    bool nD = SignedAdd(wm1, false, wm4, true, wm4);
+    // x = (2·A16 - 4097u - 272v - 20D)/2835 without u: v = A1 - u and 45u = S give
+    // 4097u + 272v = 272·A1 + 85·S -> the numerator in wm2 (signed)
+    FullIntCore::Add(wm2, wm2, wm2);
+    MulSmall(s1, 272, s3);
+    bool nX = SignedAdd(wm2, false, s3, true, wm2);
+    MulSmall(s2, 85, s3);
+    nX = SignedAdd(wm2, nX, s3, true, wm2);
+    MulSmall(wm4, 20, s3);
+    nX = SignedAdd(wm2, nX, s3, !nD, wm2);
+    // u = S/45 -> s3 and x -> wm1 in one pass;  v = A1 - u -> s1
+    DivExact2(s2, 45, s3, wm2, 2835, wm1);
     neg |= FullIntCore::Sub(s1, s3, s1) < 0;
+    // y = (D - 63x)/12 -> wm2
+    MulSmall(wm1, 63, s2);
+    bool nY = SignedAdd(wm4, nD, s2, !nX, wm4);
+    DivExact(wm4, 12, wm2);
 #else
     neg |= FullIntCore::Sub(s1, c0, s1) < 0;
     neg |= FullIntCore::Sub(s1, c10, s1) < 0;
@@ -176,7 +202,6 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     neg |= FullIntCore::Sub(s2, s3, s2) < 0;
     DivExact(s2, 45, s3);
     neg |= FullIntCore::Sub(s1, s3, s1) < 0;
-#endif
     // D = A4 - Ah -> wm4 (signed)
     bool nD = SignedAdd(wm1, false, wm4, true, wm4);
     // G = 2·A16 - 4097u - 272v -> wm2 (signed)
@@ -192,6 +217,7 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     MulSmall(wm1, 63, s2);
     bool nY = SignedAdd(wm4, nD, s2, !nX, wm4);
     DivExact(wm4, 12, wm2);
+#endif
     // c2 = (u - x)/2 -> s2, c8 = (u + x)/2 -> s3, c4 = (v - y)/2 -> wm1, c6 = (v + y)/2 -> s1
 #if FULLINT_TOOM_FUSED
     // c2 -> s2, c8 -> wm1 (over x), c4 -> s3 (u's, free), c6 -> s1 (over v)
@@ -252,6 +278,24 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     FullIntCore::ShiftLeft(CSpan(w1).subspan(1), 9, s4);
     neg |= FullIntCore::Sub(wm4, s4, wm4) < 0;
 #endif
+#if FULLINT_TOOM_FUSED
+    // the numerators of u = (wm4 - 100·wm2)/42525 and x = (N - 68M)/48195, both divided in one
+    // pass: u -> wh, x -> w4; then those of v = (wm2 - 225u)/36 and y = (M - 255x)/60: v -> wq,
+    // y -> wm4;  c5 = O1 - u - v -> w1
+    MulSmall(wm2, 100, s4);
+    neg |= FullIntCore::Sub(wm4, s4, wm4) < 0;
+    MulSmall(w2, 68, s4);
+    nX = SignedAdd(w4, nN, s4, !nM, w4);
+    DivExact2(wm4, 42525, wh, w4, 48195, w4);
+    MulSmall(wh, 225, s4);
+    neg |= FullIntCore::Sub(wm2, s4, wm2) < 0;
+    MulSmall(w4, 255, s4);
+    nY = SignedAdd(w2, nM, s4, !nX, w2);
+    DivExact2(wm2, 36, wq, w2, 60, wm4);
+    neg |= FullIntCore::Sub(w1, wh, w1) < 0;
+    neg |= FullIntCore::Sub(w1, wq, w1) < 0;
+    Span xo = w4;
+#else
     // u = (wm4 - 100·wm2)/42525 -> wh;  v = (wm2 - 225u)/36 -> wq;  c5 = O1 - u - v -> w1
     MulSmall(wm2, 100, s4);
     neg |= FullIntCore::Sub(wm4, s4, wm4) < 0;
@@ -268,13 +312,15 @@ void Karatsuba::Toom6(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     MulSmall(wm2, 255, s4);
     nY = SignedAdd(w2, nM, s4, !nX, w2);
     DivExact(w2, 60, wm4);
+    Span xo = wm2;
+#endif
     // c1 = (u - x)/2 -> s4, c9 = (u + x)/2 -> wh, c3 = (v - y)/2 -> s5, c7 = (v + y)/2 -> wq
 #if FULLINT_TOOM_FUSED
-    neg |= ToomHalves(wh, wm2, nX, s4, 1, wh, 1);
+    neg |= ToomHalves(wh, xo, nX, s4, 1, wh, 1);
     neg |= ToomHalves(wq, wm4, nY, s5, 1, wq, 1);
 #else
-    neg |= SignedAdd(wh, false, wm2, !nX, s4);
-    neg |= SignedAdd(wh, false, wm2, nX, wh);
+    neg |= SignedAdd(wh, false, xo, !nX, s4);
+    neg |= SignedAdd(wh, false, xo, nX, wh);
     neg |= SignedAdd(wq, false, wm4, !nY, s5);
     neg |= SignedAdd(wq, false, wm4, nY, wq);
     FullIntCore::ShiftRight(s4, 1, s4);
