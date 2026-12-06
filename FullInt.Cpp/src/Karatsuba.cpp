@@ -34,38 +34,46 @@ Span ThreadScratch(size_t words)
 // d = |x - y| (x: h words, h = m or m - 1 - a zero word above it; y, d: m words); the sign of x - y
 int AbsDiff(const uint64_t* x, size_t h, const uint64_t* y, size_t m, uint64_t* d)
 {
-    size_t off = m - h;                                            // 0 or 1
-    int sign = 0;
-    for (size_t i = 0; i < m; i++)
+    if (m == h)
     {
-        uint64_t xi = i < off ? 0 : x[i - off];
-        if (xi != y[i]) { sign = xi > y[i] ? 1 : -1; break; }
+        size_t i = 0;
+        while (i < m && x[i] == y[i]) i++;
+        if (i == m) return 0;
+        if (x[i] > y[i]) { Fullint64SubNWIN(x, y, d, (int64_t)m); return 1; }
+        Fullint64SubNWIN(y, x, d, (int64_t)m);
+        return -1;
     }
-    if (sign == 0) return 0;
-    if (off == 0)
+    // m = h + 1: x's missing top word 0 - h words subtracted, the top word apart (no padded copy)
+    if (y[0] != 0)
     {
-        if (sign > 0) Fullint64SubNWIN(x, y, d, (int64_t)m);
-        else Fullint64SubNWIN(y, x, d, (int64_t)m);
-        return sign;
+        d[0] = y[0] - Fullint64SubNWIN(y + 1, x, d + 1, (int64_t)h);
+        return -1;
     }
     d[0] = 0;
-    std::memcpy(d + 1, x, h * sizeof(uint64_t));
-    if (sign > 0) Fullint64SubNWIN(d, y, d, (int64_t)m);
-    else Fullint64SubNWIN(y, d, d, (int64_t)m);
-    return sign;
+    size_t i = 0;
+    while (i < h && x[i] == y[i + 1]) i++;
+    if (i == h) return 0;
+    if (x[i] > y[i + 1]) { Fullint64SubNWIN(x, y + 1, d + 1, (int64_t)h); return 1; }
+    Fullint64SubNWIN(y + 1, x, d + 1, (int64_t)h);
+    return -1;
 }
 
-// a Karatsuba level over the basecase (n x n words, both halves below the threshold): the
-// kernels directly - no recursive Mul with its dispatch, the |a1 - a0| of one comparison and one
-// pass, the middle of one pass (KaraMid). s: 4m words.
-void KaraLeaf(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, uint64_t* s)
+// Karatsuba levels down to the basecase (n x n words below Toom3Threshold): the kernels
+// directly - no recursive Mul with its dispatch, the |a1 - a0| of one comparison and one pass,
+// the middle of one pass (KaraMid); pieces below kara words go to the basecase. s: 8m words.
+void KaraDirect(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, uint64_t* s, size_t kara)
 {
+    if (n < kara)
+    {
+        Fullint64MultWIN(a, b, r, (int)n, (int)n, (int)(2 * n));
+        return;
+    }
     size_t m = (n + 1) / 2, h = n - m, len = 2 * n, hl = len - 3 * m;
-    Fullint64MultWIN(a + h, b + h, r + len - 2 * m, (int)m, (int)m, (int)(2 * m));   // z0
-    Fullint64MultWIN(a, b, r, (int)h, (int)h, (int)(2 * h));                         // z2
-    uint64_t *da = s, *db = s + m, *zm = s + 2 * m;
+    uint64_t *da = s, *db = s + m, *zm = s + 2 * m, *rest = s + 4 * m;
+    KaraDirect(a + h, b + h, r + len - 2 * m, m, rest, kara);   // z0
+    KaraDirect(a, b, r, h, rest, kara);                         // z2
     int sa = AbsDiff(a, h, a + h, m, da), sb = AbsDiff(b, h, b + h, m, db);
-    if (sa != 0 && sb != 0) Fullint64MultWIN(da, db, zm, (int)m, (int)m, (int)(2 * m));
+    if (sa != 0 && sb != 0) KaraDirect(da, db, zm, m, rest, kara);
     else std::memset(zm, 0, 2 * m * sizeof(uint64_t));
     uint64_t* p = r + len;
     uint64_t c = (sa == sb && sa != 0 ? Fullint64KaraMidSubWIN : Fullint64KaraMidAddWIN)(p, zm + 2 * m, (int64_t)m, (int64_t)hl);
@@ -147,9 +155,9 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
 
     size_t m = (la + 1) / 2;
 #if FULLINT_ARM64 && FULLINT_ARM64_ASM
-    if (la == lb && !square && m < (size_t)lim.Kara && la < (size_t)lim.Toom3)
+    if (la == lb && !square && la < (size_t)lim.Toom3)
     {
-        KaraLeaf(a.data(), b.data(), r.data(), la, scratch.data());
+        KaraDirect(a.data(), b.data(), r.data(), la, scratch.data(), (size_t)lim.Kara);
         return;
     }
 #endif
