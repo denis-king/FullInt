@@ -60,6 +60,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   The Toom-6 interpolation's exact divisions in pairs, two independent chains in one pass, the
   high word of q·d by two 32x32 products (x of the even part without u: 4097u + 272v = 272·A1 +
   85·45u): products 144-832 words 0.98-0.985 of the time, 896-1344 0.96-0.97.
+  Balanced products below 2560 words take the NTT only on a power-of-two transform filled to 5/6
+  (the 3·2^a ones lose to Toom-6 even filled): 1408 words 1.18 -> 1.09 of GMP's time, 1728-1792
+  1.05 -> 0.98-1.01, 2304-2432 1.14-1.20 -> 1.09-1.11.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

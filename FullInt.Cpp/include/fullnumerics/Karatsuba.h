@@ -52,9 +52,14 @@ struct Karatsuba
     // 1.25 / 1.11, 1408-2304 equal, 2560 1.04 / 1.18: 2304. The unbalanced ones (Parse: 2100 x
     // 1412 words at 4096) and the prepared divisions (their transforms kept) keep the NTT from
     // 512 / 1024 (with this rule there too: parse 4096 1.06, todec 4096-16384 1.02-1.04 of the time).
+    // Then (2026-12-06, Toom-6 with paired divisions), N1, microseconds, Toom-6 / NTT: the 3·2^a
+    // transforms lose even filled (1408 418 / 452, 1472 450 / 456, 1536 467 / 460; 2304-2432
+    // 829-894 / 912-921, 2496 919 / 924, 2560 962 / 929), the 2^a ones win from 5/6 (1664 498 /
+    // 534, 1728 559 / 526, 1792-2048 572-698 / 530-547): below NttBalancedFrom the NTT only on a
+    // power-of-two transform filled to 5/6 (NttWorthBalanced), from 2560 always.
 #if FULLINT_ARM64
     static inline int NttThreshold = Cpu::ArmNarrow() ? 1024 : 4096;
-    static inline int NttBalancedFrom = Cpu::ArmNarrow() ? 2304 : 0;
+    static inline int NttBalancedFrom = Cpu::ArmNarrow() ? 2560 : 0;
 #elif FULLINT_WORD64
     static inline int NttThreshold = 896;   // (and from 448 when filled: 512, 768 words)
     static inline int NttBalancedFrom = 0;
@@ -78,6 +83,8 @@ struct Karatsuba
     // (512, 768 words on 2048, 3072 digits: x64 of GMP 1.00-1.03 / 0.98-1.00 against the Toom
     // levels' 1.12 / 1.13; not filled, 384 / 640 words: 1.25 / 1.16 against 1.11 / 1.12)
     static bool NttWorth(size_t len, bool full);
+    // a balanced product below NttBalancedFrom: the transform a power of two, filled to 5/6
+    static bool NttWorthBalanced(size_t len);
     // the cyclic NTT (C#: NttOps.CyclicLength / MultiplyCyclic): the shortest m = 2^a or 3·2^a >= minWords
     // (0: no kernels or too long); r = a·b mod β^m - 1 through the cyclic convolution of 2m
     // digits, the carry out of the top brought in at the bottom, β^m - 1 written as 0

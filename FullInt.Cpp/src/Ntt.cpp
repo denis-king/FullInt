@@ -350,6 +350,13 @@ bool Karatsuba::NttWorth(size_t len, bool full)
     return full || 10 * nd >= 9 * Length(nd);
 }
 
+bool Karatsuba::NttWorthBalanced(size_t len)
+{
+    if (!NttFits(len)) return false;
+    size_t nd = 2 * len, L = Length(nd);
+    return (L & (L - 1)) == 0 && 6 * nd >= 5 * L;
+}
+
 bool Karatsuba::NttMultiply(CSpan a, CSpan b, Span r)
 {
     if (r.size() != a.size() + b.size()) throw std::invalid_argument("r.size() must be a.size() + b.size()");
