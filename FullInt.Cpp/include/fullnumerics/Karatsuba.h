@@ -139,8 +139,11 @@ struct Karatsuba
     // interpolation (N1 at 1408 words: 60 us of 400, Toom-6's 36 of 416). N1 (2026-12-06), of
     // Toom-6's time (NTT as by default): from 768 768-896 words 0.96-0.98, 1152-1664 0.90-0.97,
     // 2112-2496 0.92-0.95, 960-1088 and the NTT sizes equal; from 512 also 512-704 0.96-0.99 but
-    // 960-1088 1.00-1.02 (pieces of 121-137 words, Toom-4, against Toom-6's of 161-182)
-    static inline int Toom8Threshold = Cpu::ArmNarrow() ? 768 : 1 << 24;
+    // 960-1088 1.00-1.02 (pieces of 121-137 words, Toom-4, against Toom-6's of 161-182).
+    // With the evaluation in fused passes (Sum4Lsh, 2026-12-07) from 384: of the time from 768,
+    // products 384-736 words 0.94-0.98 (against GMP 384-448 1.05-1.07 -> 0.99-1.01, 640 1.07 ->
+    // 1.03), squares 0.95-0.99, 768-1600 equal; from 352 the square of 352 words 1.06
+    static inline int Toom8Threshold = Cpu::ArmNarrow() ? 384 : 1 << 24;
 #elif FULLINT_WORD64
     // Shorter operand below this many words: the basecase (column) multiply.
     // C# uses 64: there each core call costs ~10-15 ns more (interop). Here a kernel call is

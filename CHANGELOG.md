@@ -76,6 +76,8 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   (AddSubLsh): the evaluation 0.75 of the time, products 768-1664 and 2112-2496 words 0.99-0.995.
   The Toom-6 evaluation the same way (Sum3Lsh): 0.80-0.84 of the time, products 160-736 words
   0.99-0.995.
+  Toom-8 then from 384 words (was 768): products 384-736 words 0.94-0.98 of the time, squares
+  0.95-0.99 (against GMP 384-448 1.05-1.07 -> 0.99-1.01, 640 1.07 -> 1.03).
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
