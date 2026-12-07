@@ -827,9 +827,21 @@ void FullIntEngine::divRem(const FullInt& value1, const FullInt& value2, FullInt
     }
 #endif
 
+    uint32_t lq = la - lb + 1;
+
+    // the quotient alone by the kernel: FullIntCore::Quotient writes every word itself (no
+    // clearing first), the kernel straight into the result's buffer (a word more: its guard)
+    if (!remainder && quotient && BurnikelZiegler::QuotientByKernel(la, lb) && !NewtonDivision::Use(la, lb, true))
+    {
+        uint64_t* pq = quotient->Prepare(lq + 1);   // the kernel's guard word below the quotient
+        quotient->size_ = lq;
+        FullIntCore::Quotient(dividend, divisor, Span(pq, lq), true);
+        quotient->Normalize(neg1 != neg2);
+        return;
+    }
+
     // the remainder kernel buffer is lenB + 2 words (internal calculation), the value right-aligned;
     // a result not asked for goes to scratch (one of the two at most)
-    uint32_t lq = la - lb + 1;
     uint64_t local[32];   // a short dropped result: on the stack (the thread_local lookup cost a few ns)
     uint32_t dropped = remainder ? lq : lb + 2;
     uint64_t* scratch = dropped <= std::size(local) ? local : Scratch(dropped);

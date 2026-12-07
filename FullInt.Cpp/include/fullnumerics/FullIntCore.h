@@ -183,15 +183,18 @@ struct FullIntCore
     static constexpr size_t QuotientWordsMin = 8;
 #endif
 
-    static void Quotient(CSpan dividend, CSpan divisor, Span quotient) noexcept
+    // guardRoom: quotient.data() has a word more after the quotient, the kernel writes there
+    // directly (the guard word in it; no copy)
+    static void Quotient(CSpan dividend, CSpan divisor, Span quotient, bool guardRoom = false) noexcept
     {
         size_t la = dividend.size(), lb = divisor.size(), lq = quotient.size();
         if (Cpu::Has(Cpu::Recip) && lb >= QuotientWordsMin && la > lb)
         {
-            size_t words = (lq + 1) + (la + 3);
+            size_t words = (guardRoom ? 0 : lq + 1) + (la + 3);
             uint64_t stackWork[96];
             uint64_t* qa = words <= std::size(stackWork) ? stackWork : DivWork(words);
-            uint64_t* work = qa + lq + 1;
+            uint64_t* work = qa + (guardRoom ? 0 : lq + 1);
+            if (guardRoom) qa = quotient.data();
 #if FULLINT_X64
             uint64_t saturated = Cpu::Has(Cpu::Bmi2 | Cpu::Adx)
                 ? Fullint64DivQWIN_recipadx(dividend.data(), divisor.data(), qa, nullptr, (int)la, (int)lb, work)
@@ -201,7 +204,7 @@ struct FullIntCore
 #endif
             if (!saturated)
             {
-                std::copy(qa, qa + lq, quotient.data());
+                if (!guardRoom) std::copy(qa, qa + lq, quotient.data());
                 if (qa[lq] + 1 > 1) return;   // the guard neither 0 nor beta - 1
                 QuotientFix(dividend, divisor, quotient, Span(work, la + 1));
                 return;
