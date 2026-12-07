@@ -682,6 +682,23 @@ void ToomLsh()
                 bool ok = r1[0] == Guard && r1[n + 1] == Guard && sum[0] == 0 && c == sum[1];
                 for (int i = 0; ok && i < n; i++) ok = r1[1 + i] == sum[2 + i];
                 CHECK(ok, Str("Sum4Lsh", n, s, kind));
+                if (s == 0 || s == 2 || s == 4)
+                {
+                    V sum3(n + 2, 0), r3(n + 2, Guard);
+                    std::copy(x[0].begin(), x[0].end(), sum3.begin() + 2);
+                    for (int j = 1; j < 3; j++)
+                    {
+                        V xs(n + 1, 0);
+                        if (s) Fullint64ShlWIN_generic(x[j].data(), xs.data(), n, n + 1, j * s);
+                        else std::copy(x[j].begin(), x[j].end(), xs.begin() + 1);
+                        Fullint64AddWIN_generic(sum3.data(), xs.data(), sum3.data(), n + 2, n + 1, n + 2);
+                    }
+                    AT("Sum3Lsh n=%d s=%d", n, s);
+                    uint64_t c3 = Fullint64Sum3LshWIN(x[0].data(), x[1].data(), x[2].data(), r3.data() + 1, n, s);
+                    ok = r3[0] == Guard && r3[n + 1] == Guard && sum3[0] == 0 && c3 == sum3[1];
+                    for (int i = 0; ok && i < n; i++) ok = r3[1 + i] == sum3[2 + i];
+                    CHECK(ok, Str("Sum3Lsh", n, s, kind));
+                }
                 if (s == 0) continue;
                 // (b << s) - a for b = x1 >> s (fits), a <= b << s
                 V b(n), bs(n + 1), a(n), d(n + 2, Guard), e(n);

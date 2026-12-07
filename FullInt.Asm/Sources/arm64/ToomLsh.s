@@ -621,7 +621,7 @@ END Fullint64RSubLshWIN
     ret
 .endm
 
-.macro SUM4C_BODY imm
+.macro SUM4C_BODY imm, ops=3
     mov x19, xzr
     mov x20, xzr
     mov x21, xzr
@@ -633,7 +633,9 @@ END Fullint64RSubLshWIN
 1:  ldr x13, [x0, #-8]!                 // the words below a multiple of four one at a time
     S4_CHAIN1 x1, x19, x22, \imm
     S4_CHAIN1 x2, x20, x23, (2*\imm)
+.if \ops == 3
     S4_CHAIN1 x3, x21, x24, (3*\imm)
+.endif
     str x13, [x4, #-8]!
     sub x17, x17, #1
     cbnz x17, 1b
@@ -643,7 +645,9 @@ END Fullint64RSubLshWIN
     ldp x16, x15, [x0, #-32]!
     S4_CHAIN x1, x19, x22, \imm
     S4_CHAIN x2, x20, x23, (2*\imm)
+.if \ops == 3
     S4_CHAIN x3, x21, x24, (3*\imm)
+.endif
     stp x14, x13, [x4, #-16]
     stp x16, x15, [x4, #-32]!
     sub x5, x5, #1
@@ -653,7 +657,9 @@ END Fullint64RSubLshWIN
 .if \imm
     add x0, x0, x19, lsr #(64 - \imm)
     add x0, x0, x20, lsr #(64 - 2 * \imm)
+.if \ops == 3
     add x0, x0, x21, lsr #(64 - 3 * \imm)
+.endif
 .endif
     SUM4_EPILOGUE
 .endm
@@ -727,6 +733,29 @@ ENTRY Fullint64Sum4LshWIN
 .Lsum4_6:
     SUM4C_BODY 6
 END Fullint64Sum4LshWIN
+
+//    uint64 Fullint64Sum3LshWIN(x0, x1, x2, r, int64 n, int64 s)   r = x0 + (x1 << s) + (x2 << 2s)
+//  (n words each, r: n words; returns the word above; s = 0, 2 or 4): the Toom-6 evaluation's sums
+ENTRY Fullint64Sum3LshWIN
+    stp x19, x20, [sp, #-48]!
+    stp x21, x22, [sp, #16]
+    stp x23, x24, [sp, #32]
+    mov x6, x5
+    mov x5, x4
+    add x0, x0, x5, lsl #3
+    add x1, x1, x5, lsl #3
+    add x2, x2, x5, lsl #3
+    add x4, x3, x5, lsl #3
+    cmp x6, #2
+    b.eq .Lsum3_2
+    cmp x6, #4
+    b.eq .Lsum3_4
+    SUM4C_BODY 0, 2
+.Lsum3_2:
+    SUM4C_BODY 2, 2
+.Lsum3_4:
+    SUM4C_BODY 4, 2
+END Fullint64Sum3LshWIN
 
 // =============================================================================
 //    void Fullint64AddSubLshWIN(a, b, plus, minus, int64 n, int s)    minus = a - (b << s)

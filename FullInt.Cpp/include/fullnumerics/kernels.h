@@ -177,6 +177,8 @@ uint64_t Fullint64RSubLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, 
 // shifts 1..63 or all 0); returns the word above
 uint64_t Fullint64Sum4LshWIN(const uint64_t* x0, const uint64_t* x1, const uint64_t* x2, const uint64_t* x3,
                              uint64_t* r, int64_t n, int64_t s1, int64_t s23);
+// r = x0 + (x1 << s) + (x2 << 2s) (n words each, r n words; s = 0, 2 or 4); returns the word above
+uint64_t Fullint64Sum3LshWIN(const uint64_t* x0, const uint64_t* x1, const uint64_t* x2, uint64_t* r, int64_t n, int64_t s);
 // plus = a + (b << s) and minus = a - (b << s) (AddSub) or (b << s) - a (AddRSub) in one pass
 // (n words each, b << s fitting n words; plus, minus not a or b; s = 1..63)
 void Fullint64AddSubLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* plus, uint64_t* minus, int64_t n, int s);

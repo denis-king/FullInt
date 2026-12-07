@@ -292,6 +292,28 @@ inline bool ToomHalves(CSpan w, CSpan m, bool mNegative, Span minus, int sm, Spa
     Fullint64AddRshWIN(w.data(), m.data(), plus.data(), n, sp);
     return neg;
 }
+
+// a Toom evaluation's pair: plus = a + (b << s), minus = |a - (b << s)| (n words each, b << s
+// fitting; one pass: AddSubLsh); returns the sign of a - (b << s): -1, 0, 1. s = 0: a plain pair.
+inline int ToomPairLsh(CSpan a, CSpan b, int s, Span plus, Span minus)
+{
+    size_t n = a.size();
+    if (s == 0)
+    {
+        FullIntCore::Add(a, b, plus);
+        int c = FullIntCore::Sub(a, b, minus);
+        return c;
+    }
+    // compare from the top: word j of b << s is b[j] << s | b[j + 1] >> (64 - s)
+    int c = 0;
+    for (size_t j = 0; j < n; j++)
+    {
+        uint64_t w = (b[j] << s) | (j + 1 < n ? b[j + 1] >> (64 - s) : 0);
+        if (a[j] != w) { c = a[j] > w ? 1 : -1; break; }
+    }
+    (c >= 0 ? Fullint64AddSubLshWIN : Fullint64AddRSubLshWIN)(a.data(), b.data(), plus.data(), minus.data(), (int64_t)n, s);
+    return c;
+}
 #endif
 
 }  // namespace fullnumerics

@@ -196,30 +196,6 @@ bool Acc(Span acc, bool accNegative, CSpan x, bool xNegative, uint64_t c, Span t
     return SAdd(acc, accNegative, tmp, xNegative, acc);
 }
 
-#if FULLINT_TOOM_FUSED
-// plus = a + (b << s), minus = |a - (b << s)| (n words each, b << s fitting); returns the sign of
-// a - (b << s): -1, 0, 1. s = 0: a plain pair.
-int PairLsh(CSpan a, CSpan b, int s, Span plus, Span minus)
-{
-    size_t n = a.size();
-    if (s == 0)
-    {
-        FullIntCore::Add(a, b, plus);
-        int c = FullIntCore::Sub(a, b, minus);
-        return c;
-    }
-    // compare from the top: word j of b << s is b[j] << s | b[j + 1] >> (64 - s)
-    int c = 0;
-    for (size_t j = 0; j < n; j++)
-    {
-        uint64_t w = (b[j] << s) | (j + 1 < n ? b[j + 1] >> (64 - s) : 0);
-        if (a[j] != w) { c = a[j] > w ? 1 : -1; break; }
-    }
-    (c >= 0 ? Fullint64AddSubLshWIN : Fullint64AddRSubLshWIN)(a.data(), b.data(), plus.data(), minus.data(), (int64_t)n, s);
-    return c;
-}
-#endif
-
 }  // namespace
 
 // the thirteen values of x7·X⁷ + ... + x0 (e words each, into v at i·e): p(1), p(-1), p(2),
@@ -246,13 +222,13 @@ int Karatsuba::Evaluate8(const CSpan* x, Span v, size_t e, Span tmp)
     {
         sum4(t, 0, 2, 4, 6, 2 * i);
         sum4(u, 1, 3, 5, 7, 2 * i);
-        signs |= PairLsh(t, u, i, v.subspan(2 * i * e, e), v.subspan((2 * i + 1) * e, e)) < 0 ? 1 << i : 0;
+        signs |= ToomPairLsh(t, u, i, v.subspan(2 * i * e, e), v.subspan((2 * i + 1) * e, e)) < 0 ? 1 << i : 0;
     }
     for (int i = 1; i <= 2; i++)
     {
         sum4(t, 6, 4, 2, 0, 2 * i);
         sum4(u, 7, 5, 3, 1, 2 * i);
-        signs |= PairLsh(u, t, i, v.subspan((6 + 2 * i) * e, e), v.subspan((7 + 2 * i) * e, e)) > 0 ? 1 << (3 + i) : 0;
+        signs |= ToomPairLsh(u, t, i, v.subspan((6 + 2 * i) * e, e), v.subspan((7 + 2 * i) * e, e)) > 0 ? 1 << (3 + i) : 0;
     }
     sum4(t, 7, 5, 3, 1, 6);
     sum4(u, 6, 4, 2, 0, 6);

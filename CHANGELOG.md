@@ -74,6 +74,8 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   The Toom-8 evaluation: a sum of four shifted parts in one pass (Sum4Lsh: the three shifted
   operands three carry chains, were three passes), the odd part's factor and the pair ± in one
   (AddSubLsh): the evaluation 0.75 of the time, products 768-1664 and 2112-2496 words 0.99-0.995.
+  The Toom-6 evaluation the same way (Sum3Lsh): 0.80-0.84 of the time, products 160-736 words
+  0.99-0.995.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

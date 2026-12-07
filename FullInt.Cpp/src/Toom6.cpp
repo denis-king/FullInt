@@ -351,6 +351,33 @@ int Karatsuba::Evaluate6(CSpan x0, CSpan x1, CSpan x2, CSpan x3, CSpan x4, CSpan
     Span t = tmp.subspan(0, e), u = tmp.subspan(e, e), s = tmp.subspan(2 * e, e);
     int signs = 0;
 
+#if FULLINT_TOOM_FUSED
+    // every sum of three in one pass (Sum3Lsh), the odd part's factor in the pair's pass: even
+    // ± (odd << i); x5 zero-padded to k words in s
+    size_t k = e - 1;
+    std::memset(s.data(), 0, (k - x5.size()) * sizeof(uint64_t));
+    std::memcpy(s.data() + (k - x5.size()), x5.data(), x5.size() * sizeof(uint64_t));
+    const uint64_t* y[6] = { x0.data(), x1.data(), x2.data(), x3.data(), x4.data(), s.data() };
+    auto sum3 = [&](Span r, int j0, int j1, int j2, int sh) {
+        r[0] = Fullint64Sum3LshWIN(y[j0], y[j1], y[j2], r.data() + 1, (int64_t)k, sh);
+    };
+    // 1, 2, 4: even x0 + x2·S + x4·S², odd x1 + x3·S + x5·S² (S = 1, 4, 16), the pair even ± s·odd
+    for (int i = 0; i < 3; i++)
+    {
+        sum3(t, 0, 2, 4, 2 * i);
+        sum3(u, 1, 3, 5, 2 * i);
+        signs |= ToomPairLsh(t, u, i, v.subspan(2 * i * e, e), v.subspan((2 * i + 1) * e, e)) < 0 ? 1 << i : 0;
+    }
+    // 1/2 (times 32): even 2·(x4 + 4·x2 + 16·x0), odd x5 + 4·x3 + 16·x1
+    sum3(t, 4, 2, 0, 2);
+    sum3(u, 5, 3, 1, 2);
+    signs |= ToomPairLsh(u, t, 1, v.subspan(6 * e, e), v.subspan(7 * e, e)) > 0 ? 8 : 0;
+    // 1/4 (times 1024): x5 + 4·x4 + 16·x3 + 2^6·(x2 + 4·x1 + 16·x0)
+    sum3(t, 2, 1, 0, 2);
+    sum3(u, 5, 4, 3, 2);
+    ToomAddLsh(u, t, v.subspan(8 * e, e), 6);
+    return signs;
+#else
     // 1: even x0 + x2 + x4, odd x1 + x3 + x5
     FullIntCore::Add(x0, x2, t);
     FullIntCore::Add(t, x4, t);
@@ -358,40 +385,6 @@ int Karatsuba::Evaluate6(CSpan x0, CSpan x1, CSpan x2, CSpan x3, CSpan x4, CSpan
     FullIntCore::Add(u, x5, u);
     signs |= Pair(t, u, v.subspan(0, e), v.subspan(e, e)) ? 1 : 0;
 
-#if FULLINT_TOOM_FUSED
-    // the sums by Horner's rule in fused passes (x0..x4: k words, x5 up to k; t, u, q: e words)
-    Span t1 = t.subspan(1), u1 = u.subspan(1);
-    // 2: even x0 + 4·x2 + 16·x4, odd 2·(x1 + 4·x3 + 16·x5)
-    t[0] = ToomAddLsh(x0, x2, t1, 2);
-    ToomAddLsh(t, x4, t, 4);
-    u[0] = ToomAddLsh(x1, x3, u1, 2);
-    ToomAddLsh(u, x5, u, 4);
-    FullIntCore::Add(u, u, u);
-    signs |= Pair(t, u, v.subspan(2 * e, e), v.subspan(3 * e, e)) ? 2 : 0;
-    // 4: even x0 + 16·x2 + 256·x4, odd 4·(x1 + 16·x3 + 256·x5)
-    t[0] = ToomAddLsh(x0, x2, t1, 4);
-    ToomAddLsh(t, x4, t, 8);
-    u[0] = ToomAddLsh(x1, x3, u1, 4);
-    ToomAddLsh(u, x5, u, 8);
-    ToomAddLsh(CSpan(), u, u, 2);
-    signs |= Pair(t, u, v.subspan(4 * e, e), v.subspan(5 * e, e)) ? 4 : 0;
-    // 1/2 (times 32): even 2·(x4 + 4·x2 + 16·x0), odd x5 + 4·x3 + 16·x1
-    t[0] = ToomAddLsh(x4, x2, t1, 2);
-    ToomAddLsh(t, x0, t, 4);
-    ToomAddLsh(CSpan(), t, t, 1);
-    u[0] = ToomAddLsh(x5, x3, u1, 2);
-    ToomAddLsh(u, x1, u, 4);
-    signs |= Pair(t, u, v.subspan(6 * e, e), v.subspan(7 * e, e)) ? 8 : 0;
-    // 1/4 (times 1024): ((((4·x0 + x1)·4 + x2)·4 + x3)·4 + x4)·4 + x5
-    Span q = v.subspan(8 * e, e);
-    q[0] = ToomAddLsh(x1, x0, q.subspan(1), 2);
-    ToomAddLsh(x2, q, q, 2);
-    ToomAddLsh(x3, q, q, 2);
-    ToomAddLsh(x4, q, q, 2);
-    ToomAddLsh(x5, q, q, 2);
-    (void)s;
-    return signs;
-#else
     // 2: even x0 + 4·x2 + 16·x4, odd 2·x1 + 8·x3 + 32·x5
     FullIntCore::ShiftLeft(x2, 2, t);
     FullIntCore::Add(t, x0, t);
