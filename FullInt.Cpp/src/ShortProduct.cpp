@@ -83,4 +83,39 @@ void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r)
     }
 }
 
+// The high half, the mirror image (a = A1·β^l + A0, b = B1·β^l + B0, A1 and B1 the top k words):
+//   ⌊a·b / β^n⌋ ≈ ⌊A1·B1 / β^(k-l)⌋ + high_l(A1'·B0) + high_l(A0·B1'),  l = n - k <= n / 2
+//   A1', B1': the top l words of A1 and B1 (what drops below them times the other l words is
+//   below β^n); A0·B0 below β^(2l) <= β^n. Each level drops under 6 units of β^n: the error
+//   E(n) <= 6 + 2·E(l), E = 0 for the full product below MulHiThreshold words.
+void Karatsuba::MultiplyHigh(CSpan a, CSpan b, Span r)
+{
+    size_t n = r.size();
+    if (n < (size_t)MulHiThreshold || n < 8)
+    {
+        std::vector<uint64_t> full(2 * n);
+        Multiply(a, b, full);
+        std::copy(full.begin(), full.begin() + n, r.begin());
+        return;
+    }
+    size_t l = std::min(n * (size_t)MulHiPercent / 100, n / 2), k = n - l;
+    std::vector<uint64_t> full(2 * k);
+    Multiply(a.subspan(0, k), b.subspan(0, k), full);
+    std::copy(full.begin(), full.begin() + n, r.begin());           // ⌊A1·B1 / β^(k-l)⌋
+    if (l == 0) return;
+    std::vector<uint64_t> t(l);
+    // r stays below the true ⌊a·b / β^n⌋ < β^n: no carry out of the sums
+    MultiplyHigh(a.subspan(0, l), b.subspan(k, l), t);
+    FullIntCore::Add(r, t, r);
+    MultiplyHigh(a.subspan(k, l), b.subspan(0, l), t);
+    FullIntCore::Add(r, t, r);
+}
+
+uint64_t Karatsuba::MulHiError(size_t n)
+{
+    if (n < (size_t)MulHiThreshold || n < 8) return 0;
+    size_t l = std::min(n * (size_t)MulHiPercent / 100, n / 2);
+    return l == 0 ? 1 : 6 + 2 * MulHiError(l);
+}
+
 }  // namespace fullnumerics

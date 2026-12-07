@@ -53,6 +53,25 @@ struct NewtonDivision
     static inline int CyclicFrom = (Cpu::Detect() & Cpu::Avx2) ? 1024 : 4096;
 #endif
 
+    // The reciprocal's D·Ih also cyclic below CyclicFrom, from this many words, where s fills the
+    // transform to 7/8 at least (0: never). Neoverse-N1, Inverse of the top level cyclic, of the
+    // time: 480-512 words 0.90-0.94, 704-768 0.94-0.97; filled to 0.83 (640 of 768) 1.06, 0.71 1.15.
+#if FULLINT_ARM64
+    static inline int CyclicFullFrom = Cpu::ArmNarrow() ? 448 : 0;
+#else
+    static inline int CyclicFullFrom = 0;
+#endif
+
+    // q̂ of a block and the reciprocal's Ih·e by the high half alone (Karatsuba::MultiplyHigh,
+    // from MulHiThreshold words). Neoverse-N1 (the blocks below its NTT): a / b at 1024 words
+    // with CyclicFullFrom 1.10 -> 1.00 of GMP's time, 1536 1.10 -> 1.06. Off elsewhere: where
+    // the blocks go through the NTT (x64 from 1024 words) the top part costs the same transform.
+#if FULLINT_ARM64
+    static inline bool HighHalves = Cpu::ArmNarrow();
+#else
+    static inline bool HighHalves = false;
+#endif
+
     // Reciprocals of at most this many words are one division (at least 2).
     static inline int InverseBase = 64;
 

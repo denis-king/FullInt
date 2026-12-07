@@ -94,6 +94,10 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   at 4096 words 1.19 -> 0.97, a % b 1.26 -> 0.96; 16384: 1.07 -> 0.88, 1.13 -> 0.88. x64 (Zen 3):
   a / b and a % b 0.80-0.86 of the time at 4096-16384 words. On narrow ARM64 cores (C++) Newton
   from 1024 words (were 2048): N1 at 1024 a / b 1.16 -> 1.12 of GMP's time, a % b 1.16 -> 1.08.
+  Then (C++, narrow ARM64 cores) q̂ of a block and the reciprocal's correction by the high half
+  of the product alone (Mulders' short product mirrored: 0.87-0.93 of the full product's time at
+  64-1024 words), the reciprocal's D·Ih cyclic below 724 words too where it fills the transform
+  to 7/8: N1 a / b at 1024 words 1.10 -> 1.00 of GMP's time, 1536 1.10 -> 1.06.
 
 ## 1.0.0-preview.1
 

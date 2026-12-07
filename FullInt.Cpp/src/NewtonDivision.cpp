@@ -261,7 +261,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
         }
 
         size_t t = qn - (qn - 1) / s * s;                            // the first block: 1..s words
-        Words x(n + s), prod(2 * s + 1), tb(n + s);
+        Words x(n + s), prod(2 * s + 1), tb(n + s), hiA(s + 1), hiB(s + 1), hiR(s + 1);
         // long: T = q̂·B' only modulo β^m - 1 (m >= n, the cyclic NTT / FFT, about half the
         // product) and its low CrtWords words: R = X - T is below 8·B' < β^(m+k) / 2 in size, so
         // the two residues give it back (CrtResidue)
@@ -285,6 +285,17 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
             // product, whose length stays on the transform sizes (t + 1 words would not)
             Span p = Span(prod).subspan(0, 2 * t + 1);
             if (iImage && t == s) Karatsuba::NttMultiplyImage(xs.subspan(0, t), *iImage, p.subspan(1));
+            else if (HighHalves && t >= (size_t)Karatsuba::MulHiThreshold)
+            {
+                // only the top t words count: the high half alone (MultiplyHigh), one word longer
+                // (both factors a zero word below) - its error then at most 1 in q̂'s lowest word
+                Span ha = Span(hiA).subspan(0, t + 1), hb = Span(hiB).subspan(0, t + 1), hr = Span(hiR).subspan(0, t + 1);
+                std::copy(xs.begin(), xs.begin() + t, ha.begin());
+                std::copy(inv->begin() + 1, inv->begin() + 1 + t, hb.begin());
+                ha[t] = hb[t] = 0;
+                Karatsuba::MultiplyHigh(ha, hb, hr);
+                std::copy(hr.begin(), hr.begin() + t, p.begin() + 1);
+            }
             else Karatsuba::Multiply(xs.subspan(0, t), CSpan(*inv).subspan(1, t), p.subspan(1));
             p[0] = 0;
             for (uint64_t v = (*inv)[0]; v > 0; v--)
@@ -400,13 +411,16 @@ std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t c
     bool eNegative;
     Words p;
     CSpan et;
-    if (s >= cyclicFrom)
+    // (below cyclicFrom too where s fills the transform to 7/8: CyclicFullFrom)
+    size_t cf = cyclicFrom;
+    if (s < cf && CyclicFullFrom > 0 && s >= (size_t)CyclicFullFrom && 7 * Karatsuba::MulModLength(s, s) <= 8 * s) cf = s;
+    if (s >= cf)
     {
         // long: D·Ih only modulo β^m - 1 (m >= s) and its low CrtWords words: e = β^(s+h) - P
         // (β^((s+h) mod m) there, its low words 0), |e| < β^(s+2) < β^(m+k) / 2 (CrtResidue)
-        size_t m = Karatsuba::MulModLength(s, cyclicFrom);
+        size_t m = Karatsuba::MulModLength(s, cf);
         Words pm(m), xm(m);
-        Karatsuba::MultiplyMod(d, ih, pm, cyclicFrom);
+        Karatsuba::MultiplyMod(d, ih, pm, cf);
         xm[m - 1 - (s + h) % m] = 1;
         uint64_t pl[CrtWords], zl[CrtWords] = {};
         LowProduct(d, ih, Span(pl, CrtWords));
@@ -432,7 +446,19 @@ std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t c
     // Ih·e with Ih's top word v (1, or 2 for a power of two) apart: e·v·β^h + Ih'·e
     size_t le = et.size();
     Words c(ih.size() + le);
-    Karatsuba::Multiply(CSpan(ih).subspan(1), et, Span(c).subspan(1));
+    if (HighHalves && h >= (size_t)Karatsuba::MulHiThreshold && le <= h + 1 && le + 2 >= h)
+    {
+        // only c's top le + 1 words count (the low h words of Ih'·e drop but for their carry):
+        // the high half alone, square (the shorter factor zero words above) and a word longer
+        // (g zero words below both: ⌊Ih'·e / β^(h-1)⌋), its error then at most 1 in c's word le
+        size_t n0 = std::max(h, le), g = n0 - h + 1, n = n0 + g;
+        Words ha(n), hb(n), hr(n);
+        std::copy(ih.begin() + 1, ih.end(), ha.begin() + (n0 - h));
+        std::copy(et.begin(), et.end(), hb.begin() + (n0 - le));
+        Karatsuba::MultiplyHigh(ha, hb, hr);
+        std::copy(hr.end() - (le + 1), hr.end() - 1, c.begin() + 1);
+    }
+    else Karatsuba::Multiply(CSpan(ih).subspan(1), et, Span(c).subspan(1));
     for (uint64_t v = ih[0]; v > 0; v--)
         c[0] += FullIntCore::Add(Span(c).subspan(1, le), et, Span(c).subspan(1, le));
     CSpan cs = DeleteZeros(CSpan(c).subspan(0, c.size() - (h + 1)));   // / β^(h+1)

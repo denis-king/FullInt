@@ -436,6 +436,37 @@ void MultiplyLowCheck()
     fullnumerics::Karatsuba::MulLoThreshold = saved;
 }
 
+// the high half of a product (Mulders' recursion mirrored): below ⌊a·b / β^n⌋ by at most
+// MulHiError(n), against GMP; thresholds and the cross terms' share varied
+void MultiplyHighCheck()
+{
+    int savedT = fullnumerics::Karatsuba::MulHiThreshold, savedP = fullnumerics::Karatsuba::MulHiPercent;
+    for (int round = 0; round < 1500; round++)
+    {
+        size_t n = 1 + rng() % 599;
+        std::vector<uint64_t> a(n), b(n), r(n, 0xDEADBEEFDEADBEEFull);
+        for (auto& x : a) x = rng();
+        for (auto& x : b) x = rng();
+        if (round % 5 == 0) std::fill(a.begin(), a.end(), ~0ull);
+        if (round % 7 == 0) std::fill(b.begin(), b.end(), ~0ull);
+        if (round % 11 == 0) std::fill(a.begin() + n / 2, a.end(), 0);
+        fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedT : 8 + (int)(rng() % 60);
+        fullnumerics::Karatsuba::MulHiPercent = round % 3 == 0 ? savedP : 5 + (int)(rng() % 50);
+        fullnumerics::Karatsuba::MultiplyHigh(a, b, r);
+        Mpz ma, mb, e, got;
+        mpz_import(ma.v, n, 1, 8, 0, 0, a.data());
+        mpz_import(mb.v, n, 1, 8, 0, 0, b.data());
+        mpz_mul(e.v, ma.v, mb.v);
+        mpz_tdiv_q_2exp(e.v, e.v, 64 * n);
+        mpz_import(got.v, n, 1, 8, 0, 0, r.data());
+        mpz_sub(e.v, e.v, got.v);   // the error: 0 <= e <= MulHiError(n)
+        CHECK(mpz_sgn(e.v) >= 0 && mpz_cmp_ui(e.v, (unsigned long)fullnumerics::Karatsuba::MulHiError(n)) <= 0,
+              "MultiplyHigh " + std::to_string(n));
+    }
+    fullnumerics::Karatsuba::MulHiThreshold = savedT;
+    fullnumerics::Karatsuba::MulHiPercent = savedP;
+}
+
 // products modulo β^m - 1: the cyclic FFT forced from small sizes and the folded full product;
 // all-ones operands (the β^m - 1 = 0 representation)
 void MultiplyModCheck()
@@ -547,8 +578,12 @@ void NewtonDivide()
         return w;
     };
     const int bases[] = { 2, 3, 4, 5, 8, 16, 64 };
+    int savedHi = fullnumerics::Karatsuba::MulHiThreshold;
+    bool savedHalves = fullnumerics::NewtonDivision::HighHalves;
+    fullnumerics::NewtonDivision::HighHalves = true;   // every platform: the paths with the high halves
     for (int round = 0; round < 1500; round++)
     {
+        fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedHi : 8 + (int)(rng() % 40);   // the high halves of q̂ and Ih·e
         int base = bases[rng() % 7], split = (int)(rng() % 4);
         size_t lb = 1 + rng() % 120, la = lb + rng() % 300;
         auto a = shaped(la), b = shaped(lb);
@@ -568,6 +603,7 @@ void NewtonDivide()
             fullnumerics::NewtonDivision::Split = (int)(rng() % 4);
             fullnumerics::NewtonDivision::InverseBase = bases[rng() % 7];
             fullnumerics::NewtonDivision::CyclicFrom = rng() % 2 ? 1 << 30 : 8 + (int)(rng() % 56);
+            fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedHi : 8 + (int)(rng() % 40);
             size_t lb = 1 + rng() % 120, la = lb + rng() % 300;
             auto a = shaped(la), b = shaped(lb);
             int kind = (int)(rng() % 4);
@@ -606,6 +642,7 @@ void NewtonDivide()
         size_t s = 1 + rng() % 200;
         auto d = shaped(s);
         d[0] |= 1ull << 63;
+        fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedHi : 8 + (int)(rng() % 40);
         auto inv = fullnumerics::NewtonDivision::Inverse(d, bases[rng() % 7], rng() % 2 ? (size_t)1 << 30 : 8 + rng() % 56);
         Mpz md, exact, got;
         mpz_import(md.v, d.size(), 1, 8, 0, 0, d.data());
@@ -617,6 +654,8 @@ void NewtonDivide()
         mpz_abs(got.v, got.v);
         CHECK(mpz_cmp_ui(got.v, 4) <= 0, "Newton inverse s " + std::to_string(s));
     }
+    fullnumerics::Karatsuba::MulHiThreshold = savedHi;
+    fullnumerics::NewtonDivision::HighHalves = savedHalves;
 }
 
 // And into a reused result when the top words cancel (a's and b's disjoint there): the result's
@@ -1267,6 +1306,7 @@ int main()
     MultiplyModCheck();
     SquaresCheck();
     MultiplyLowCheck();
+    MultiplyHighCheck();
     NttCheck();
     InPlaceApi();
     AndLeadingZeros();

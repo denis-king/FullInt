@@ -231,6 +231,16 @@ struct Karatsuba
     static inline int MulLoThreshold = 96;
 #endif
 
+    // r ≈ ⌊a·b / β^n⌋ for a and b of n = r.size() words (the high half; Mulders again: the top
+    // k words multiplied in full, the cross terms high and short): below the true value by at
+    // most MulHiError(n) units; the full product below MulHiThreshold words
+    static void MultiplyHigh(CSpan a, CSpan b, Span r);
+    static uint64_t MulHiError(size_t n);
+    // Neoverse-N1: 0.87-0.93 of the full product's time at 64-1024 words (thresholds 32-64,
+    // l 20-30% about the same; 40-50% slower than the full product)
+    static inline int MulHiThreshold = 32;
+    static inline int MulHiPercent = 25;   // l = n - k, in percent of n (at most half)
+
 private:
     // the thresholds of one Multiply call, passed down the recursion
     struct Limits
