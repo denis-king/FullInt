@@ -551,3 +551,278 @@ ENTRY Fullint64KaraDiffWIN
     ldp x19, x20, [sp], #16
     ret
 END Fullint64KaraDiffWIN
+
+// =============================================================================
+//    uint64 Fullint64RSubLshWIN(a, b, r, int64 n, int64 n, int s)   r = (b << s) - a
+//  (n words each, b << s >= a and fitting n words; r may be a or b): the other half of |a - (b << s)|
+//
+//    uint64 Fullint64Sum4LshWIN(x0, x1, x2, x3, r, int64 n, int64 s1, int64 s23)
+//      r = x0 + (x1 << s1) + (x2 << s2) + (x3 << s3)   (s23 = s2 | s3 << 8)
+//  The Toom-8 evaluation's sums in one pass where three AddLsh took three (n words each, r: n
+//  words; returns the word above). s1, s2, s3 = 1..63, or all 0 (a plain sum of four).
+//  s, 2s, 3s for s = 2, 4, 6 (and the plain sum): four words a step, the three shifted operands
+//  each a carry chain of its own through the flags (kept as 0 / 1 in a register between steps),
+//  the shifts by extr. Other shifts: a word a step, the shifted words' low parts (x << s) added
+//  in the flags, their high parts and the carries summed apart in a register.
+//  Registers: x13-x16 the sum's words (x13 the lowest); x8-x11 an operand's, x12 a temporary;
+//  x19-x21 each operand's word below, x22-x24 their carries. The other shifts: x6, x8, x9
+//  s1..s3, x10-x12 64 - s, x7 what goes into the next word.
+// =============================================================================
+
+.macro rsbcs d, n, m
+    sbcs \d, \m, \n
+.endm
+
+ENTRY Fullint64RSubLshWIN
+    LSH_ENTRY rsbcs, CARRY_SET, sbcs, OUT_SUB, 0, .Lrsublsh
+END Fullint64RSubLshWIN
+
+// w (x13..x16) += (operand << imm) over four words; p the operand's pointer, prev its word
+// below, c its carry
+.macro S4_CHAIN p, prev, c, imm
+    ldp x9, x8, [\p, #-16]
+    ldp x11, x10, [\p, #-32]!
+.if \imm
+    extr x12, x11, x10, #(64 - \imm)
+    extr x10, x10, x9, #(64 - \imm)
+    extr x9, x9, x8, #(64 - \imm)
+    extr x8, x8, \prev, #(64 - \imm)
+    mov \prev, x11
+.endif
+    cmp \c, #1
+    adcs x13, x13, x8
+    adcs x14, x14, x9
+    adcs x15, x15, x10
+.if \imm
+    adcs x16, x16, x12
+.else
+    adcs x16, x16, x11
+.endif
+    cset \c, cs
+.endm
+.macro S4_CHAIN1 p, prev, c, imm
+    ldr x8, [\p, #-8]!
+.if \imm
+    extr x12, x8, \prev, #(64 - \imm)
+    mov \prev, x8
+    cmp \c, #1
+    adcs x13, x13, x12
+.else
+    cmp \c, #1
+    adcs x13, x13, x8
+.endif
+    cset \c, cs
+.endm
+
+.macro SUM4_EPILOGUE
+    ldp x21, x22, [sp, #16]
+    ldp x23, x24, [sp, #32]
+    ldp x19, x20, [sp], #48
+    ret
+.endm
+
+.macro SUM4C_BODY imm
+    mov x19, xzr
+    mov x20, xzr
+    mov x21, xzr
+    mov x22, xzr
+    mov x23, xzr
+    mov x24, xzr
+    and x17, x5, #3
+    cbz x17, 2f
+1:  ldr x13, [x0, #-8]!                 // the words below a multiple of four one at a time
+    S4_CHAIN1 x1, x19, x22, \imm
+    S4_CHAIN1 x2, x20, x23, (2*\imm)
+    S4_CHAIN1 x3, x21, x24, (3*\imm)
+    str x13, [x4, #-8]!
+    sub x17, x17, #1
+    cbnz x17, 1b
+2:  lsr x5, x5, #2
+    cbz x5, 4f
+3:  ldp x14, x13, [x0, #-16]
+    ldp x16, x15, [x0, #-32]!
+    S4_CHAIN x1, x19, x22, \imm
+    S4_CHAIN x2, x20, x23, (2*\imm)
+    S4_CHAIN x3, x21, x24, (3*\imm)
+    stp x14, x13, [x4, #-16]
+    stp x16, x15, [x4, #-32]!
+    sub x5, x5, #1
+    cbnz x5, 3b
+4:  add x0, x22, x23                    // the word above: the carries, the bits shifted out
+    add x0, x0, x24
+.if \imm
+    add x0, x0, x19, lsr #(64 - \imm)
+    add x0, x0, x20, lsr #(64 - 2 * \imm)
+    add x0, x0, x21, lsr #(64 - 3 * \imm)
+.endif
+    SUM4_EPILOGUE
+.endm
+
+// the other shifts: one word; w = x0's word (out: the sum's word), a, b, c x1..x3's; t a temporary
+.macro SUM4_WORD w, a, b, c, t
+    lsl \t, \a, x6
+    lsr \a, \a, x10
+    adds \w, \w, \t
+    lsl \t, \b, x8
+    lsr \b, \b, x11
+    adc \a, \a, \b
+    adds \w, \w, \t
+    lsl \t, \c, x9
+    lsr \c, \c, x12
+    adc \a, \a, \c
+    adds \w, \w, \t
+    cinc \a, \a, cs
+    adds \w, \w, x7
+    cinc x7, \a, cs
+.endm
+
+ENTRY Fullint64Sum4LshWIN
+    stp x19, x20, [sp, #-48]!
+    stp x21, x22, [sp, #16]
+    stp x23, x24, [sp, #32]
+    ubfx x8, x7, #0, #8
+    ubfx x9, x7, #8, #8
+    add x0, x0, x5, lsl #3
+    add x1, x1, x5, lsl #3
+    add x2, x2, x5, lsl #3
+    add x3, x3, x5, lsl #3
+    add x4, x4, x5, lsl #3
+    cbz x6, .Lsum4_0
+    cmp x8, x6, lsl #1                  // s, 2s, 3s?
+    b.ne .Lsum4_any
+    add x10, x6, x6, lsl #1
+    cmp x9, x10
+    b.ne .Lsum4_any
+    cmp x6, #2
+    b.eq .Lsum4_2
+    cmp x6, #4
+    b.eq .Lsum4_4
+    cmp x6, #6
+    b.eq .Lsum4_6
+.Lsum4_any:
+    mov x10, #64
+    sub x10, x10, x6
+    mov x11, #64
+    sub x11, x11, x8
+    mov x12, #64
+    sub x12, x12, x9
+    mov x7, xzr
+    cbz x5, 4f
+3:  ldr x13, [x0, #-8]!
+    ldr x14, [x1, #-8]!
+    ldr x15, [x2, #-8]!
+    ldr x16, [x3, #-8]!
+    SUM4_WORD x13, x14, x15, x16, x17
+    str x13, [x4, #-8]!
+    sub x5, x5, #1
+    cbnz x5, 3b
+4:  mov x0, x7
+    SUM4_EPILOGUE
+.Lsum4_0:
+    SUM4C_BODY 0
+.Lsum4_2:
+    SUM4C_BODY 2
+.Lsum4_4:
+    SUM4C_BODY 4
+.Lsum4_6:
+    SUM4C_BODY 6
+END Fullint64Sum4LshWIN
+
+// =============================================================================
+//    void Fullint64AddSubLshWIN(a, b, plus, minus, int64 n, int s)    minus = a - (b << s)
+//    void Fullint64AddRSubLshWIN(a, b, plus, minus, int64 n, int s)   minus = (b << s) - a
+//  plus = a + (b << s) with it, in one pass (n words each, b << s fitting n words, the caller
+//  knowing which of a, b << s is larger; plus, minus not a or b; s = 1..63): the pair of a Toom
+//  evaluation's points ±. Four words a step, the two carry chains kept as 0 / 1 between steps.
+//  Registers: x8-x11 a's words, x12-x15 b's (shifted), x16 a temporary, x7 b's word below,
+//  x17, x19-x21 the results, x22 / x23 the carries; x5 = s, x6 = 64 - s (the shifts by register).
+// =============================================================================
+
+.macro PAIR_BODY mop, imm
+    mov x7, xzr
+    mov x22, xzr                        // plus: no carry
+    mov x23, #1                         // minus: no borrow
+    and x16, x4, #3
+    cbz x16, 2f
+1:  ldr x8, [x0, #-8]!                  // the words below a multiple of four one at a time
+    ldr x12, [x1, #-8]!
+    SHL_PAIR x13, x12, x7, \imm, x14
+    mov x7, x12
+    cmp x22, #1
+    adcs x17, x8, x13
+    cset x22, cs
+    cmp x23, #1
+    \mop x19, x8, x13
+    cset x23, cs
+    str x17, [x2, #-8]!
+    str x19, [x3, #-8]!
+    sub x16, x16, #1
+    cbnz x16, 1b
+2:  lsr x4, x4, #2
+    cbz x4, 4f
+3:  ldp x9, x8, [x0, #-16]              // x8 the lowest word, then x9, x10, x11
+    ldp x11, x10, [x0, #-32]!
+    ldp x13, x12, [x1, #-16]
+    ldp x15, x14, [x1, #-32]!
+    SHL_PAIR x16, x15, x14, \imm, x17
+    SHL_PAIR x14, x14, x13, \imm, x17
+    SHL_PAIR x13, x13, x12, \imm, x17
+    SHL_PAIR x12, x12, x7, \imm, x17
+    mov x7, x15
+    cmp x22, #1
+    adcs x17, x8, x12
+    adcs x19, x9, x13
+    adcs x20, x10, x14
+    adcs x21, x11, x16
+    cset x22, cs
+    stp x19, x17, [x2, #-16]
+    stp x21, x20, [x2, #-32]!
+    cmp x23, #1
+    \mop x17, x8, x12
+    \mop x19, x9, x13
+    \mop x20, x10, x14
+    \mop x21, x11, x16
+    cset x23, cs
+    stp x19, x17, [x3, #-16]
+    stp x21, x20, [x3, #-32]!
+    sub x4, x4, #1
+    cbnz x4, 3b
+4:  ldp x21, x22, [sp, #16]
+    ldr x23, [sp, #32]
+    ldp x19, x20, [sp], #48
+    ret
+.endm
+
+.macro PAIR_ENTRY mop, name
+    stp x19, x20, [sp, #-48]!
+    stp x21, x22, [sp, #16]
+    str x23, [sp, #32]
+    sxtw x5, w5
+    mov x6, #64
+    sub x6, x6, x5
+    add x0, x0, x4, lsl #3
+    add x1, x1, x4, lsl #3
+    add x2, x2, x4, lsl #3
+    add x3, x3, x4, lsl #3
+    cmp x5, #1
+    b.eq \name\()_1
+    cmp x5, #2
+    b.eq \name\()_2
+    cmp x5, #3
+    b.eq \name\()_3
+    PAIR_BODY \mop, 0
+\name\()_1:
+    PAIR_BODY \mop, 1
+\name\()_2:
+    PAIR_BODY \mop, 2
+\name\()_3:
+    PAIR_BODY \mop, 3
+.endm
+
+ENTRY Fullint64AddSubLshWIN
+    PAIR_ENTRY sbcs, .Laddsublsh
+END Fullint64AddSubLshWIN
+
+ENTRY Fullint64AddRSubLshWIN
+    PAIR_ENTRY rsbcs, .Laddrsublsh
+END Fullint64AddRSubLshWIN

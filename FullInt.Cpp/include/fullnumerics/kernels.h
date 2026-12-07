@@ -171,6 +171,16 @@ uint64_t Fullint64NttCrtWIN_neon(const uint32_t* x0, const uint32_t* x1, const u
 // subtract), r = (a ± b) >> s (n words, r may be a or b; SubRsh returns the borrow); s = 1..63
 uint64_t Fullint64AddLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t la, int64_t lb, int s);
 uint64_t Fullint64SubLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t la, int64_t lb, int s);
+// r = (b << s) - a (n words each, b << s >= a; r may be a or b)
+uint64_t Fullint64RSubLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t n, int64_t n2, int s);
+// r = x0 + (x1 << s1) + (x2 << s2) + (x3 << s3) (n words each, r n words; s23 = s2 | s3 << 8; the
+// shifts 1..63 or all 0); returns the word above
+uint64_t Fullint64Sum4LshWIN(const uint64_t* x0, const uint64_t* x1, const uint64_t* x2, const uint64_t* x3,
+                             uint64_t* r, int64_t n, int64_t s1, int64_t s23);
+// plus = a + (b << s) and minus = a - (b << s) (AddSub) or (b << s) - a (AddRSub) in one pass
+// (n words each, b << s fitting n words; plus, minus not a or b; s = 1..63)
+void Fullint64AddSubLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* plus, uint64_t* minus, int64_t n, int s);
+void Fullint64AddRSubLshWIN(const uint64_t* a, const uint64_t* b, uint64_t* plus, uint64_t* minus, int64_t n, int s);
 void     Fullint64AddRshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t n, int s);
 uint64_t Fullint64SubRshWIN(const uint64_t* a, const uint64_t* b, uint64_t* r, int64_t n, int s);
 // r = x·c (n words, r may be x; c < 2^32: two 32x32 products a word, no umulh); returns the carry word

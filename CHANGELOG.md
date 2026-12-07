@@ -71,6 +71,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   from 68 words (was 80): 68-80 words 0.96-0.99 of the time. Both differences of a Karatsuba level in one
   kernel call (KaraDiff), the API's products below Toom-3 straight to the Karatsuba levels:
   12-24 words 0.95-0.98 of the time (against GMP 14-22 1.03-1.06 -> 1.00-1.02), 25-60 0.98-0.99.
+  The Toom-8 evaluation: a sum of four shifted parts in one pass (Sum4Lsh: the three shifted
+  operands three carry chains, were three passes), the odd part's factor and the pair ± in one
+  (AddSubLsh): the evaluation 0.75 of the time, products 768-1664 and 2112-2496 words 0.99-0.995.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

@@ -659,6 +659,64 @@ void ToomLsh()
                 if (cb) ok = ok && V(db.begin() + 1, db.end() - 1) == eb;
                 CHECK(ok, Str("KaraDiff", n, shape, kind));
             }
+
+    // the Toom-8 evaluation's sums of four (Sum4Lsh) and (b << s) - a (RSubLsh): against shifts
+    // and adds of the portable kernels
+    for (int n : Lengths(12, { 33, 64, 101 }))
+        for (int s : { 0, 1, 2, 4, 6, 7, 21 })
+            for (int kind = 0; kind < Kinds; kind++)
+            {
+                V x[4], sum(n + 2, 0), r1(n + 2, Guard);
+                for (int j = 0; j < 4; j++) x[j] = Random(n, (kind + j) % Kinds);
+                std::copy(x[0].begin(), x[0].end(), sum.begin() + 2);
+                for (int j = 1; j < 4; j++)
+                {
+                    V xs(n + 1, 0);
+                    if (s) Fullint64ShlWIN_generic(x[j].data(), xs.data(), n, n + 1, j * s);
+                    else std::copy(x[j].begin(), x[j].end(), xs.begin() + 1);
+                    Fullint64AddWIN_generic(sum.data(), xs.data(), sum.data(), n + 2, n + 1, n + 2);
+                }
+                AT("Sum4Lsh n=%d s=%d", n, s);
+                uint64_t c = Fullint64Sum4LshWIN(x[0].data(), x[1].data(), x[2].data(), x[3].data(), r1.data() + 1, n, s,
+                                                 (2 * s) | (3 * s) << 8);
+                bool ok = r1[0] == Guard && r1[n + 1] == Guard && sum[0] == 0 && c == sum[1];
+                for (int i = 0; ok && i < n; i++) ok = r1[1 + i] == sum[2 + i];
+                CHECK(ok, Str("Sum4Lsh", n, s, kind));
+                if (s == 0) continue;
+                // (b << s) - a for b = x1 >> s (fits), a <= b << s
+                V b(n), bs(n + 1), a(n), d(n + 2, Guard), e(n);
+                Fullint64ShrWIN_generic(x[1].data(), b.data(), n, n, s);
+                Fullint64ShlWIN_generic(b.data(), bs.data(), n, n + 1, s);
+                a = x[2];
+                if (V(bs.begin() + 1, bs.end()) < a) { a.assign(n, 0); a[n - 1] = bs[n] & kind; }
+                Fullint64SubNWIN_generic(bs.data() + 1, a.data(), e.data(), n);
+                // plus = a + (b << s) with minus = (b << s) - a, then with b' = a >> s: a - (b' << s)
+                {
+                    V p(n + 2, Guard), m(n + 2, Guard), ep(n + 1);
+                    V bt(n, 0);   // b >> 1: a + (bt << s) fits n words
+                    Fullint64ShrWIN_generic(b.data(), bt.data(), n, n, 1);
+                    V bts(n + 1), at(n + 1, 0);
+                    Fullint64ShlWIN_generic(bt.data(), bts.data(), n, n + 1, s);
+                    V ah(n, 0);
+                    Fullint64ShrWIN_generic(a.data(), ah.data(), n, n, 1);
+                    Fullint64AddWIN_generic(ah.data(), bts.data() + 1, ep.data(), n, n, n + 1);
+                    bool big = V(bts.begin() + 1, bts.end()) >= ah;
+                    V em(n);
+                    if (big) Fullint64SubNWIN_generic(bts.data() + 1, ah.data(), em.data(), n);
+                    else Fullint64SubNWIN_generic(ah.data(), bts.data() + 1, em.data(), n);
+                    AT("AddSubLsh n=%d s=%d", n, s);
+                    (big ? Fullint64AddRSubLshWIN : Fullint64AddSubLshWIN)(ah.data(), bt.data(), p.data() + 1, m.data() + 1, n, s);
+                    ok = ep[0] == 0 && p[0] == Guard && p[n + 1] == Guard && m[0] == Guard && m[n + 1] == Guard
+                        && std::equal(p.begin() + 1, p.end() - 1, ep.begin() + 1) && V(m.begin() + 1, m.end() - 1) == em;
+                    CHECK(ok, Str("AddSubLsh", n, s, kind));
+                }
+                AT("RSubLsh n=%d s=%d", n, s);
+                Fullint64RSubLshWIN(a.data(), b.data(), d.data() + 1, n, n, s);
+                ok = d[0] == Guard && d[n + 1] == Guard && V(d.begin() + 1, d.end() - 1) == e;
+                Fullint64RSubLshWIN(a.data(), b.data(), a.data(), n, n, s);   // in place
+                ok = ok && a == e;
+                CHECK(ok, Str("RSubLsh", n, s, kind));
+            }
 }
 #endif
 
