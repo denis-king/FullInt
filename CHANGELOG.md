@@ -93,7 +93,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   8448 1.35 -> 0.91, 9216 1.50 -> 1.20. A Multiply from inside another (the wrap's low product)
   takes its own scratch, not the thread's. Squares on narrow ARM64 cores with their own Toom-3
   / Toom-4 thresholds (96 / 144, the products' 68 / 96): N1 squares of 72-88 words 0.93-0.97 of
-  the time (against GMP 1.09-1.13 -> 1.01-1.10), 1024 1.115 -> 1.08-1.10.
+  the time (against GMP 1.09-1.13 -> 1.01-1.10), 1024 1.115 -> 1.08-1.10. The Karatsuba square
+  on AArch64 straight on the kernels below its Toom-3 (SqrDirect, as KaraDirect for products: no
+  dispatch a level, |a1 - a0| by KaraDiff, the middle by KaraMidSub): N1 squares of 16-96 words
+  0.91-0.98 of the time (against GMP 16 0.99 -> 0.91, 32 and 64 0.99 -> 0.93, 20-96 1.02-1.07 ->
+  0.98-1.03), 768-1024 0.96-0.97 (1024 1.09 -> 1.06).
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

@@ -66,6 +66,44 @@ void KaraDirect(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, uin
         }
     }
 }
+
+// the same for a square: z0 = a0², z2 = a1², zm = (a1 - a0)² always subtracted; pieces below
+// kara words to the square kernel. s: 8m words.
+void SqrDirect(const uint64_t* a, uint64_t* r, size_t n, uint64_t* s, size_t kara)
+{
+    if (n < kara)
+    {
+        Fullint64SqrWIN(a, r, (int)n, (int)(2 * n));
+        return;
+    }
+    size_t m = (n + 1) / 2, h = n - m, len = 2 * n, hl = len - 3 * m;
+    uint64_t *da = s, *db = s + m, *zm = s + 2 * m, *rest = s + 4 * m;
+    SqrDirect(a + h, r + len - 2 * m, m, rest, kara);   // z0
+    SqrDirect(a, r, h, rest, kara);                     // z2
+    uint64_t codes = Fullint64KaraDiffWIN(a, a, da, db, (int64_t)m, (int64_t)h);   // |a1 - a0| (twice: one call)
+    uint64_t* p = r + len;
+    uint64_t c;
+    if ((codes & 0xFF) != 0)
+    {
+        SqrDirect(da, zm, m, rest, kara);
+        c = Fullint64KaraMidSubWIN(p, zm + 2 * m, (int64_t)m, (int64_t)hl);
+    }
+    else
+    {
+        std::memset(zm, 0, 2 * m * sizeof(uint64_t));
+        c = Fullint64KaraMidAddWIN(p, zm + 2 * m, (int64_t)m, (int64_t)hl);
+    }
+    for (int k = 0; k < 2; k++)
+    {
+        int v = (int)((c >> (8 * k)) & 0xFF) - 1;
+        for (size_t i = (2 + k) * m; i < len && v != 0; i++)
+        {
+            uint64_t& w = *(p - i - 1);
+            if (v > 0) { uint64_t t = w + (uint64_t)v; v = t < w; w = t; }
+            else { v = w == 0 ? -1 : 0; w--; }
+        }
+    }
+}
 #endif
 
 // r = a·b (N = m + k words, k < m) from c = a·b mod β^m - 1 (the cyclic NTT on m words, a
@@ -115,6 +153,13 @@ void Karatsuba::Multiply(CSpan a, CSpan b, Span r)
     {
         uint64_t s[8 * 64 + 8];
         KaraDirect(a.data(), b.data(), r.data(), n, s, (size_t)Threshold);
+        return;
+    }
+    // a square likewise below its Toom-3 (SqrDirect)
+    if (Same(a, b) && n >= (size_t)SqrThreshold && n < (size_t)(SqrToom3Threshold > 0 ? SqrToom3Threshold : Toom3Threshold) && n <= 128)
+    {
+        uint64_t s[8 * 64 + 8];
+        SqrDirect(a.data(), r.data(), n, s, (size_t)SqrThreshold);
         return;
     }
 #endif
@@ -196,6 +241,11 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     if (la == lb && !square && la < (size_t)lim.Toom3)
     {
         KaraDirect(a.data(), b.data(), r.data(), la, scratch.data(), (size_t)lim.Kara);
+        return;
+    }
+    if (square && la < (size_t)(lim.SqrToom3 > 0 ? lim.SqrToom3 : lim.Toom3))
+    {
+        SqrDirect(a.data(), r.data(), la, scratch.data(), (size_t)lim.SqrKara);
         return;
     }
 #endif
