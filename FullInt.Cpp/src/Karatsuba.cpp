@@ -279,8 +279,8 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     }
     bool sqrRule = square && nttBalanced && SqrNttFrom > 0;
     size_t nttFrom = sqrRule ? (size_t)SqrNttFrom : (size_t)lim.Ntt, nttAlways = sqrRule ? (size_t)SqrNttBalancedFrom : (size_t)lim.NttBalanced;
-    // (the truncated transform below nttAlways: products from NttTftWorthFrom, squares never)
-    size_t tftFrom = sqrRule ? SIZE_MAX : (size_t)NttTftWorthFrom;
+    // (the truncated transform below nttAlways: products from NttTftWorthFrom, squares from SqrNttTftFrom)
+    size_t tftFrom = sqrRule ? (SqrNttTftFrom > 0 ? (size_t)SqrNttTftFrom : SIZE_MAX) : (size_t)NttTftWorthFrom;
     if (nttBalanced ? lb >= nttFrom && (lb >= nttAlways ? NttFits(la + lb) : NttWorthBalanced(la + lb, lb >= tftFrom))
                     : lb >= (size_t)lim.Ntt / 2 && NttWorth(la + lb, lb >= (size_t)lim.Ntt))
     {

@@ -140,7 +140,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   against GMP: products 2048 words 0.84 -> 0.76, 5312 1.07 -> 0.97, 5792 1.09 -> 0.99, 11584 1.13
   -> 1.02, 16384 0.79 -> 0.71; squares 2048 1.00 -> 0.85, 2896 1.22 -> 1.07, 3152 1.16 -> 1.00,
   5312 1.25 -> 1.09, 11584 1.30 -> 1.16, 16384 0.97 -> 0.84; 2N / N a / b 4096 0.97 -> 0.88,
-  10624 1.16 -> 1.09, 16384 0.83 -> 0.74.
+  10624 1.16 -> 1.09, 16384 0.83 -> 0.74. With it the NTT earlier on narrow cores: the truncated
+  transform for balanced products from 1280 words (NttTftWorthFrom, was 1664), for squares from
+  1344 (SqrNttTftFrom; they had none), squares on a filled power-of-two transform from 1024
+  (SqrNttFrom, was 2048); N1 against GMP: products 1328 0.93 -> 0.90, 1584 0.99 -> 0.88; squares
+  1584 1.01 -> 0.95, 1728 1.00 -> 0.89, 1872 1.03 -> 0.92, 2656 1.05 -> 0.88.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

@@ -61,7 +61,8 @@ struct Karatsuba
     // SqrNttFrom > 0 a square takes the NTT from SqrNttFrom words only on a power-of-two
     // transform filled to 5/6, from SqrNttBalancedFrom always (0: as the products). N1
     // (2026-12-08, the square kernel at the multiplier's limit), Toom / NTT of the time: 1024
-    // 0.91, 1792 0.92, 2560 0.89, 2048 1.05, 2304-2816 equal, 3072-4096 1.08-1.33.
+    // 0.91, 1792 0.92, 2560 0.89, 2048 1.05, 2304-2816 equal, 3072-4096 1.08-1.33. Again with the
+    // Chinese remainder in passes (2026-12-08), NTT / Toom: 1024 0.97, 1920 0.87, 2048 0.80.
     // NttWrapFrom > 0 (0: off): a balanced product of N words above a power of two m >= it by
     // at most a quarter (3/16 from m = 32768), whose plain transform is 3·2^a (1.5 times the
     // cyclic one), as the cyclic product on m plus the low N - m words (Karatsuba.cpp, NttWrap).
@@ -70,7 +71,7 @@ struct Karatsuba
 #if FULLINT_ARM64
     static inline int NttThreshold = Cpu::ArmNarrow() ? 1024 : 4096;
     static inline int NttBalancedFrom = Cpu::ArmNarrow() ? 2560 : 0;
-    static inline int SqrNttFrom = Cpu::ArmNarrow() ? 2048 : 0;
+    static inline int SqrNttFrom = Cpu::ArmNarrow() ? 1024 : 0;
     static inline int SqrNttBalancedFrom = Cpu::ArmNarrow() ? 2816 : 0;
     static inline int NttWrapFrom = Cpu::ArmNarrow() ? 4096 : 0;
 #elif FULLINT_WORD64
@@ -107,9 +108,12 @@ struct Karatsuba
 #endif
     static inline int NttTftForce = 0;
     // A balanced product below NttBalancedFrom takes the truncated transform against the Toom
-    // levels from this many words (N1: 1120-1328 words 1.10-1.17 of Toom's time, 1584 1.04, 1728
-    // 0.95, 2432-2656 0.90-0.91); squares not (their Toom levels cheaper: 2432-2656 1.03-1.09).
-    static inline int NttTftWorthFrom = 1664;
+    // levels from this many words, a square from SqrNttTftFrom (0: never). N1 with the Chinese
+    // remainder in passes (2026-12-08), of Toom's time - products: 1216 1.00, 1280 0.96, 1344-1408
+    // 0.92-0.93, 1664 0.85; squares: 1216 1.01, 1280 1.00, 1344 0.95, 1408 0.90, 1664 0.91, 1792
+    // 0.87, 2688 0.82.
+    static inline int NttTftWorthFrom = 1280;
+    static inline int SqrNttTftFrom = 1344;
     // the NTT product alone (tests): false, r untouched, without the kernels or too long
     static bool NttMultiply(CSpan a, CSpan b, Span r);
     // whether the NTT kernels are there and a product of len words fits them
