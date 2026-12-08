@@ -145,6 +145,10 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   1344 (SqrNttTftFrom; they had none), squares on a filled power-of-two transform from 1024
   (SqrNttFrom, was 2048); N1 against GMP: products 1328 0.93 -> 0.90, 1584 0.99 -> 0.88; squares
   1584 1.01 -> 0.95, 1728 1.00 -> 0.89, 1872 1.03 -> 0.92, 2656 1.05 -> 0.88.
+  The NTT wrap with the truncated transform (squares too): below m = 8192 to 19/16 above the
+  power of two, from it below 9/8 (was 5/4 for squares and below 8192); N1 against GMP, squares
+  4864 x 2 = 1.19·m 1.12 -> 1.10, 5120 1.19 -> 1.01, 10240 1.17 -> 0.97, 9216 1.03 -> 1.01;
+  products 2560 0.82 -> 0.73, 4608 0.92 -> 0.88, 9216 0.93 -> 0.89.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

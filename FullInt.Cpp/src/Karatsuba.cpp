@@ -267,10 +267,12 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
         // the cyclic one): the cyclic product on m and the low k = N - m words (NttWrap);
         // from m = 32768 words by 3/16 (the low product grows faster than the transform)
         size_t n = la + lb, mw = std::bit_floor(n - 1);
-        // (with the truncated transform, NttTft, only to 9/8: above it the TFT is as fast)
-        // (squares, and products below m = 8192, keep the quarter: there the wrap wins - N1, 2432
-        // words 0.90 / 0.93 with the TFT; 9744 0.89 / 0.84)
-        bool within = NttTft > 0 && !square && mw >= 8192 ? 8 * n <= 9 * mw : mw < 32768 ? 4 * n <= 5 * mw : 16 * n <= 19 * mw;
+        // (with the truncated transform, NttTft, squares too: below m = 8192 to 19/16, from it
+        // below 9/8 - above them the TFT wins. N1 with the Chinese remainder in passes, against
+        // GMP, wrap / TFT, squares: m 4096, N = 1.16·m 0.83 / 0.91, 1.25 0.86 / 0.81; m 8192, 1.11
+        // 0.99 / 1.04, 1.125 1.03 / 1.02, 1.19 1.12 / 1.10, 1.25 1.19 / 1.01; products alike, closer)
+        bool within = NttTft > 0 ? (mw < 8192 ? 16 * n <= 19 * mw : 8 * n < 9 * mw)
+                                 : mw < 32768 ? 4 * n <= 5 * mw : 16 * n <= 19 * mw;
         if (mw >= (size_t)NttWrapFrom && within && NttFits(mw))
         {
             NttWrap(a, b, r, mw);
