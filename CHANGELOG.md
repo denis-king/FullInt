@@ -98,6 +98,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   dispatch a level, |a1 - a0| by KaraDiff, the middle by KaraMidSub): N1 squares of 16-96 words
   0.91-0.98 of the time (against GMP 16 0.99 -> 0.91, 32 and 64 0.99 -> 0.93, 20-96 1.02-1.07 ->
   0.98-1.03), 768-1024 0.96-0.97 (1024 1.09 -> 1.06).
+  Newton division (C++, narrow ARM64): a block's q̂·B' modulo β^m - 1 on the largest cyclic
+  length below n when the rest, n - m + 3 words, is at most 30% of n (WrapLowPercent), those low
+  words by the short product, B' folded once; the residues' CRT for any number of low words.
+  Neoverse-N1 a / b against GMP: 1088-1216 words 1.15-1.22 -> 1.02-1.05, 1280 1.09 -> 0.99,
+  1344 1.10 -> 1.02, 2176-2560 1.08-1.24 -> 1.00-1.08, 4352-4608 1.14-1.21 -> 1.07-1.10.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

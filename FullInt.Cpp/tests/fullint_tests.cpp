@@ -623,9 +623,11 @@ void NewtonDivide()
     int savedHi = fullnumerics::Karatsuba::MulHiThreshold;
     bool savedHalves = fullnumerics::NewtonDivision::HighHalves;
     fullnumerics::NewtonDivision::HighHalves = true;   // every platform: the paths with the high halves
+    int savedWrapLow = fullnumerics::NewtonDivision::WrapLowPercent;   // varied: a cyclic length below n, its low words apart
+    const int wrapLows[] = { 0, 30, 60, 100 };
     for (int round = 0; round < 1500; round++)
     {
-        fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedHi : 8 + (int)(rng() % 40);   // the high halves of q̂ and Ih·e
+        fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedHi : 8 + (int)(rng() % 40); fullnumerics::NewtonDivision::WrapLowPercent = wrapLows[rng() % 4];   // the high halves of q̂ and Ih·e
         int base = bases[rng() % 7], split = (int)(rng() % 4);
         size_t lb = 1 + rng() % 120, la = lb + rng() % 300;
         auto a = shaped(la), b = shaped(lb);
@@ -645,7 +647,7 @@ void NewtonDivide()
             fullnumerics::NewtonDivision::Split = (int)(rng() % 4);
             fullnumerics::NewtonDivision::InverseBase = bases[rng() % 7];
             fullnumerics::NewtonDivision::CyclicFrom = rng() % 2 ? 1 << 30 : 8 + (int)(rng() % 56);
-            fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedHi : 8 + (int)(rng() % 40);
+            fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedHi : 8 + (int)(rng() % 40); fullnumerics::NewtonDivision::WrapLowPercent = wrapLows[rng() % 4];
             size_t lb = 1 + rng() % 120, la = lb + rng() % 300;
             auto a = shaped(la), b = shaped(lb);
             int kind = (int)(rng() % 4);
@@ -684,7 +686,7 @@ void NewtonDivide()
         size_t s = 1 + rng() % 200;
         auto d = shaped(s);
         d[0] |= 1ull << 63;
-        fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedHi : 8 + (int)(rng() % 40);
+        fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedHi : 8 + (int)(rng() % 40); fullnumerics::NewtonDivision::WrapLowPercent = wrapLows[rng() % 4];
         auto inv = fullnumerics::NewtonDivision::Inverse(d, bases[rng() % 7], rng() % 2 ? (size_t)1 << 30 : 8 + rng() % 56);
         Mpz md, exact, got;
         mpz_import(md.v, d.size(), 1, 8, 0, 0, d.data());
@@ -698,6 +700,7 @@ void NewtonDivide()
     }
     fullnumerics::Karatsuba::MulHiThreshold = savedHi;
     fullnumerics::NewtonDivision::HighHalves = savedHalves;
+    fullnumerics::NewtonDivision::WrapLowPercent = savedWrapLow;
 }
 
 // And into a reused result when the top words cancel (a's and b's disjoint there): the result's

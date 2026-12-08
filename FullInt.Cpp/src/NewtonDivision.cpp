@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 
 namespace fullnumerics {
 
@@ -109,21 +110,20 @@ void SubLow(Span x, CSpan y)
 }
 
 // v = X - P from xm, pm (X, P modulo β^m - 1, m words) and xl, pl (X, P modulo β^k, their low k
-// words), |X - P| < β^(m+k) / 2: |v| in v (m + k words); returns X - P < 0.
+// words; k = CrtWords, or more with a cyclic length below n), |X - P| < β^(m+k) / 2: |v| in v (m + k words); returns X - P < 0.
 // v1 = (X - P) mod β^m - 1, then X - P = v1 + j·(β^m - 1) with j = v1 - (X - P) modulo β^k;
 // j above β^k / 2: the value below zero (v1 + j·(β^m - 1) - β^k·(β^m - 1)).
 bool CrtResidue(CSpan xm, CSpan pm, CSpan xl, CSpan pl, Span v)
 {
-    size_t m = xm.size(), k = CrtWords;
+    size_t m = xm.size(), k = xl.size();   // k <= m
     Span v1 = v.subspan(k, m);
     // |x - p| and its sign; below zero: + β^m - 1, the complement of the words (x - p is never
     // -(β^m - 1): both residues below β^m - 1)
     if (FullIntCore::Sub(xm, pm, v1) < 0)
         for (auto& w : v1) w = ~w;
-    uint64_t w[CrtWords], j[CrtWords];
-    std::copy(xl.begin(), xl.end(), w);
+    std::vector<uint64_t> wv(xl.begin(), xl.end()), jv(v1.end() - k, v1.end());
+    uint64_t *w = wv.data(), *j = jv.data();
     SubLow(Span(w, k), pl);                                          // (X - P) mod β^k
-    std::copy(v1.end() - k, v1.end(), j);
     SubLow(Span(j, k), CSpan(w, k));                                 // j
     std::copy(j, j + k, v.begin());                                  // v = j·β^m + v1 - j
     uint64_t c = 0;
@@ -270,7 +270,29 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
         const Karatsuba::NttImage* iImage = prepared && prepared->inverseImage.L ? &prepared->inverseImage : nullptr;
         bool wrap = bImage || n >= cyclicFrom;
         size_t mw = bImage ? bImage->words : wrap ? Karatsuba::MulModLength(n, cyclicFrom) : 0;
-        Words xm(mw), tm(mw), xv(wrap ? mw + CrtWords : 0);
+        // a cyclic length below n (WrapLowPercent): the low kw = n - m + CrtWords words apart,
+        // B' folded modulo β^m - 1 once (the transform takes no longer operand)
+        size_t kw = CrtWords;
+        Words bf;
+        if (wrap && !bImage && WrapLowPercent > 0 && mw > n)
+        {
+            size_t mc = Karatsuba::NttCyclicLength(n / 2 + 1);
+            while (mc > 0)
+            {
+                size_t next = Karatsuba::NttCyclicLength(mc + 1);
+                if (next == 0 || next >= n) break;
+                mc = next;
+            }
+            if (mc > 0 && mc < n && 100 * (n - mc + CrtWords) <= (size_t)WrapLowPercent * n && n - mc + CrtWords <= mc && s <= mc)
+            {
+                mw = mc;
+                kw = n - mc + CrtWords;
+                bf.resize(mw);
+                Karatsuba::FoldMod(bn, bf);
+            }
+        }
+        CSpan bm = bf.empty() ? bn : CSpan(bf);
+        Words xm(mw), tm(mw), xv(wrap ? mw + kw : 0), tlw(kw);
         for (size_t pos = n; pos < at.size(); pos += t, t = s)
         {
             // X = [R, next t words]
@@ -317,10 +339,10 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
             {
                 Karatsuba::FoldMod(xs, xm);
                 if (bImage) Karatsuba::NttMultiplyImage(qb, *bImage, tm);
-                else Karatsuba::MultiplyMod(bn, qb, tm, cyclicFrom);
-                uint64_t tl[CrtWords];
-                LowProduct(bn, qb, Span(tl, CrtWords));
-                bool negative = CrtResidue(xm, tm, CSpan(xs).subspan(xs.size() - CrtWords), CSpan(tl, CrtWords), xv);   // R = X - T, |R| in xv
+                else Karatsuba::MultiplyMod(bm, qb, tm, cyclicFrom);
+                if (kw == CrtWords) LowProduct(bn, qb, tlw);
+                else Karatsuba::MultiplyLow(bn, qb, tlw);
+                bool negative = CrtResidue(xm, tm, CSpan(xs).subspan(xs.size() - kw), tlw, xv);   // R = X - T, |R| in xv
                 size_t lv = xv.size();
                 // R < 0: R += B', q̂ -= 1 (|R| > B' stays negative: |R| - B'; else B' - |R|)
                 while (negative)

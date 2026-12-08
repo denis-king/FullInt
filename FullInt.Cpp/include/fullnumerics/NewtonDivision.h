@@ -72,6 +72,17 @@ struct NewtonDivision
     static inline bool HighHalves = false;
 #endif
 
+    // A block's q̂·B' modulo β^m - 1 on a cyclic length m below n (a power of two or 3·2^a, the
+    // largest), its low n - m + 3 words apart (the short product), when those are at most this
+    // percent of n (0: m >= n always). Neoverse-N1, a / b against GMP, 0 / 30: 1088-1280 words
+    // 1.08-1.20 / 0.99-1.06, 1344-1408 1.06-1.10 / 1.02-1.03, 2176-2560 1.08-1.22 / 1.03-1.08,
+    // 4352-4608 1.17-1.21 / 1.07-1.09; 40 and 50 no better.
+#if FULLINT_ARM64
+    static inline int WrapLowPercent = Cpu::ArmNarrow() ? 30 : 0;
+#else
+    static inline int WrapLowPercent = 0;
+#endif
+
     // Reciprocals of at most this many words are one division (at least 2).
     static inline int InverseBase = 64;
 
