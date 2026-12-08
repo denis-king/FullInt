@@ -250,7 +250,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
         }
         else
         {
-            if (split == 0) split = qn >= 2 * n || n < (size_t)SplitFrom ? 1 : 2;
+            if (split == 0) split = qn >= 2 * n ? LongSplit : n < (size_t)SplitFrom ? 1 : 2;
             // blocks of n / split words (k divisor lengths of quotient: of qn / (k·split) if
             // shorter): a quotient a word or two over (the shift of A, the guard word) goes into a
             // short first block, the others keep the even length

@@ -93,6 +93,14 @@ struct NewtonDivision
     // or a divisor below SplitFrom words, otherwise 2 (Quotient too: a reciprocal of half the
     // length outweighs the remainder of the first block).
     static inline int Split = 0;
+    // The automatic split of a long quotient (at least twice the divisor): blocks of n / LongSplit
+    // words. Narrow ARM64 2 (Neoverse-N1, of the time with 1: 3N / N a / b and a % b 768-2896
+    // words 0.79-0.96; 4N / N 1024-2048 0.85-0.97, 768-896 and 2896 1.01-1.05; 3 and 4 slower).
+#if FULLINT_ARM64
+    static inline int LongSplit = Cpu::ArmNarrow() ? 2 : 1;
+#else
+    static inline int LongSplit = 1;
+#endif
 
     // The automatic split halves the blocks from this many divisor words: with the NTT a
     // reciprocal of half the length and two blocks win from the first Newton sizes (a % b,

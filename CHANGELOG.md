@@ -109,7 +109,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   1.03-1.13 (192 1.17 -> 1.07), 3N / N 112-136 0.97-1.02 -> 0.83-0.93.
   Newton division for a long quotient (twice the divisor and more) from 768 divisor words on
   narrow ARM64 cores (LongQuotientThreshold, was 1024): N1 against GMP, 3N / N a / b 792-936
-  words 1.24-1.36 -> 1.14-1.21; 4N / N 768-896 0.76-0.82 of the time.
+  words 1.24-1.36 -> 1.14-1.21; 4N / N 768-896 0.76-0.82 of the time. A long quotient in blocks of half the
+  divisor there (LongSplit 2, was 1: a reciprocal of half the length): 3N / N a / b 792-2048
+  words 1.11-1.30 -> 0.95-1.10 (1120 1.27 -> 1.01, 1216 1.30 -> 1.06).
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
