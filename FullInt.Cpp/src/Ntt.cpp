@@ -20,6 +20,9 @@
 #include <mutex>
 #include <stdexcept>
 #include <vector>
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+#include <arm_neon.h>
+#endif
 
 namespace fullnumerics {
 
@@ -158,6 +161,81 @@ struct Crt
     }
 };
 const Crt crt;
+
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+// Garner in passes (in place of NttNeon.s's digit at a time, a long chain of products a digit):
+// v2 and v3 a digit at a time, independent (the compiler's vector loop; into x1 and x2), then
+// the sum of the digits' values as numbers - V1 + p1·(V2 + p2·V3), Vk the string of the vk
+// (len words each) - by two products by a word below 2^32 and two additions. x0..x2: nd = 2·len
+// residues in [0, p) (x1, x2 overwritten); r: len words; returns the carry out of the top word.
+uint64_t CrtPasses(uint32_t* x0, uint32_t* x1, uint32_t* x2, int64_t nd, uint64_t* r, int64_t len, const uint64_t* k)
+{
+    const uint32_t p1 = (uint32_t)k[0], p2 = (uint32_t)k[1], p3 = (uint32_t)k[2];
+    const uint32_t inv12 = (uint32_t)k[3], inv12s = (uint32_t)k[4], p1m3 = (uint32_t)k[5], p1m3s = (uint32_t)k[6];
+    const uint32_t inv123 = (uint32_t)k[7], inv123s = (uint32_t)k[8];
+    // four digits a step (NEON): Shoup's product by a constant - q = hi32(a·cs) (umull, umull2,
+    // uzp2), a·c - q·p by mul / mls; the reductions as min(v, v - p)
+    const uint32x4_t P2 = vdupq_n_u32(p2), P3 = vdupq_n_u32(p3), P3x2 = vdupq_n_u32(2 * p3);
+    auto shoup = [](uint32x4_t a, uint32_t c, uint32_t cs, uint32x4_t p) {
+        uint32x4_t q = vuzp2q_u32(vreinterpretq_u32_u64(vmull_n_u32(vget_low_u32(a), cs)),
+                                  vreinterpretq_u32_u64(vmull_high_n_u32(a, cs)));
+        uint32x4_t v = vmlsq_u32(vmulq_n_u32(a, c), q, p);
+        return vminq_u32(v, vsubq_u32(v, p));
+    };
+    int64_t i = 0;
+    for (; i + 4 <= nd; i += 4)
+    {
+        uint32x4_t v1 = vld1q_u32(x0 + i), a1 = vld1q_u32(x1 + i), a2 = vld1q_u32(x2 + i);
+        uint32x4_t m2 = vminq_u32(v1, vsubq_u32(v1, P2)), m3 = vminq_u32(v1, vsubq_u32(v1, P3));
+        uint32x4_t d = vsubq_u32(vaddq_u32(a1, P2), m2);
+        d = vminq_u32(d, vsubq_u32(d, P2));
+        uint32x4_t v2 = shoup(d, inv12, inv12s, P2);
+        uint32x4_t t = vsubq_u32(vsubq_u32(vaddq_u32(a2, P3x2), m3), shoup(v2, p1m3, p1m3s, P3));
+        t = vminq_u32(t, vsubq_u32(t, P3));
+        t = vminq_u32(t, vsubq_u32(t, P3));
+        vst1q_u32(x1 + i, v2);
+        vst1q_u32(x2 + i, shoup(t, inv123, inv123s, P3));
+    }
+    for (; i < nd; i++)
+    {
+        uint32_t v1 = x0[i];
+        uint32_t m2 = v1 >= p2 ? v1 - p2 : v1, m3 = v1 >= p3 ? v1 - p3 : v1;   // (p1 < 2·p2, 2·p3)
+        uint32_t d = x1[i] + p2 - m2;                                        // (0, 2·p2)
+        d = d >= p2 ? d - p2 : d;
+        uint32_t v2 = d * inv12 - (uint32_t)(((uint64_t)d * inv12s) >> 32) * p2;   // Shoup: [0, 2·p2)
+        v2 = v2 >= p2 ? v2 - p2 : v2;
+        uint32_t e = v2 * p1m3 - (uint32_t)(((uint64_t)v2 * p1m3s) >> 32) * p3;
+        e = e >= p3 ? e - p3 : e;
+        uint32_t t = x2[i] + 2 * p3 - m3 - e;                                // (0, 3·p3), 3·p3 < 2^32
+        t = t >= p3 ? t - p3 : t;
+        t = t >= p3 ? t - p3 : t;
+        uint32_t v3 = t * inv123 - (uint32_t)(((uint64_t)t * inv123s) >> 32) * p3;
+        x1[i] = v2;
+        x2[i] = v3 >= p3 ? v3 - p3 : v3;
+    }
+    // the digit strings as words, the high word first
+    for (int64_t w = 0; w < len; w++) std::memcpy(r + (len - 1 - w), x0 + 2 * w, 8);
+    auto reverse = [len](uint32_t* x) {
+        for (int64_t i = 0, j = len - 1; i < j; i++, j--)
+        {
+            uint64_t a, b;
+            std::memcpy(&a, x + 2 * i, 8);
+            std::memcpy(&b, x + 2 * j, 8);
+            std::memcpy(x + 2 * i, &b, 8);
+            std::memcpy(x + 2 * j, &a, 8);
+        }
+    };
+    reverse(x1);
+    reverse(x2);
+    uint64_t *v2 = reinterpret_cast<uint64_t*>(x1), *v3 = reinterpret_cast<uint64_t*>(x2);
+    uint64_t c = Fullint64MulSmallWIN(v3, v3, len, p2);   // T = V2 + p2·V3 (+ c·β^len)
+    c += Fullint64AddNWIN(v3, v2, v3, len);
+    uint64_t top = Fullint64MulSmallWIN(v3, v3, len, p1) + p1 * c;   // V1 + p1·T
+    return top + Fullint64AddNWIN(r, v3, r, len);
+}
+#undef NTT_CRT
+#define NTT_CRT CrtPasses
+#endif
 
 // decimation in frequency, depth-first
 void Forward(uint32_t* x, size_t L, const uint32_t* w, const uint32_t* wq, uint32_t p)
