@@ -156,7 +156,8 @@ void Karatsuba::Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Thres
     bool defaults = threshold == Threshold && toom3Threshold == Toom3Threshold && toom4Threshold == Toom4Threshold
         && toom6Threshold == Toom6Threshold && toom8Threshold == Toom8Threshold && fftThreshold == FftThreshold;
     Limits lim{ threshold, toom3Threshold, toom4Threshold, toom6Threshold, fftThreshold, threshold == Threshold ? SqrThreshold : threshold,
-                defaults ? NttThreshold : INT_MAX, defaults ? NttBalancedFrom : 0, toom8Threshold };
+                defaults ? NttThreshold : INT_MAX, defaults ? NttBalancedFrom : 0, toom8Threshold,
+                defaults ? SqrToom3Threshold : 0, defaults ? SqrToom4Threshold : 0 };
     // the thread's scratch for the outermost call; a call from inside one (the NTT wrap's low
     // product through MultiplyLow) its own, the outer levels' words stay where they are
     thread_local int depth = 0;
@@ -248,7 +249,10 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
         return;
     }
 
-    if (lb >= (size_t)lim.Toom4 && lb > 3 * ((la + 3) / 4))   // b reaches its top quarter
+    // squares on their own Toom-4 / Toom-3 thresholds (SqrToom4Threshold, SqrToom3Threshold)
+    size_t toom4 = square && lim.SqrToom4 > 0 ? (size_t)lim.SqrToom4 : (size_t)lim.Toom4;
+    size_t toom3 = square && lim.SqrToom3 > 0 ? (size_t)lim.SqrToom3 : (size_t)lim.Toom3;
+    if (lb >= toom4 && lb > 3 * ((la + 3) / 4))   // b reaches its top quarter
     {
         Toom4(a, b, r, scratch, lim);
         return;
@@ -260,7 +264,7 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
         return;
     }
 
-    if (lb >= (size_t)lim.Toom3 && lb > 2 * ((la + 2) / 3))   // b reaches its top third
+    if (lb >= toom3 && lb > 2 * ((la + 2) / 3))   // b reaches its top third
     {
         Toom3(a, b, r, scratch, lim);
         return;

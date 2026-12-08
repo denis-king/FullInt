@@ -215,6 +215,16 @@ struct Karatsuba
 #else
     static inline int SqrThreshold = 32;   // x86/SqrAdx.asm: 32..48 equal, a square 0.64-0.75 of a product
 #endif
+    // Squares' own Toom-3 / Toom-4 thresholds (0: the products'; only with the default
+    // thresholds). Narrow ARM64 (N1, 2026-12-08, of the time with the products' 68 / 96): Toom-3
+    // from 96 squares of 72-80 words 0.93; Toom-4 from 144 96-128 0.985, 1024 0.97.
+#if FULLINT_ARM64
+    static inline int SqrToom3Threshold = Cpu::ArmNarrow() ? 96 : 0;
+    static inline int SqrToom4Threshold = Cpu::ArmNarrow() ? 144 : 0;
+#else
+    static inline int SqrToom3Threshold = 0;
+    static inline int SqrToom4Threshold = 0;
+#endif
 
     // a and b the same words: a square (one evaluation / transform, the square kernel below)
     static bool Same(CSpan a, CSpan b) { return a.data() == b.data() && a.size() == b.size(); }
@@ -269,6 +279,7 @@ private:
     struct Limits
     {
         int Kara, Toom3, Toom4, Toom6, Fft, SqrKara, Ntt, NttBalanced, Toom8;
+        int SqrToom3 = 0, SqrToom4 = 0;   // 0: Toom3, Toom4
     };
 
 
