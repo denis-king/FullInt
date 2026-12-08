@@ -133,14 +133,18 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   time 4-6% less; N1 against GMP: products 2656 0.90 -> 0.86, 3152 0.90 -> 0.86, 5312 1.11 ->
   1.07, 6320 0.91 -> 0.87, 10624 0.95 -> 0.92, 12640 0.87 -> 0.82; squares 3152 1.24 -> 1.16,
   5312 1.33 -> 1.26, 6320 1.12 -> 1.06, 10624 1.17 -> 1.12, 13776 1.15 -> 1.09.
-  The NTT's Chinese remainder in passes (C++, AArch64; .NET keeps the kernel): Garner's v2, v3
+  The NTT's Chinese remainder in passes (AArch64, C++ and .NET 8+): Garner's v2, v3
   four digits a step in NEON (it was a digit at a time, a long chain of products: about a fifth
   of a square's time), then the value V1 + p1·(V2 + p2·V3) of the digit strings as numbers - two
   products by a word below 2^32 (MulSmall) and two additions. Every NTT product 8-13% less; N1
   against GMP: products 2048 words 0.84 -> 0.76, 5312 1.07 -> 0.97, 5792 1.09 -> 0.99, 11584 1.13
   -> 1.02, 16384 0.79 -> 0.71; squares 2048 1.00 -> 0.85, 2896 1.22 -> 1.07, 3152 1.16 -> 1.00,
   5312 1.25 -> 1.09, 11584 1.30 -> 1.16, 16384 0.97 -> 0.84; 2N / N a / b 4096 0.97 -> 0.88,
-  10624 1.16 -> 1.09, 16384 0.83 -> 0.74. With it the NTT earlier on narrow cores: the truncated
+  10624 1.16 -> 1.09, 16384 0.83 -> 0.74; up to 262144 words products 5-9% less, squares 8-13%.
+  .NET (AdvSimd; netstandard2.0 keeps the kernel), N1: products 896-2048 words 9-11% less,
+  squares 11-14%, 4096-16384 5-9% / 7-11%, a / b 6-10%. Cortex-X1 (C++; a wide multiplier, the
+  old chain cost less there): products and squares 1-5% less up to 46336 words, even above.
+  With it the NTT earlier on narrow cores: the truncated
   transform for balanced products from 1280 words (NttTftWorthFrom, was 1664), for squares from
   1344 (SqrNttTftFrom; they had none), squares on a filled power-of-two transform from 1024
   (SqrNttFrom, was 2048); N1 against GMP: products 1328 0.93 -> 0.90, 1584 0.99 -> 0.88; squares

@@ -1,7 +1,12 @@
 using System;
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
+#if NET8_0_OR_GREATER
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
+#endif
 
 namespace FullNumerics
 {
@@ -125,6 +130,79 @@ namespace FullNumerics
             ulong inv123 = PowMod(p1 % p3 * (p2 % p3) % p3, p3 - 2, p3);
             return new[] { p1, p2, p3, inv12, (inv12 << 32) / p2, p1m3, (p1m3 << 32) / p3, inv123, (inv123 << 32) / p3, p1 * p2 };
         }
+
+#if NET8_0_OR_GREATER
+        // AArch64: Garner in passes (in place of NttNeon.s's digit at a time, a long chain of
+        // products a digit - about a fifth of a square's time there): v2 and v3 four digits a step
+        // (NEON, independent; into x1 and x2), then the sum of the digits' values as numbers -
+        // V1 + p1·(V2 + p2·V3), Vk the string of the vk (len words each) - by two products by a
+        // word below 2^32 and two additions (the library's MulSmall, AddN). x0..x2: nd = 2·len
+        // residues in [0, p) (x1, x2 overwritten); r: len words; returns the carry out of the top
+        // word (exact: the cyclic product folds it back).
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]   // the vector loop: no tier-0 phase
+        private static unsafe ulong CrtPasses(uint* x0, uint* x1, uint* x2, long nd, ulong* r, long len, ulong* k)
+        {
+            uint p1 = (uint)k[0], p2 = (uint)k[1], p3 = (uint)k[2];
+            uint inv12 = (uint)k[3], inv12s = (uint)k[4], p1m3 = (uint)k[5], p1m3s = (uint)k[6];
+            uint inv123 = (uint)k[7], inv123s = (uint)k[8];
+            Vector128<uint> P2 = Vector128.Create(p2), P3 = Vector128.Create(p3), P3x2 = Vector128.Create(2 * p3);
+            long i = 0;
+            for (; i + 4 <= nd; i += 4)
+            {
+                Vector128<uint> v1 = AdvSimd.LoadVector128(x0 + i), a1 = AdvSimd.LoadVector128(x1 + i), a2 = AdvSimd.LoadVector128(x2 + i);
+                Vector128<uint> m2 = AdvSimd.Min(v1, AdvSimd.Subtract(v1, P2)), m3 = AdvSimd.Min(v1, AdvSimd.Subtract(v1, P3));
+                Vector128<uint> d = AdvSimd.Subtract(AdvSimd.Add(a1, P2), m2);
+                d = AdvSimd.Min(d, AdvSimd.Subtract(d, P2));
+                Vector128<uint> v2 = ShoupX4(d, inv12, inv12s, P2);
+                Vector128<uint> t = AdvSimd.Subtract(AdvSimd.Subtract(AdvSimd.Add(a2, P3x2), m3), ShoupX4(v2, p1m3, p1m3s, P3));
+                t = AdvSimd.Min(t, AdvSimd.Subtract(t, P3));
+                t = AdvSimd.Min(t, AdvSimd.Subtract(t, P3));
+                AdvSimd.Store(x1 + i, v2);
+                AdvSimd.Store(x2 + i, ShoupX4(t, inv123, inv123s, P3));
+            }
+            for (; i < nd; i++)
+            {
+                uint v1 = x0[i];
+                uint m2 = v1 >= p2 ? v1 - p2 : v1, m3 = v1 >= p3 ? v1 - p3 : v1;   // (p1 < 2·p2, 2·p3)
+                uint d = x1[i] + p2 - m2;                                        // (0, 2·p2)
+                d = d >= p2 ? d - p2 : d;
+                uint v2 = d * inv12 - (uint)(((ulong)d * inv12s) >> 32) * p2;    // Shoup: [0, 2·p2)
+                v2 = v2 >= p2 ? v2 - p2 : v2;
+                uint e = v2 * p1m3 - (uint)(((ulong)v2 * p1m3s) >> 32) * p3;
+                e = e >= p3 ? e - p3 : e;
+                uint t = x2[i] + 2 * p3 - m3 - e;                                // (0, 3·p3), 3·p3 < 2^32
+                t = t >= p3 ? t - p3 : t;
+                t = t >= p3 ? t - p3 : t;
+                uint v3 = t * inv123 - (uint)(((ulong)t * inv123s) >> 32) * p3;
+                x1[i] = v2;
+                x2[i] = v3 >= p3 ? v3 - p3 : v3;
+            }
+            // the digit strings as words, the high word first
+            ulong* w0 = (ulong*)x0, w2 = (ulong*)x1, w3 = (ulong*)x2;
+            for (long w = 0; w < len; w++) r[len - 1 - w] = w0[w];
+            for (long a = 0, b = len - 1; a < b; a++, b--)
+            {
+                ulong s = w2[a]; w2[a] = w2[b]; w2[b] = s;
+                s = w3[a]; w3[a] = w3[b]; w3[b] = s;
+            }
+            ulong c = NativeArm.Fullint64MulSmallWIN(w3, w3, len, p2);   // T = V2 + p2·V3 (+ c·β^len)
+            c += NativeArm.Fullint64AddNWIN(w3, w2, w3, len);
+            ulong top = NativeArm.Fullint64MulSmallWIN(w3, w3, len, p1) + p1 * c;   // V1 + p1·T
+            return top + NativeArm.Fullint64AddNWIN(r, w3, r, len);
+        }
+
+        // Shoup's product by a constant, four lanes: q = hi32(a·cs) (umull, umull2, uzp2), a·c - q·p
+        // by mul / mls, in [0, 2p), reduced as min(v, v - p)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private static Vector128<uint> ShoupX4(Vector128<uint> a, uint c, uint cs, Vector128<uint> p)
+        {
+            Vector64<uint> s = Vector64.Create(cs);
+            Vector128<uint> q = AdvSimd.Arm64.UnzipOdd(AdvSimd.MultiplyWideningLower(a.GetLower(), s).AsUInt32(),
+                                                       AdvSimd.MultiplyWideningUpper(a, Vector128.Create(cs)).AsUInt32());
+            Vector128<uint> v = AdvSimd.MultiplySubtract(AdvSimd.Multiply(a, Vector128.Create(c)), q, p);
+            return AdvSimd.Min(v, AdvSimd.Subtract(v, p));
+        }
+#endif
 
         /// <summary>Whether a product of len words fits the transforms.</summary>
         public static bool Fits(int len) => 2L * len <= 1L << MaxLog;
@@ -423,7 +501,11 @@ namespace FullNumerics
         private static unsafe void Point(uint* x, uint* y, long n, uint p, uint pinv) { if (Arm) NativeArm.Fullint64NttPointWIN_neon(x, y, n, p, pinv); else if (Arm32) NativeArm32.Fullint64NttPointWIN_neon(x, y, n, p, pinv); else if (X64) Native64.Fullint64NttPointWIN_avx2(x, y, n, p, pinv); else Native86.Fullint64NttPointWIN_avx2(x, y, n, p, pinv); }
         private static unsafe void Scale(uint* x, long n, uint p, uint c, uint cq) { if (Arm) NativeArm.Fullint64NttScaleWIN_neon(x, n, p, c, cq); else if (Arm32) NativeArm32.Fullint64NttScaleWIN_neon(x, n, p, c, cq); else if (X64) Native64.Fullint64NttScaleWIN_avx2(x, n, p, c, cq); else Native86.Fullint64NttScaleWIN_avx2(x, n, p, c, cq); }
         private static unsafe void Load(ulong* a, long la, uint* x, long L, uint p) { if (Arm) NativeArm.Fullint64NttLoadWIN_neon(a, la, x, L, p); else if (Arm32) NativeArm32.Fullint64NttLoadWIN_neon(a, la, x, L, p); else if (X64) Native64.Fullint64NttLoadWIN_avx2(a, la, x, L, p); else Native86.Fullint64NttLoadWIN_avx2(a, la, x, L, p); }
-        private static unsafe ulong Crt(uint* x0, uint* x1, uint* x2, long nd, ulong* r, long len, ulong* k) { if (Arm) return NativeArm.Fullint64NttCrtWIN_neon(x0, x1, x2, nd, r, len, k); if (Arm32) return NativeArm32.Fullint64NttCrtWIN_neon(x0, x1, x2, nd, r, len, k); if (X64) return Native64.Fullint64NttCrtWIN(x0, x1, x2, nd, r, len, k); else return Native86.Fullint64NttCrtWIN(x0, x1, x2, nd, r, len, k); }
+        private static unsafe ulong Crt(uint* x0, uint* x1, uint* x2, long nd, ulong* r, long len, ulong* k) {
+#if NET8_0_OR_GREATER
+            if (Arm && AdvSimd.Arm64.IsSupported) return CrtPasses(x0, x1, x2, nd, r, len, k);
+#endif
+            if (Arm) return NativeArm.Fullint64NttCrtWIN_neon(x0, x1, x2, nd, r, len, k); if (Arm32) return NativeArm32.Fullint64NttCrtWIN_neon(x0, x1, x2, nd, r, len, k); if (X64) return Native64.Fullint64NttCrtWIN(x0, x1, x2, nd, r, len, k); else return Native86.Fullint64NttCrtWIN(x0, x1, x2, nd, r, len, k); }
 
         private static unsafe class Native64
         {
@@ -483,6 +565,10 @@ namespace FullNumerics
             public static extern void Fullint64NttLoadWIN_neon(ulong* a, long la, uint* x, long L, uint p);
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
             public static extern ulong Fullint64NttCrtWIN_neon(uint* x0, uint* x1, uint* x2, long nd, ulong* r, long len, ulong* k);
+            [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+            public static extern ulong Fullint64MulSmallWIN(ulong* x, ulong* r, long n, ulong c);
+            [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+            public static extern ulong Fullint64AddNWIN(ulong* a, ulong* b, ulong* r, long n);
         }
 
         // ARMv7 (arm32/NttNeon.s in libFullIntOperations_linux_arm.so, the 32-bit name)
