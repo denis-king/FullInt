@@ -33,7 +33,10 @@ struct NewtonDivision
     // of GMP's time, from 2048 -> 1024: 1024 words a / b 1.21 -> 1.12, a % b 1.16 -> 1.08; 1536
     // 1.26 -> 1.12, 1.30 -> 1.13; 768 worse).
     static inline int Threshold = Cpu::ArmNarrow() ? 1024 : 5800;
-    static inline int LongQuotientThreshold = Cpu::ArmNarrow() ? 1024 : 2900;
+    // Narrow, a long quotient from 768 (N1, 2026-12-08, of the time from 1024: 3N / N 768-896
+    // words a / b 0.90-0.95, a % b 0.92-0.96; 4N / N 0.76-0.82 / 0.81-0.86; from 640 3N / N a % b
+    // 1.12 at 640; 2N / N from 768 1.05-1.08)
+    static inline int LongQuotientThreshold = Cpu::ArmNarrow() ? 768 : 2900;
     // narrow: fullint_tune on N1, twice, 0.98 of 2048; wide: X1 1452 twice (0.97-0.98 of 4096), M1 1024-1452
     static inline int CyclicFrom = Cpu::ArmNarrow() ? 724 : 1452;
 #elif FULLINT_ARM32

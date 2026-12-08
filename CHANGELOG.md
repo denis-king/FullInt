@@ -107,6 +107,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   (QuotientFrom, was 224: the kernel's approximate quotient lost from 160 there), split from 64
   quotient words (QuotientSplitFrom, was 32): N1 against GMP, 2N / N 160-272 words 1.05-1.17 ->
   1.03-1.13 (192 1.17 -> 1.07), 3N / N 112-136 0.97-1.02 -> 0.83-0.93.
+  Newton division for a long quotient (twice the divisor and more) from 768 divisor words on
+  narrow ARM64 cores (LongQuotientThreshold, was 1024): N1 against GMP, 3N / N a / b 792-936
+  words 1.24-1.36 -> 1.14-1.21; 4N / N 768-896 0.76-0.82 of the time.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
