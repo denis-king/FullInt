@@ -103,6 +103,10 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   words by the short product, B' folded once; the residues' CRT for any number of low words.
   Neoverse-N1 a / b against GMP: 1088-1216 words 1.15-1.22 -> 1.02-1.05, 1280 1.09 -> 0.99,
   1344 1.10 -> 1.02, 2176-2560 1.08-1.24 -> 1.00-1.08, 4352-4608 1.14-1.21 -> 1.07-1.10.
+  The quotient alone (a / b) on narrow ARM64 cores: Burnikel–Ziegler's quotient from 160 words
+  (QuotientFrom, was 224: the kernel's approximate quotient lost from 160 there), split from 64
+  quotient words (QuotientSplitFrom, was 32): N1 against GMP, 2N / N 160-272 words 1.05-1.17 ->
+  1.03-1.13 (192 1.17 -> 1.07), 3N / N 112-136 0.97-1.02 -> 0.83-0.93.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
