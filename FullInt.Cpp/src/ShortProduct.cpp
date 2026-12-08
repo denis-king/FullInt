@@ -8,6 +8,7 @@
 #include <fullnumerics/Karatsuba.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <vector>
 
@@ -96,10 +97,24 @@ void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r)
 //   A1', B1': the top l words of A1 and B1 (what drops below them times the other l words is
 //   below β^n); A0·B0 below β^(2l) <= β^n. Each level drops under 6 units of β^n: the error
 //   E(n) <= 6 + 2·E(l), E = 0 for the full product below MulHiThreshold words.
+// the high half of n x n words by the full product: below MulHiThreshold, and from MulHiFullFrom
+// where the full product sits on a cheap NTT - the wrap (2n at most a quarter above a power of
+// two) or a power-of-two transform filled to 4/5 (the short product's pieces land on worse ones)
+bool Karatsuba::MulHiFull(size_t n)
+{
+    if (n < (size_t)MulHiThreshold || n < 8) return true;
+    if (MulHiFullFrom <= 0 || n < (size_t)MulHiFullFrom) return false;
+    size_t N = 2 * n, c = NttCyclicLength(N);
+    if (c == 0) return false;
+    size_t p = std::bit_floor(N - 1);
+    if (NttWrapFrom > 0 && p >= (size_t)NttWrapFrom && 4 * N <= 5 * p) return true;
+    return (c & (c - 1)) == 0 && 5 * N >= 4 * c;
+}
+
 void Karatsuba::MultiplyHigh(CSpan a, CSpan b, Span r)
 {
     size_t n = r.size();
-    if (n < (size_t)MulHiThreshold || n < 8)
+    if (MulHiFull(n))
     {
         std::vector<uint64_t> full(2 * n);
         Multiply(a, b, full);
@@ -121,7 +136,7 @@ void Karatsuba::MultiplyHigh(CSpan a, CSpan b, Span r)
 
 uint64_t Karatsuba::MulHiError(size_t n)
 {
-    if (n < (size_t)MulHiThreshold || n < 8) return 0;
+    if (MulHiFull(n)) return 0;
     size_t l = std::min(n * (size_t)MulHiPercent / 100, n / 2);
     return l == 0 ? 1 : 6 + 2 * MulHiError(l);
 }

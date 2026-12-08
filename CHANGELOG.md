@@ -114,6 +114,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   words 1.11-1.30 -> 0.95-1.10 (1120 1.27 -> 1.01, 1216 1.30 -> 1.06). With that, a long quotient through
   Newton from 512 divisor words (was 768 here): 3N / N a / b 704-736 1.27 -> 1.15-1.18, 512-640
   0.96-0.98 of the time; 4N / N 576-736 1.24-1.37 -> 1.14-1.18.
+  The high half (MultiplyHigh) by the full product from 2048 words on narrow ARM64 cores where
+  that sits on a cheap NTT (the wrap, or a power-of-two transform filled to 4/5; MulHiFullFrom):
+  the short product's pieces land on worse transforms there (N1: 1.09-1.49 of the full one).
+  Newton's q̂ and reciprocal with it, N1 2N / N against GMP: 4096 words 1.02 -> 0.97, 6888 1.16
+  -> 1.08, 8192 1.11 -> 0.98, 13776 1.15 -> 1.02, 16384 1.01 -> 0.83 (a % b alike).
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

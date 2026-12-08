@@ -483,6 +483,7 @@ void MultiplyLowCheck()
 void MultiplyHighCheck()
 {
     int savedT = fullnumerics::Karatsuba::MulHiThreshold, savedP = fullnumerics::Karatsuba::MulHiPercent;
+    int savedF = fullnumerics::Karatsuba::MulHiFullFrom;   // varied: the full product on a cheap NTT inside the recursion
     for (int round = 0; round < 1500; round++)
     {
         size_t n = 1 + rng() % 599;
@@ -494,6 +495,7 @@ void MultiplyHighCheck()
         if (round % 11 == 0) std::fill(a.begin() + n / 2, a.end(), 0);
         fullnumerics::Karatsuba::MulHiThreshold = round % 2 == 0 ? savedT : 8 + (int)(rng() % 60);
         fullnumerics::Karatsuba::MulHiPercent = round % 3 == 0 ? savedP : 5 + (int)(rng() % 50);
+        fullnumerics::Karatsuba::MulHiFullFrom = round % 4 == 0 ? savedF : 8 + (int)(rng() % 200);
         fullnumerics::Karatsuba::MultiplyHigh(a, b, r);
         Mpz ma, mb, e, got;
         mpz_import(ma.v, n, 1, 8, 0, 0, a.data());
@@ -507,6 +509,7 @@ void MultiplyHighCheck()
     }
     fullnumerics::Karatsuba::MulHiThreshold = savedT;
     fullnumerics::Karatsuba::MulHiPercent = savedP;
+    fullnumerics::Karatsuba::MulHiFullFrom = savedF;
 }
 
 // products modulo β^m - 1: the cyclic FFT forced from small sizes and the folded full product;

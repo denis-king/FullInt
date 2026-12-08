@@ -273,6 +273,15 @@ struct Karatsuba
     // l 20-30% about the same; 40-50% slower than the full product)
     static inline int MulHiThreshold = 32;
     static inline int MulHiPercent = 25;   // l = n - k, in percent of n (at most half)
+    // From this many words the full product where it sits on a cheap NTT (MulHiFull; 0: never).
+    // Neoverse-N1, the short product of the full one's time: 2049, 4097, 4873, 8193 words (the
+    // wrap) 1.09-1.49, 3445 / 6889 (a power of two filled to 0.84) 1.18 / 1.28; elsewhere 0.87-0.96
+#if FULLINT_ARM64
+    static inline int MulHiFullFrom = Cpu::ArmNarrow() ? 2048 : 0;
+#else
+    static inline int MulHiFullFrom = 0;
+#endif
+    static bool MulHiFull(size_t n);
 
 private:
     // the thresholds of one Multiply call, passed down the recursion
