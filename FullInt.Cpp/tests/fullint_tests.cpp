@@ -410,6 +410,47 @@ void NttCheck()
     }
 }
 
+// the NTT wrap (a·b from the cyclic product on 2^a words and the low short product), forced on
+// every platform from small sizes: balanced products and squares (all-ones: q at its bound),
+// at the top and under the Toom levels (the NTT threshold out of reach: nested Multiply)
+void NttWrapCheck()
+{
+    std::vector<uint64_t> probe(2);
+    uint64_t one = 1;
+    if (!fullnumerics::Karatsuba::NttMultiply(fullnumerics::CSpan(&one, 1), fullnumerics::CSpan(&one, 1), probe)) return;
+    int savedW = fullnumerics::Karatsuba::NttWrapFrom, savedB = fullnumerics::Karatsuba::NttBalancedFrom;
+    int savedN = fullnumerics::Karatsuba::NttThreshold;
+    if (savedB == 0) fullnumerics::Karatsuba::NttBalancedFrom = 1 << 20;
+    for (int round = 0; round < 240; round++)
+    {
+        fullnumerics::Karatsuba::NttWrapFrom = 64 << (rng() % 4);
+        fullnumerics::Karatsuba::NttThreshold = round % 3 == 2 ? 1 << 30 : savedN;
+        size_t mw = (size_t)64 << (rng() % (round % 20 == 0 ? 8 : 6));
+        size_t n = round % 3 == 2 ? 2 * mw + rng() % (6 * mw) : mw + 1 + rng() % (mw / 4);
+        size_t la = (n + 1) / 2 + rng() % (n / 10 + 1), lb = n - la;
+        int kind = (int)(rng() % 5);
+        auto fill = [&](size_t len) {
+            std::vector<uint64_t> v(len);
+            for (size_t i = 0; i < len; i++) v[i] = kind == 0 ? ~0ull : kind == 1 ? (i % 3 == 0 ? 0 : ~0ull) : rng();
+            return v;
+        };
+        bool square = round % 4 == 0;
+        if (square) lb = la;
+        auto a = fill(la), b = fill(lb);
+        std::vector<uint64_t> r(la + lb, 0xDEADBEEFDEADBEEFull);
+        fullnumerics::Karatsuba::Multiply(a, square ? fullnumerics::CSpan(a) : fullnumerics::CSpan(b), r);
+        Mpz ma, mb, e, got;
+        mpz_import(ma.v, la, 1, 8, 0, 0, a.data());
+        mpz_import(mb.v, lb, 1, 8, 0, 0, square ? a.data() : b.data());
+        mpz_mul(e.v, ma.v, mb.v);
+        mpz_import(got.v, r.size(), 1, 8, 0, 0, r.data());
+        CHECK(mpz_cmp(e.v, got.v) == 0, "Multiply (NTT wrap) " + std::to_string(la) + "x" + std::to_string(lb));
+    }
+    fullnumerics::Karatsuba::NttWrapFrom = savedW;
+    fullnumerics::Karatsuba::NttBalancedFrom = savedB;
+    fullnumerics::Karatsuba::NttThreshold = savedN;
+}
+
 // the low half of a product (MulLoAdx.asm and Mulders' recursion), against GMP mod β^n
 void MultiplyLowCheck()
 {
@@ -423,8 +464,9 @@ void MultiplyLowCheck()
         for (auto& x : b) x = rng();
         if (round % 5 == 0) std::fill(a.begin(), a.end(), ~0ull);
         if (round % 7 == 0) std::fill(b.begin(), b.end(), ~0ull);
+        if (round % 3 == 1) { b = a; lb = la; }   // a square: the same span twice
         fullnumerics::Karatsuba::MulLoThreshold = round % 2 == 0 ? saved : 4 + (int)(rng() % 60);
-        fullnumerics::Karatsuba::MultiplyLow(a, b, r);
+        fullnumerics::Karatsuba::MultiplyLow(a, round % 3 == 1 ? fullnumerics::CSpan(a) : fullnumerics::CSpan(b), r);
         Mpz ma, mb, e, got;
         mpz_import(ma.v, la, 1, 8, 0, 0, a.data());
         mpz_import(mb.v, lb, 1, 8, 0, 0, b.data());
@@ -1308,6 +1350,7 @@ int main()
     MultiplyLowCheck();
     MultiplyHighCheck();
     NttCheck();
+    NttWrapCheck();
     InPlaceApi();
     AndLeadingZeros();
     AddSubIntoShapes();

@@ -71,6 +71,14 @@ void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r)
     std::vector<uint64_t> t(l);
     Span top = r.subspan(0, l);
     CSpan a1 = Mid(a, k, l), b1 = Mid(b, k, l);
+    if (a.data() == b.data() && la == lb)   // a square: the two terms are one, twice
+    {
+        if (a1.empty()) return;
+        MultiplyLow(a1, Low(a, l), t);
+        FullIntCore::Add(top, t, top);
+        FullIntCore::Add(top, t, top);
+        return;
+    }
     if (!a1.empty())
     {
         MultiplyLow(a1, Low(b, l), t);

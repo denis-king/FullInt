@@ -62,11 +62,17 @@ struct Karatsuba
     // transform filled to 5/6, from SqrNttBalancedFrom always (0: as the products). N1
     // (2026-12-08, the square kernel at the multiplier's limit), Toom / NTT of the time: 1024
     // 0.91, 1792 0.92, 2560 0.89, 2048 1.05, 2304-2816 equal, 3072-4096 1.08-1.33.
+    // NttWrapFrom > 0 (0: off): a balanced product of N words above a power of two m >= it by
+    // at most a quarter (3/16 from m = 32768), whose plain transform is 3·2^a (1.5 times the
+    // cyclic one), as the cyclic product on m plus the low N - m words (Karatsuba.cpp, NttWrap).
+    // N1 (2026-12-08), of the time without it: N = 1.06·2^a 0.68-0.70, 1.125 0.76-0.81, 1.19
+    // 0.82-0.90, 1.25 0.87-1.0 (m 32768: 1.01-1.05); squares and products alike.
 #if FULLINT_ARM64
     static inline int NttThreshold = Cpu::ArmNarrow() ? 1024 : 4096;
     static inline int NttBalancedFrom = Cpu::ArmNarrow() ? 2560 : 0;
     static inline int SqrNttFrom = Cpu::ArmNarrow() ? 2048 : 0;
     static inline int SqrNttBalancedFrom = Cpu::ArmNarrow() ? 2816 : 0;
+    static inline int NttWrapFrom = Cpu::ArmNarrow() ? 4096 : 0;
 #elif FULLINT_WORD64
     static inline int NttThreshold = 896;   // (and from 448 when filled: 512, 768 words)
     static inline int NttBalancedFrom = 0;
@@ -84,6 +90,7 @@ struct Karatsuba
 #if !FULLINT_ARM64
     static inline int SqrNttFrom = 0;
     static inline int SqrNttBalancedFrom = 0;
+    static inline int NttWrapFrom = 0;
 #endif
     // the NTT product alone (tests): false, r untouched, without the kernels or too long
     static bool NttMultiply(CSpan a, CSpan b, Span r);

@@ -84,6 +84,14 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   square from 16 words (was 24), the NTT for squares on N1 only from 2048 words (filled) and from
   2816 always: squares against GMP 16-768 words 1.08-1.24 -> 0.97-1.07, 1024 1.24 -> 1.12, 1792
   1.13 -> 1.05, 2560 1.15 -> 1.02.
+  The NTT wrap (C++, narrow ARM64 cores): a balanced product of N words at most a quarter above
+  a power of two m (from 4096 words; 3/16 from 32768), whose plain transform would be 3·2^a, as
+  the cyclic NTT on m words (a transform it fills) plus the low N - m words by the short product
+  (Mulders' low half, a square's two cross terms now one): N1 against GMP, products 2112-2560
+  words 0.99-1.06 -> 0.84-0.91, 4160-4608 1.53 / 1.36 -> 0.94 / 1.01, 8448 1.10 -> 0.71, 9216
+  1.35 -> 1.04; squares 2112-2560 1.03-1.04 -> 0.94-0.99, 4160-4608 1.80 / 1.55 -> 1.18 / 1.17,
+  8448 1.35 -> 0.91, 9216 1.50 -> 1.20. A Multiply from inside another (the wrap's low product)
+  takes its own scratch, not the thread's.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

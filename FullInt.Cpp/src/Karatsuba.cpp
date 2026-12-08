@@ -7,10 +7,12 @@
 #include <fullnumerics/Karatsuba.h>
 
 #include <algorithm>
+#include <bit>
 #include <climits>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <vector>
 
 namespace fullnumerics {
 
@@ -65,6 +67,40 @@ void KaraDirect(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, uin
     }
 }
 #endif
+
+// r = a·b (N = m + k words, k < m) from c = a·b mod β^m - 1 (the cyclic NTT on m words, a
+// transform it fills) and lo = a·b mod β^k (the low short product): with q = (r - c) / (β^m - 1),
+// r = q·β^m + c - q, so q ≡ c - lo (mod β^k); r < β^N with max(a, b) above k words puts q below
+// β^k, so q = (c - lo) mod β^k exactly.
+void NttWrap(CSpan a, CSpan b, Span r, size_t m)
+{
+    size_t N = r.size(), k = N - m;
+    Karatsuba::NttMultiplyCyclic(a, b, r.subspan(k, m));   // c in r's low m words
+    std::vector<uint64_t> lo(k);
+    Karatsuba::MultiplyLow(a, b, lo);
+    Span q = r.subspan(0, k);                              // q in r's top k words: r = q·β^m + c
+    if (FullIntCore::Sub(r.subspan(N - k, k), lo, q) < 0)  // c - lo < 0: q = β^k - |c - lo|
+    {
+        size_t i = k;
+        while (i > 0 && q[i - 1] == 0) i--;
+        if (i > 0)
+        {
+            q[i - 1] = 0 - q[i - 1];
+            while (--i > 0) q[i - 1] = ~q[i - 1];
+        }
+    }
+    // r -= q: q's words from r's low end, the borrow on into r (into q's own words at the top)
+    std::copy(q.begin(), q.end(), lo.begin());
+    uint64_t borrow = 0;
+    for (size_t i = 0; i < N; i++)
+    {
+        if (i >= k && borrow == 0) break;
+        uint64_t& w = r[N - 1 - i];
+        uint64_t y = i < k ? lo[k - 1 - i] : 0, x = w;
+        w = x - y - borrow;
+        borrow = x < y || (x == y && borrow) ? 1 : 0;
+    }
+}
 
 }  // namespace
 
@@ -121,7 +157,20 @@ void Karatsuba::Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Thres
         && toom6Threshold == Toom6Threshold && toom8Threshold == Toom8Threshold && fftThreshold == FftThreshold;
     Limits lim{ threshold, toom3Threshold, toom4Threshold, toom6Threshold, fftThreshold, threshold == Threshold ? SqrThreshold : threshold,
                 defaults ? NttThreshold : INT_MAX, defaults ? NttBalancedFrom : 0, toom8Threshold };
-    Mul(a, b, r, ThreadScratch(ScratchLength(a.size(), b.size())), lim);
+    // the thread's scratch for the outermost call; a call from inside one (the NTT wrap's low
+    // product through MultiplyLow) its own, the outer levels' words stay where they are
+    thread_local int depth = 0;
+    struct Depth { Depth() { depth++; } ~Depth() { depth--; } };
+    size_t len = ScratchLength(a.size(), b.size());
+    if (depth == 0)
+    {
+        Depth d;
+        Mul(a, b, r, ThreadScratch(len), lim);
+        return;
+    }
+    std::vector<uint64_t> own(len);
+    Depth d;
+    Mul(a, b, r, own, lim);
 }
 
 // r = a · b, r.size() == a.size() + b.size(). The scratch is dirty on entry: everything taken
@@ -160,6 +209,18 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     // power-of-two transform filled to 5/6, from NttBalancedFrom always
     // (squares on their own thresholds: SqrNttFrom, SqrNttBalancedFrom)
     bool nttBalanced = lim.NttBalanced > 0 && 4 * la <= 5 * lb;
+    if (nttBalanced && NttWrapFrom > 0 && la + lb > (size_t)NttWrapFrom)
+    {
+        // above a power of two m by at most a quarter (the plain transform 3·2^a, 1.5 times
+        // the cyclic one): the cyclic product on m and the low k = N - m words (NttWrap);
+        // from m = 32768 words by 3/16 (the low product grows faster than the transform)
+        size_t n = la + lb, mw = std::bit_floor(n - 1);
+        if (mw >= (size_t)NttWrapFrom && (mw < 32768 ? 4 * n <= 5 * mw : 16 * n <= 19 * mw) && NttFits(mw))
+        {
+            NttWrap(a, b, r, mw);
+            return;
+        }
+    }
     bool sqrRule = square && nttBalanced && SqrNttFrom > 0;
     size_t nttFrom = sqrRule ? (size_t)SqrNttFrom : (size_t)lim.Ntt, nttAlways = sqrRule ? (size_t)SqrNttBalancedFrom : (size_t)lim.NttBalanced;
     if (nttBalanced ? lb >= nttFrom && (lb >= nttAlways ? NttFits(la + lb) : NttWorthBalanced(la + lb))
