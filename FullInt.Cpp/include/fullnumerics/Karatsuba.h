@@ -92,6 +92,24 @@ struct Karatsuba
     static inline int SqrNttBalancedFrom = 0;
     static inline int NttWrapFrom = 0;
 #endif
+    // The truncated transform (NttMultiply; ARM): from this many digits of product (0: off), the
+    // product on j eighths (NttTftBlocks 16: sixteenths) of a power-of-two transform where that
+    // is shorter than 2^a / 3·2^a (not 15/16: it loses to 2^a). NttTftForce (tests, probes): only
+    // that j. Neoverse-N1, of the plain NTT's time (products / squares): N = 1.125·2^a words 0.75-0.78
+    // / 0.80-0.81, 1.19-1.25 0.80-0.82 / 0.83-0.86, 1.3-1.375 0.89-0.90 / 0.91-0.93, 1.625
+    // 0.90-0.91 / 0.90-0.93, 1.75 0.94-0.95 / 0.96; with it the NTT wrap only to 1.125·2^a.
+#if FULLINT_ARM64
+    static inline int NttTft = Cpu::ArmNarrow() ? 1 : 0;
+    static inline int NttTftBlocks = Cpu::ArmNarrow() ? 16 : 8;
+#else
+    static inline int NttTft = 0;
+    static inline int NttTftBlocks = 8;
+#endif
+    static inline int NttTftForce = 0;
+    // A balanced product below NttBalancedFrom takes the truncated transform against the Toom
+    // levels from this many words (N1: 1120-1328 words 1.10-1.17 of Toom's time, 1584 1.04, 1728
+    // 0.95, 2432-2656 0.90-0.91); squares not (their Toom levels cheaper: 2432-2656 1.03-1.09).
+    static inline int NttTftWorthFrom = 1664;
     // the NTT product alone (tests): false, r untouched, without the kernels or too long
     static bool NttMultiply(CSpan a, CSpan b, Span r);
     // whether the NTT kernels are there and a product of len words fits them
@@ -102,7 +120,8 @@ struct Karatsuba
     // levels' 1.12 / 1.13; not filled, 384 / 640 words: 1.25 / 1.16 against 1.11 / 1.12)
     static bool NttWorth(size_t len, bool full);
     // a balanced product below NttBalancedFrom: the transform a power of two, filled to 5/6
-    static bool NttWorthBalanced(size_t len);
+    // (tftToo: the truncated transform's length counts as a power of two's)
+    static bool NttWorthBalanced(size_t len, bool tftToo = false);
     // the cyclic NTT (C#: NttOps.CyclicLength / MultiplyCyclic): the shortest m = 2^a or 3·2^a >= minWords
     // (0: no kernels or too long); r = a·b mod β^m - 1 through the cyclic convolution of 2m
     // digits, the carry out of the top brought in at the bottom, β^m - 1 written as 0

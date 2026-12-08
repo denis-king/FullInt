@@ -14,6 +14,7 @@
 #include <fullnumerics/kernels.h>
 
 #include <algorithm>
+#include <cstring>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -339,28 +340,240 @@ void WrapCarry(Span r, uint64_t carry)
     std::fill(r.begin(), r.end(), 0);
 }
 
+#if !FULLINT_X86_FAMILY
+// The truncated transform (van der Hoeven's TFT, over blocks): a power-of-two transform of
+// L = S·M values of which only the first j blocks of M (memory order: the evaluation points of
+// the first j·M outputs) are wanted; the inputs zero from block nin. The top levels (S = 8
+// blocks) here, a level at a time over whole blocks with the column's twiddle; under them the
+// transforms of M values by the kernels. The inverse: the first l blocks of values known, the
+// coefficients from block l known zero - the unknown ones back by the mixed butterflies (the
+// sum and one input known: the other input; both outputs: both inputs), the blocks' inverse
+// transforms by the kernels. Every value comes back M times too large (the blocks' inverse
+// transforms; the levels here exact, halves by 2^-1), the caller scales by M^-1.
+struct TftCtx
+{
+    size_t M;
+    const Tables* t;
+    uint32_t inv2, inv2q;   // 2^-1 mod p in Shoup's form
+};
+
+inline uint32_t MulSh(uint32_t a, uint32_t w, uint32_t wq, uint32_t p)
+{
+    uint32_t q = (uint32_t)(((uint64_t)a * wq) >> 32);
+    return a * w - q * p;   // [0, 2p) for any a < 2^32
+}
+
+inline uint32_t Red2(uint32_t v, uint32_t p2) { return v >= p2 ? v - p2 : v; }
+
+// x: S blocks; inputs zero from block nin; outputs wanted in blocks [0, nout)
+void TftForward(uint32_t* x, size_t S, size_t nin, size_t nout, const TftCtx& c)
+{
+    if (nout == 0 || nin == 0) return;   // nothing wanted, or all zero (and stays zero)
+    const Tables& t = *c.t;
+    size_t M = c.M;
+    if (nout >= S && nin >= S / 2)
+    {
+        Forward(x, S * M, t.W.data(), t.Wq.data(), t.p);   // all of it: the kernels
+        return;
+    }
+    if (S == 1) { Forward(x, M, t.W.data(), t.Wq.data(), t.p); return; }
+    size_t half = S / 2, h = half * M;
+    uint32_t p = t.p, p2 = 2 * p;
+    const uint32_t *w = t.W.data() + h, *wq = t.Wq.data() + h;
+    bool second = nout > half;
+    size_t n1 = std::min(nin, half);
+    for (size_t r = 0; r < n1; r++)
+    {
+        uint32_t *u = x + r * M, *v = x + (r + half) * M;
+        const uint32_t *wr = w + r * M, *wqr = wq + r * M;
+        if (r + half >= nin)   // v zero: (u, u·w)
+        {
+            if (second) for (size_t i = 0; i < M; i++) v[i] = MulSh(u[i], wr[i], wqr[i], p);
+        }
+        else if (second)
+            for (size_t i = 0; i < M; i++)
+            {
+                uint32_t a = u[i], b = v[i];
+                u[i] = Red2(a + b, p2);
+                v[i] = MulSh(a - b + p2, wr[i], wqr[i], p);
+            }
+        else
+            for (size_t i = 0; i < M; i++) u[i] = Red2(u[i] + v[i], p2);
+    }
+    TftForward(x, half, n1, std::min(nout, half), c);
+    if (second) TftForward(x + h, half, n1, nout - half, c);
+}
+
+// x: S blocks; [0, l) the values (M times), [l, S) the known coefficients (M times; zero at the top)
+void TftInverse(uint32_t* x, size_t S, size_t l, const TftCtx& c)
+{
+    if (l == 0) return;
+    const Tables& t = *c.t;
+    size_t M = c.M;
+    if (S == 1) { Inverse(x, M, t.IW.data(), t.IWq.data(), t.p); return; }
+    size_t half = S / 2, h = half * M;
+    uint32_t p = t.p, p2 = 2 * p;
+    const uint32_t *w = t.W.data() + h, *wq = t.Wq.data() + h, *iw = t.IW.data() + h, *iwq = t.IWq.data() + h;
+    if (l >= half)
+    {
+        size_t m = l - half;
+        TftInverse(x, half, half, c);   // the first half's inputs A_r = x_r + x_(r+half), all
+        for (size_t r = m; r < half; r++)   // x_(r+half) known: x_r = A_r - x_(r+half), B_r = (x_r - x_(r+half))·w
+        {
+            uint32_t *u = x + r * M, *v = x + (r + half) * M;
+            const uint32_t *wr = w + r * M, *wqr = wq + r * M;
+            for (size_t i = 0; i < M; i++)
+            {
+                uint32_t b = v[i], xr = Red2(u[i] - b + p2, p2);
+                u[i] = xr;
+                v[i] = MulSh(xr - b + p2, wr[i], wqr[i], p);
+            }
+        }
+        TftInverse(x + h, half, m, c);   // B_r for r < m
+        for (size_t r = 0; r < m; r++)   // both: x_r, x_(r+half) = (A_r ± B_r / w) / 2
+        {
+            uint32_t *u = x + r * M, *v = x + (r + half) * M;
+            const uint32_t *iwr = iw + r * M, *iwqr = iwq + r * M;
+            for (size_t i = 0; i < M; i++)
+            {
+                uint32_t a = u[i], b = MulSh(v[i], iwr[i], iwqr[i], p);
+                u[i] = MulSh(Red2(a + b, p2), c.inv2, c.inv2q, p);
+                v[i] = MulSh(a - b + p2, c.inv2, c.inv2q, p);
+            }
+        }
+    }
+    else
+    {
+        for (size_t r = l; r < half; r++)   // A_r = x_r + x_(r+half), both known
+        {
+            uint32_t *u = x + r * M, *v = x + (r + half) * M;
+            for (size_t i = 0; i < M; i++) u[i] = Red2(u[i] + v[i], p2);
+        }
+        TftInverse(x, half, l, c);
+        for (size_t r = 0; r < l; r++)   // x_r = A_r - x_(r+half)
+        {
+            uint32_t *u = x + r * M, *v = x + (r + half) * M;
+            for (size_t i = 0; i < M; i++) u[i] = Red2(u[i] - v[i] + p2, p2);
+        }
+    }
+}
+
+// a·b through the truncated transform on L = S·M (a power of two; S = 8 or 16 blocks), j blocks
+// of M (j·M >= the product's digits); r: the product's words
+void NttConvolveTft(CSpan a, CSpan b, Span r, size_t L, size_t S, size_t j)
+{
+    bool square = a.data() == b.data() && a.size() == b.size();
+    size_t len = r.size(), nd = 2 * len, M = L / S, lt = j * M;
+    thread_local std::unique_ptr<uint32_t[]> buffer;
+    thread_local size_t capacity = 0;
+    if (capacity < 4 * L)
+    {
+        buffer = std::make_unique_for_overwrite<uint32_t[]>(4 * L);
+        capacity = 4 * L;
+    }
+    uint32_t* buf = buffer.get();
+    uint32_t* y = buf + 3 * L;
+    size_t na = (2 * a.size() + M - 1) / M, nb = (2 * b.size() + M - 1) / M;
+    for (int k = 0; k < 3; k++)
+    {
+        const Tables& t = Get(k, L);
+        TftCtx c{ M, &t, (t.p + 1) / 2, 0 };
+        c.inv2q = (uint32_t)(((uint64_t)c.inv2 << 32) / t.p);
+        uint32_t* x = buf + k * L;
+        NTT(Load)(a.data(), (int64_t)a.size(), x, (int64_t)lt, t.p);
+        TftForward(x, S, na, j, c);
+        if (square) NTT_V(Point)(x, x, (int64_t)lt, t.p, t.pinv);
+        else
+        {
+            NTT(Load)(b.data(), (int64_t)b.size(), y, (int64_t)lt, t.p);
+            TftForward(y, S, nb, j, c);
+            NTT_V(Point)(x, y, (int64_t)lt, t.p, t.pinv);
+        }
+        std::memset(x + lt, 0, (L - lt) * sizeof(uint32_t));   // the coefficients from block j: zero
+        TftInverse(x, S, j, c);
+        // × 2^32·M^-1 (the pointwise products left one 2^-32; the values M times)
+        uint64_t s = (uint64_t(1) << 32) % t.p;
+        s = s * s % t.p * PowMod(M, t.p - 2, t.p) % t.p;
+        NTT_V(Scale)(x, (int64_t)((nd + 7) & ~size_t(7)), t.p, (uint32_t)s, (uint32_t)s * t.pinv);
+    }
+    NTT_CRT(buf, buf + L, buf + 2 * L, (int64_t)nd, r.data(), (int64_t)len, crt.k);
+}
+
+// the truncated transform's choice for nd digits: L a power of two, j of its S blocks (S = 8,
+// or 16 with NttTftBlocks 16, where that is shorter); 0: none - below NttTft digits, blocks
+// under 64 values, or the plain lengths (2^a, 3·2^a) as short
+size_t TftChoose(size_t nd, size_t& L, size_t& S)
+{
+    if (Karatsuba::NttTft <= 0 || nd < (size_t)Karatsuba::NttTft) return 0;
+    L = 16;
+    while (L < nd) L *= 2;
+    size_t best = 0, bestLen = Length(nd);
+    for (size_t s = 8; s <= (size_t)std::max(8, Karatsuba::NttTftBlocks); s *= 2)
+    {
+        size_t M = L / s, j = (nd + M - 1) / M;
+        if (M < 64 || 16 * j >= 15 * s || j * M >= bestLen) continue;   // (15/16 loses to 2^a)
+        if (Karatsuba::NttTftForce > 0 && j != (size_t)Karatsuba::NttTftForce) continue;
+        best = j;
+        bestLen = j * M;
+        S = s;
+    }
+    return best;
+}
+#endif
+
 }  // namespace
 
 bool Karatsuba::NttFits(size_t len) { return Available() && Fits(len); }
+
+namespace {
+
+// the transform's length for nd digits as NttMultiply takes it; tft: the truncated one (as fast
+// a value as a power of two)
+size_t UsedLength(size_t nd, bool& tft)
+{
+    tft = false;
+#if !FULLINT_X86_FAMILY
+    size_t L, S;
+    if (size_t j = TftChoose(nd, L, S))
+    {
+        tft = true;
+        return j * (L / S);
+    }
+#endif
+    return Length(nd);
+}
+
+}  // namespace
 
 bool Karatsuba::NttWorth(size_t len, bool full)
 {
     if (!NttFits(len)) return false;
     size_t nd = 2 * len;
-    return full || 10 * nd >= 9 * Length(nd);
+    bool tft;
+    return full || 10 * nd >= 9 * UsedLength(nd, tft);
 }
 
-bool Karatsuba::NttWorthBalanced(size_t len)
+bool Karatsuba::NttWorthBalanced(size_t len, bool tftToo)
 {
     if (!NttFits(len)) return false;
-    size_t nd = 2 * len, L = Length(nd);
-    return (L & (L - 1)) == 0 && 6 * nd >= 5 * L;
+    bool tft;
+    size_t nd = 2 * len, L = UsedLength(nd, tft);
+    if (tft && !tftToo) L = Length(nd);   // as without the truncated transform
+    return ((tft && tftToo) || (L & (L - 1)) == 0) && 6 * nd >= 5 * L;
 }
 
 bool Karatsuba::NttMultiply(CSpan a, CSpan b, Span r)
 {
     if (r.size() != a.size() + b.size()) throw std::invalid_argument("r.size() must be a.size() + b.size()");
     if (a.empty() || b.empty() || !Available() || !Fits(r.size())) return false;
+#if !FULLINT_X86_FAMILY
+    size_t L, S;
+    if (size_t j = TftChoose(2 * r.size(), L, S))
+    {
+        NttConvolveTft(a, b, r, L, S, j);
+        return true;
+    }
+#endif
     NttConvolve(a, b, r, Length(2 * r.size()));
     return true;
 }

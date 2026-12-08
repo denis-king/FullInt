@@ -119,6 +119,15 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   the short product's pieces land on worse transforms there (N1: 1.09-1.49 of the full one).
   Newton's q̂ and reciprocal with it, N1 2N / N against GMP: 4096 words 1.02 -> 0.97, 6888 1.16
   -> 1.08, 8192 1.11 -> 0.98, 13776 1.15 -> 1.02, 16384 1.01 -> 0.83 (a % b alike).
+  The truncated transform (C++, AArch64 narrow cores; NttTft, NttTftBlocks): a product on j
+  eighths or sixteenths of a power-of-two transform where that is shorter than 2^a / 3·2^a (not
+  15/16) - van der Hoeven's TFT over blocks: the top levels here, a level at a time over whole
+  blocks, the blocks' transforms by the kernels; the inverse by the mixed butterflies. The NTT
+  rules count its length (balanced products against Toom from 1664 words, squares not); the wrap
+  for products from 8192 words only to 9/8 above a power of two. N1 against GMP: products 2656
+  words 1.01 -> 0.91, 3152 0.99 -> 0.90, 5312 1.25 -> 1.13, 6320 1.02 -> 0.92, 10624 1.08 ->
+  0.95, 12640 0.97 -> 0.87; squares 3152 1.32 -> 1.24, 5312 1.40 -> 1.33, 6320 1.21 -> 1.14,
+  12640 1.21 -> 1.07.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

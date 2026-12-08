@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <bit>
 #include <climits>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
@@ -266,7 +267,11 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
         // the cyclic one): the cyclic product on m and the low k = N - m words (NttWrap);
         // from m = 32768 words by 3/16 (the low product grows faster than the transform)
         size_t n = la + lb, mw = std::bit_floor(n - 1);
-        if (mw >= (size_t)NttWrapFrom && (mw < 32768 ? 4 * n <= 5 * mw : 16 * n <= 19 * mw) && NttFits(mw))
+        // (with the truncated transform, NttTft, only to 9/8: above it the TFT is as fast)
+        // (squares, and products below m = 8192, keep the quarter: there the wrap wins - N1, 2432
+        // words 0.90 / 0.93 with the TFT; 9744 0.89 / 0.84)
+        bool within = NttTft > 0 && !square && mw >= 8192 ? 8 * n <= 9 * mw : mw < 32768 ? 4 * n <= 5 * mw : 16 * n <= 19 * mw;
+        if (mw >= (size_t)NttWrapFrom && within && NttFits(mw))
         {
             NttWrap(a, b, r, mw);
             return;
@@ -274,7 +279,9 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     }
     bool sqrRule = square && nttBalanced && SqrNttFrom > 0;
     size_t nttFrom = sqrRule ? (size_t)SqrNttFrom : (size_t)lim.Ntt, nttAlways = sqrRule ? (size_t)SqrNttBalancedFrom : (size_t)lim.NttBalanced;
-    if (nttBalanced ? lb >= nttFrom && (lb >= nttAlways ? NttFits(la + lb) : NttWorthBalanced(la + lb))
+    // (the truncated transform below nttAlways: products from NttTftWorthFrom, squares never)
+    size_t tftFrom = sqrRule ? SIZE_MAX : (size_t)NttTftWorthFrom;
+    if (nttBalanced ? lb >= nttFrom && (lb >= nttAlways ? NttFits(la + lb) : NttWorthBalanced(la + lb, lb >= tftFrom))
                     : lb >= (size_t)lim.Ntt / 2 && NttWorth(la + lb, lb >= (size_t)lim.Ntt))
     {
         NttMultiply(a, b, r);

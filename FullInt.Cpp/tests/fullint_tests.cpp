@@ -410,6 +410,38 @@ void NttCheck()
     }
 }
 
+// the truncated transform (ARM; elsewhere NttMultiply ignores it): 8 and 16 blocks, every j that
+// is shorter than the plain lengths forced in turn, products and squares, all-ones operands
+void NttTftCheck()
+{
+    std::vector<uint64_t> probe(2);
+    uint64_t one = 1;
+    if (!fullnumerics::Karatsuba::NttMultiply(fullnumerics::CSpan(&one, 1), fullnumerics::CSpan(&one, 1), probe)) return;
+    int savedT = fullnumerics::Karatsuba::NttTft, savedB = fullnumerics::Karatsuba::NttTftBlocks, savedF = fullnumerics::Karatsuba::NttTftForce;
+    fullnumerics::Karatsuba::NttTft = 1;
+    for (int round = 0; round < 160; round++)
+    {
+        fullnumerics::Karatsuba::NttTftBlocks = round % 2 ? 16 : 8;
+        fullnumerics::Karatsuba::NttTftForce = round % 3 == 0 ? 0 : 5 + (int)(rng() % 11);
+        size_t la = 200 + rng() % (round % 10 == 0 ? 12000 : 2500), lb = round % 4 == 0 ? la : 1 + rng() % (2 * la);
+        int kind = (int)(rng() % 4);
+        std::vector<uint64_t> a(la), b(lb), r(la + lb, 0xDEADBEEFDEADBEEFull);
+        for (auto& x : a) x = kind == 0 ? ~0ull : rng();
+        for (auto& x : b) x = kind == 0 ? ~0ull : rng();
+        bool square = round % 4 == 0;
+        fullnumerics::Karatsuba::NttMultiply(a, square ? fullnumerics::CSpan(a) : fullnumerics::CSpan(b), r);
+        Mpz ma, mb, e, got;
+        mpz_import(ma.v, la, 1, 8, 0, 0, a.data());
+        mpz_import(mb.v, square ? la : lb, 1, 8, 0, 0, square ? a.data() : b.data());
+        mpz_mul(e.v, ma.v, mb.v);
+        mpz_import(got.v, r.size(), 1, 8, 0, 0, r.data());
+        CHECK(mpz_cmp(e.v, got.v) == 0, "NttMultiply (TFT) " + std::to_string(la) + "x" + std::to_string(lb));
+    }
+    fullnumerics::Karatsuba::NttTft = savedT;
+    fullnumerics::Karatsuba::NttTftBlocks = savedB;
+    fullnumerics::Karatsuba::NttTftForce = savedF;
+}
+
 // the NTT wrap (a·b from the cyclic product on 2^a words and the low short product), forced on
 // every platform from small sizes: balanced products and squares (all-ones: q at its bound),
 // at the top and under the Toom levels (the NTT threshold out of reach: nested Multiply)
@@ -1357,6 +1389,7 @@ int main()
     MultiplyHighCheck();
     NttCheck();
     NttWrapCheck();
+    NttTftCheck();
     InPlaceApi();
     AndLeadingZeros();
     AddSubIntoShapes();
