@@ -34,15 +34,26 @@ struct BurnikelZiegler
     static void Quotient(CSpan a, CSpan b, Span q);
 
     // Quotient splits (the top half exact, the low half approximately) from this many quotient
-    // words.
+    // words. Narrow ARM64 (Neoverse-N1) 64: 2N / N a / b at 160-384 words 0.976-0.99 of the time
+    // with 32 (16 and 128 slower).
+#if FULLINT_ARM64
+    static inline int QuotientSplitFrom = Cpu::ArmNarrow() ? 64 : 32;
+#else
     static inline int QuotientSplitFrom = 32;
+#endif
     // The engine sends a / b here from QuotientFrom words of divisor with a quotient up to about
     // as long, from QuotientFrom / 2 with one up to twice as long, from QuotientFrom / 4 with a
     // longer one; shorter: the kernel's approximate quotient (FullIntCore::Quotient - it keeps up
     // longer, its passes cut short: x64, Zen 3, the kernel against this, 2N / N: 0.67 at 48
     // words, 0.73 at 160, 0.95 at 192, 1.02 at 256; 3N / N: 0.87 at 48, 0.95 at 96-128, 1.30
     // at 192; 5N / N: 0.90 at 48-64, 1.07 at 96).
+    // Narrow ARM64 (Neoverse-N1) 160, against GMP, 224 / 160: 2N / N 184 words 1.155 / 1.11,
+    // 216 1.245 / 1.13 (128: 1.03 / 1.03; from 128 there 1.09); 3N / N 112-128 1.02 / 0.84-0.96.
+#if FULLINT_ARM64
+    static inline int QuotientFrom = Cpu::ArmNarrow() ? 160 : 224;
+#else
     static inline int QuotientFrom = 224;
+#endif
     static bool QuotientByKernel(size_t la, size_t lb)
     {
         size_t qn = la - lb + 1, from = (size_t)QuotientFrom;
