@@ -347,14 +347,13 @@ void WrapCarry(Span r, uint64_t carry)
 // blocks) here, a level at a time over whole blocks with the column's twiddle; under them the
 // transforms of M values by the kernels. The inverse: the first l blocks of values known, the
 // coefficients from block l known zero - the unknown ones back by the mixed butterflies (the
-// sum and one input known: the other input; both outputs: both inputs), the blocks' inverse
-// transforms by the kernels. Every value comes back M times too large (the blocks' inverse
-// transforms; the levels here exact, halves by 2^-1), the caller scales by M^-1.
+// sum and one input known: the other input; both outputs: both inputs), the sub-trees with all
+// their values by the kernels. Unnormalized: the coefficients come back L times, the caller
+// scales by L^-1.
 struct TftCtx
 {
     size_t M;
     const Tables* t;
-    uint32_t inv2, inv2q;   // 2^-1 mod p in Shoup's form
 };
 
 inline uint32_t MulSh(uint32_t a, uint32_t w, uint32_t wq, uint32_t p)
@@ -404,13 +403,16 @@ void TftForward(uint32_t* x, size_t S, size_t nin, size_t nout, const TftCtx& c)
     if (second) TftForward(x + h, half, n1, nout - half, c);
 }
 
-// x: S blocks; [0, l) the values (M times), [l, S) the known coefficients (M times; zero at the top)
+// x: S blocks; [0, l) the values, [l, S) the known coefficients S·M times (zero at the top).
+// Unnormalized: the coefficients come back S·M times (a sub-tree of s blocks: s·M times), so a
+// sub-tree with all its values (l = S) is the kernels' inverse transform at once, and a pair with
+// both outputs wanted is X = A ± B/w (A, B from the halves, (S/2)·M times) - one product.
 void TftInverse(uint32_t* x, size_t S, size_t l, const TftCtx& c)
 {
     if (l == 0) return;
     const Tables& t = *c.t;
     size_t M = c.M;
-    if (S == 1) { Inverse(x, M, t.IW.data(), t.IWq.data(), t.p); return; }
+    if (l == S) { Inverse(x, S * M, t.IW.data(), t.IWq.data(), t.p); return; }
     size_t half = S / 2, h = half * M;
     uint32_t p = t.p, p2 = 2 * p;
     const uint32_t *w = t.W.data() + h, *wq = t.Wq.data() + h, *iw = t.IW.data() + h, *iwq = t.IWq.data() + h;
@@ -418,42 +420,47 @@ void TftInverse(uint32_t* x, size_t S, size_t l, const TftCtx& c)
     {
         size_t m = l - half;
         TftInverse(x, half, half, c);   // the first half's inputs A_r = x_r + x_(r+half), all
-        for (size_t r = m; r < half; r++)   // x_(r+half) known: x_r = A_r - x_(r+half), B_r = (x_r - x_(r+half))·w
+        // x_(r+half) known (X, S·M times): X_r = 2A_r - X, B_r = (x_r - x_(r+half))·w = (A_r - X)·w
+        for (size_t r = m; r < half; r++)
         {
             uint32_t *u = x + r * M, *v = x + (r + half) * M;
             const uint32_t *wr = w + r * M, *wqr = wq + r * M;
             for (size_t i = 0; i < M; i++)
             {
-                uint32_t b = v[i], xr = Red2(u[i] - b + p2, p2);
-                u[i] = xr;
-                v[i] = MulSh(xr - b + p2, wr[i], wqr[i], p);
+                uint32_t a = u[i], b = v[i];
+                u[i] = Red2(Red2(a + a, p2) - b + p2, p2);
+                v[i] = MulSh(a - b + p2, wr[i], wqr[i], p);
             }
         }
         TftInverse(x + h, half, m, c);   // B_r for r < m
-        for (size_t r = 0; r < m; r++)   // both: x_r, x_(r+half) = (A_r ± B_r / w) / 2
+        for (size_t r = 0; r < m; r++)   // both: X_r, X_(r+half) = A_r ± B_r / w
         {
             uint32_t *u = x + r * M, *v = x + (r + half) * M;
             const uint32_t *iwr = iw + r * M, *iwqr = iwq + r * M;
             for (size_t i = 0; i < M; i++)
             {
                 uint32_t a = u[i], b = MulSh(v[i], iwr[i], iwqr[i], p);
-                u[i] = MulSh(Red2(a + b, p2), c.inv2, c.inv2q, p);
-                v[i] = MulSh(a - b + p2, c.inv2, c.inv2q, p);
+                u[i] = Red2(a + b, p2);
+                v[i] = Red2(a - b + p2, p2);
             }
         }
     }
     else
     {
-        for (size_t r = l; r < half; r++)   // A_r = x_r + x_(r+half), both known
+        for (size_t r = l; r < half; r++)   // A_r = (X_r + X_(r+half)) / 2, both known
         {
             uint32_t *u = x + r * M, *v = x + (r + half) * M;
-            for (size_t i = 0; i < M; i++) u[i] = Red2(u[i] + v[i], p2);
+            for (size_t i = 0; i < M; i++)
+            {
+                uint32_t s = Red2(u[i] + v[i], p2);
+                u[i] = (s + (p & (0u - (s & 1)))) >> 1;   // [0, 1.5p)
+            }
         }
         TftInverse(x, half, l, c);
-        for (size_t r = 0; r < l; r++)   // x_r = A_r - x_(r+half)
+        for (size_t r = 0; r < l; r++)   // X_r = 2A_r - X_(r+half)
         {
             uint32_t *u = x + r * M, *v = x + (r + half) * M;
-            for (size_t i = 0; i < M; i++) u[i] = Red2(u[i] - v[i] + p2, p2);
+            for (size_t i = 0; i < M; i++) u[i] = Red2(Red2(u[i] + u[i], p2) - v[i] + p2, p2);
         }
     }
 }
@@ -477,8 +484,7 @@ void NttConvolveTft(CSpan a, CSpan b, Span r, size_t L, size_t S, size_t j)
     for (int k = 0; k < 3; k++)
     {
         const Tables& t = Get(k, L);
-        TftCtx c{ M, &t, (t.p + 1) / 2, 0 };
-        c.inv2q = (uint32_t)(((uint64_t)c.inv2 << 32) / t.p);
+        TftCtx c{ M, &t };
         uint32_t* x = buf + k * L;
         NTT(Load)(a.data(), (int64_t)a.size(), x, (int64_t)lt, t.p);
         TftForward(x, S, na, j, c);
@@ -491,9 +497,9 @@ void NttConvolveTft(CSpan a, CSpan b, Span r, size_t L, size_t S, size_t j)
         }
         std::memset(x + lt, 0, (L - lt) * sizeof(uint32_t));   // the coefficients from block j: zero
         TftInverse(x, S, j, c);
-        // × 2^32·M^-1 (the pointwise products left one 2^-32; the values M times)
+        // × 2^32·L^-1 (the pointwise products left one 2^-32; the coefficients L times)
         uint64_t s = (uint64_t(1) << 32) % t.p;
-        s = s * s % t.p * PowMod(M, t.p - 2, t.p) % t.p;
+        s = s * s % t.p * PowMod(L, t.p - 2, t.p) % t.p;
         NTT_V(Scale)(x, (int64_t)((nd + 7) & ~size_t(7)), t.p, (uint32_t)s, (uint32_t)s * t.pinv);
     }
     NTT_CRT(buf, buf + L, buf + 2 * L, (int64_t)nd, r.data(), (int64_t)len, crt.k);

@@ -127,7 +127,12 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   for products from 8192 words only to 9/8 above a power of two. N1 against GMP: products 2656
   words 1.01 -> 0.91, 3152 0.99 -> 0.90, 5312 1.25 -> 1.13, 6320 1.02 -> 0.92, 10624 1.08 ->
   0.95, 12640 0.97 -> 0.87; squares 3152 1.32 -> 1.24, 5312 1.40 -> 1.33, 6320 1.21 -> 1.14,
-  12640 1.21 -> 1.07.
+  12640 1.21 -> 1.07. Its inverse unnormalized (the coefficients L times, scaled once at the
+  end): a sub-tree with all its values goes to the kernels' inverse at once (it went down level
+  by level here), a pair with both outputs wanted is one product (was three): the transform's
+  time 4-6% less; N1 against GMP: products 2656 0.90 -> 0.86, 3152 0.90 -> 0.86, 5312 1.11 ->
+  1.07, 6320 0.91 -> 0.87, 10624 0.95 -> 0.92, 12640 0.87 -> 0.82; squares 3152 1.24 -> 1.16,
+  5312 1.33 -> 1.26, 6320 1.12 -> 1.06, 10624 1.17 -> 1.12, 13776 1.15 -> 1.09.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
