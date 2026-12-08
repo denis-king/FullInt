@@ -57,9 +57,16 @@ struct Karatsuba
     // 829-894 / 912-921, 2496 919 / 924, 2560 962 / 929), the 2^a ones win from 5/6 (1664 498 /
     // 534, 1728 559 / 526, 1792-2048 572-698 / 530-547): below NttBalancedFrom the NTT only on a
     // power-of-two transform filled to 5/6 (NttWorthBalanced), from 2560 always.
+    // Squares (one transform fewer, but the Toom levels' squares cheaper still): with
+    // SqrNttFrom > 0 a square takes the NTT from SqrNttFrom words only on a power-of-two
+    // transform filled to 5/6, from SqrNttBalancedFrom always (0: as the products). N1
+    // (2026-12-08, the square kernel at the multiplier's limit), Toom / NTT of the time: 1024
+    // 0.91, 1792 0.92, 2560 0.89, 2048 1.05, 2304-2816 equal, 3072-4096 1.08-1.33.
 #if FULLINT_ARM64
     static inline int NttThreshold = Cpu::ArmNarrow() ? 1024 : 4096;
     static inline int NttBalancedFrom = Cpu::ArmNarrow() ? 2560 : 0;
+    static inline int SqrNttFrom = Cpu::ArmNarrow() ? 2048 : 0;
+    static inline int SqrNttBalancedFrom = Cpu::ArmNarrow() ? 2816 : 0;
 #elif FULLINT_WORD64
     static inline int NttThreshold = 896;   // (and from 448 when filled: 512, 768 words)
     static inline int NttBalancedFrom = 0;
@@ -73,6 +80,10 @@ struct Karatsuba
 #else
     static inline int NttThreshold = 256;
     static inline int NttBalancedFrom = 0;
+#endif
+#if !FULLINT_ARM64
+    static inline int SqrNttFrom = 0;
+    static inline int SqrNttBalancedFrom = 0;
 #endif
     // the NTT product alone (tests): false, r untouched, without the kernels or too long
     static bool NttMultiply(CSpan a, CSpan b, Span r);
@@ -185,10 +196,12 @@ struct Karatsuba
     // from it a Karatsuba square level (C#: Karatsuba.SqrThreshold). A Multiply with an explicit
     // Karatsuba threshold other than Threshold (tests, tuning) uses that one for squares too.
 #if FULLINT_ARM64
-    // a narrow-multiplier core (Cpu::ArmNarrow): 24 - fullint_tune on Neoverse-N1, twice, 0.82 of
-    // the time of 96 over 24..384-word squares (docs/TUNING.md); a wide one 48 (Cortex-X1 48-68,
-    // 0.96-0.98; Neoverse-N2 48 twice)
-    static inline int SqrThreshold = Cpu::ArmNarrow() ? 24 : 48;
+    // a narrow-multiplier core (Cpu::ArmNarrow): 16 - Neoverse-N1 with the square kernel at the
+    // multiplier's 6.9 cycles a word product (Sqr.s, 2026-12-08), of the time of 24: squares of
+    // 16-22, 32-44 and 256 words 0.88-0.93, 64-512 0.96-0.98, none slower (14: 30 words 1.03;
+    // 24 was fullint_tune's, 0.82 of 96); a wide one 48 (Cortex-X1 48-68, 0.96-0.98; Neoverse-N2
+    // 48 twice)
+    static inline int SqrThreshold = Cpu::ArmNarrow() ? 16 : 48;
 #elif FULLINT_WORD64
     // 96 with the 8-way SqrAdx.asm (64..832 words of GMP's squares: mean 1.075, with 64 1.12)
     static inline int SqrThreshold = 96;

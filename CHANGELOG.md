@@ -78,6 +78,12 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   0.99-0.995.
   Toom-8 then from 384 words (was 768): products 384-736 words 0.94-0.98 of the time, squares
   0.95-0.99 (against GMP 384-448 1.05-1.07 -> 0.99-1.01, 640 1.07 -> 1.03).
+  Squares: the AArch64 square kernel at the multiplier's limit (6.9 cycles a word product, were
+  7.3-7.6: the doubling and the diagonal in one pass, the first row written, not added - .NET
+  too), against GMP's kernel 2-4 words 0.82-0.96, 6-16 1.00 (were 1.08-1.14); the Karatsuba
+  square from 16 words (was 24), the NTT for squares on N1 only from 2048 words (filled) and from
+  2816 always: squares against GMP 16-768 words 1.08-1.24 -> 0.97-1.07, 1024 1.24 -> 1.12, 1792
+  1.13 -> 1.05, 2560 1.15 -> 1.02.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

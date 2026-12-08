@@ -158,8 +158,11 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     // the NTT: from half of its threshold when the product fills its transform, from the threshold
     // always; balanced products on a narrow ARM64 core (NttBalancedFrom): from the threshold on a
     // power-of-two transform filled to 5/6, from NttBalancedFrom always
+    // (squares on their own thresholds: SqrNttFrom, SqrNttBalancedFrom)
     bool nttBalanced = lim.NttBalanced > 0 && 4 * la <= 5 * lb;
-    if (nttBalanced ? lb >= (size_t)lim.Ntt && (lb >= (size_t)lim.NttBalanced ? NttFits(la + lb) : NttWorthBalanced(la + lb))
+    bool sqrRule = square && nttBalanced && SqrNttFrom > 0;
+    size_t nttFrom = sqrRule ? (size_t)SqrNttFrom : (size_t)lim.Ntt, nttAlways = sqrRule ? (size_t)SqrNttBalancedFrom : (size_t)lim.NttBalanced;
+    if (nttBalanced ? lb >= nttFrom && (lb >= nttAlways ? NttFits(la + lb) : NttWorthBalanced(la + lb))
                     : lb >= (size_t)lim.Ntt / 2 && NttWorth(la + lb, lb >= (size_t)lim.Ntt))
     {
         NttMultiply(a, b, r);
