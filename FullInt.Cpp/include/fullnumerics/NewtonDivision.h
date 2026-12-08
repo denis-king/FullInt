@@ -75,6 +75,11 @@ struct NewtonDivision
 #else
     static inline bool HighHalves = false;
 #endif
+    // ... below this many words (the block's t, the reciprocal's h): above it the full product's
+    // NTT costs less (with the Chinese remainder in passes). N1, 2N / N a / b of GMP's time, all
+    // high halves / below 3072: 10624 words 1.10 / 1.02, 11584 1.07 / 1.01 (1024-9744, 13776-16384
+    // within 1-2%).
+    static inline int HighHalvesBelow = 3072;
 
     // A block's q̂·B' modulo β^m - 1 on a cyclic length m below n (a power of two or 3·2^a, the
     // largest), its low n - m + 3 words apart (the short product), when those are at most this

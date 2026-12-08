@@ -307,7 +307,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
             // product, whose length stays on the transform sizes (t + 1 words would not)
             Span p = Span(prod).subspan(0, 2 * t + 1);
             if (iImage && t == s) Karatsuba::NttMultiplyImage(xs.subspan(0, t), *iImage, p.subspan(1));
-            else if (HighHalves && t >= (size_t)Karatsuba::MulHiThreshold)
+            else if (HighHalves && t >= (size_t)Karatsuba::MulHiThreshold && t < (size_t)HighHalvesBelow)
             {
                 // only the top t words count: the high half alone (MultiplyHigh), one word longer
                 // (both factors a zero word below) - its error then at most 1 in q̂'s lowest word
@@ -468,7 +468,7 @@ std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t c
     // Ih·e with Ih's top word v (1, or 2 for a power of two) apart: e·v·β^h + Ih'·e
     size_t le = et.size();
     Words c(ih.size() + le);
-    if (HighHalves && h >= (size_t)Karatsuba::MulHiThreshold && le <= h + 1 && le + 2 >= h)
+    if (HighHalves && h >= (size_t)Karatsuba::MulHiThreshold && h < (size_t)HighHalvesBelow && le <= h + 1 && le + 2 >= h)
     {
         // only c's top le + 1 words count (the low h words of Ih'·e drop but for their carry):
         // the high half alone, square (the shorter factor zero words above) and a word longer
