@@ -274,7 +274,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
         // B' folded modulo β^m - 1 once (the transform takes no longer operand)
         size_t kw = CrtWords;
         Words bf;
-        if (wrap && !bImage && WrapLowPercent > 0 && mw > n)
+        if (wrap && !bImage && WrapLowPercent > 0 && mw > n && 8 * n < 7 * mw)
         {
             size_t mc = Karatsuba::NttCyclicLength(n / 2 + 1);
             while (mc > 0)

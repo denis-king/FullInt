@@ -32,14 +32,19 @@ struct NewtonDivision
     // Narrow, the cyclic products of the value's own length (CrtResidue): from 1024 (N1, 2N / N,
     // of GMP's time, from 2048 -> 1024: 1024 words a / b 1.21 -> 1.12, a % b 1.16 -> 1.08; 1536
     // 1.26 -> 1.12, 1.30 -> 1.13; 768 worse).
-    static inline int Threshold = Cpu::ArmNarrow() ? 1024 : 5800;
+    // Wide again with the truncated transform and the Chinese remainder in passes (Cortex-X1,
+    // 2026-12-09, 2N / N a / b against GMP, from 5800 -> 1216 with the narrow cores' cyclic
+    // products, high halves and wrap): 1456 words 1.22 -> 1.15, 2048 1.17 -> 1.02, 2896 1.34 ->
+    // 1.13, 4096 1.28 -> 1.05, 5792 1.49 -> 1.12; 1024 1.07 -> 1.14 (so not from 1024).
+    static inline int Threshold = Cpu::ArmNarrow() ? 1024 : 1216;
     // Narrow, a long quotient from 512 (N1, 2026-12-08, with LongSplit 2; of the time from 1024:
     // 3N / N 768-896 words a / b 0.90-0.95, a % b 0.92-0.96, 4N / N 0.76-0.82 / 0.81-0.86; of
     // from 768: 3N / N 512-736 a / b 0.90-0.98, 4N / N 512-736 0.84-0.97, 3N / N a % b at 640
     // 1.03; from 448 3N / N a % b 1.025 at 448; 2N / N from 768 1.05-1.08)
     static inline int LongQuotientThreshold = Cpu::ArmNarrow() ? 512 : 2900;
     // narrow: fullint_tune on N1, twice, 0.98 of 2048; wide: X1 1452 twice (0.97-0.98 of 4096), M1 1024-1452
-    static inline int CyclicFrom = Cpu::ArmNarrow() ? 724 : 1452;
+    // (wide with Threshold 1216: 724 as well)
+    static inline int CyclicFrom = 724;
 #elif FULLINT_ARM32
     // ARMv7 with NEON (the NTT from 1024): from 2048 (Neoverse-N1 in AArch32, of GMP's time at
     // 4096 words: a / b 0.77, Burnikel–Ziegler 1.06; a % b 0.77 / 0.95; from 1024: 1024 words
@@ -61,7 +66,7 @@ struct NewtonDivision
     // transform to 7/8 at least (0: never). Neoverse-N1, Inverse of the top level cyclic, of the
     // time: 480-512 words 0.90-0.94, 704-768 0.94-0.97; filled to 0.83 (640 of 768) 1.06, 0.71 1.15.
 #if FULLINT_ARM64
-    static inline int CyclicFullFrom = Cpu::ArmNarrow() ? 448 : 0;
+    static inline int CyclicFullFrom = 448;
 #else
     static inline int CyclicFullFrom = 0;
 #endif
@@ -71,7 +76,7 @@ struct NewtonDivision
     // with CyclicFullFrom 1.10 -> 1.00 of GMP's time, 1536 1.10 -> 1.06. Off elsewhere: where
     // the blocks go through the NTT (x64 from 1024 words) the top part costs the same transform.
 #if FULLINT_ARM64
-    static inline bool HighHalves = Cpu::ArmNarrow();
+    static inline bool HighHalves = true;
 #else
     static inline bool HighHalves = false;
 #endif
@@ -85,9 +90,11 @@ struct NewtonDivision
     // largest), its low n - m + 3 words apart (the short product), when those are at most this
     // percent of n (0: m >= n always). Neoverse-N1, a / b against GMP, 0 / 30: 1088-1280 words
     // 1.08-1.20 / 0.99-1.06, 1344-1408 1.06-1.10 / 1.02-1.03, 2176-2560 1.08-1.22 / 1.03-1.08,
-    // 4352-4608 1.17-1.21 / 1.07-1.09; 40 and 50 no better.
+    // 4352-4608 1.17-1.21 / 1.07-1.09; 40 and 50 no better. Only where the plain cyclic length is
+    // filled below 7/8 (Cortex-X1, n = 1.41·2^a on 3·2^a filled to 0.94: 11584 words 1.21 / 1.14
+    // without, 23168 1.20 / 1.14, 46336 1.19 / 1.15; 2432, 4864, 9744 with it 0.90-0.93 of without).
 #if FULLINT_ARM64
-    static inline int WrapLowPercent = Cpu::ArmNarrow() ? 30 : 0;
+    static inline int WrapLowPercent = 30;
 #else
     static inline int WrapLowPercent = 0;
 #endif

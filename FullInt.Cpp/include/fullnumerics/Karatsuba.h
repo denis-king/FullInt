@@ -99,9 +99,15 @@ struct Karatsuba
     // that j. Neoverse-N1, of the plain NTT's time (products / squares): N = 1.125·2^a words 0.75-0.78
     // / 0.80-0.81, 1.19-1.25 0.80-0.82 / 0.83-0.86, 1.3-1.375 0.89-0.90 / 0.91-0.93, 1.625
     // 0.90-0.91 / 0.90-0.93, 1.75 0.94-0.95 / 0.96; with it the NTT wrap only to 1.125·2^a.
+    // Cortex-X1 (the NTT from 4096 words), against GMP, without / with: products 4864 words 1.38
+    // -> 1.07, 6896 1.08 -> 0.95, 9744 1.16 -> 0.93, 19488 1.09 -> 0.87, 38960 1.11 -> 0.90;
+    // squares 4864 1.52 -> 1.23, 9744 1.33 -> 1.08, 19488 1.24 -> 1.00, 38960 1.27 -> 1.06.
+    // From 12288 digits there (6144 words of product): below it the TFT's fill takes the NTT from
+    // half its threshold where the Toom levels win (2432 x 2432 words 1.08 -> 1.11); 3440 x 3440
+    // (13760 digits on 14/16 of 2^14) 1.01 -> 0.92.
 #if FULLINT_ARM64
-    static inline int NttTft = Cpu::ArmNarrow() ? 1 : 0;
-    static inline int NttTftBlocks = Cpu::ArmNarrow() ? 16 : 8;
+    static inline int NttTft = Cpu::ArmNarrow() ? 1 : 12288;
+    static inline int NttTftBlocks = 16;
 #else
     static inline int NttTft = 0;
     static inline int NttTftBlocks = 8;

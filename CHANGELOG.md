@@ -156,6 +156,16 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   Newton division's high halves (q̂, the reciprocal's Ih·e by MultiplyHigh) only below 3072 words
   (HighHalvesBelow; above, the full product's NTT costs less): N1, 2N / N a / b against GMP, 10624
   words 1.10 -> 1.02, 11584 1.07 -> 1.01.
+  Wide ARM64 cores (Cortex-X1; C++): the truncated transform from 12288 digits (NttTft; below it
+  the fill rule took the NTT where the Toom levels win), Newton division from 1216 words (was
+  5800) with the narrow cores' cyclic products from 724, CyclicFullFrom, high halves and the
+  wrap below n. The wrap below n (WrapLowPercent) everywhere only where the plain cyclic length
+  is filled below 7/8 (n = 1.41·2^a on 3·2^a lost). X1 against GMP: products 3440 words 1.01 ->
+  0.89, 4864 1.39 -> 1.13, 9744 1.17 -> 0.93, 19488 1.12 -> 0.85, 38960 1.12 -> 0.90; squares
+  4864 1.57 -> 1.22, 9744 1.35 -> 1.05, 38960 1.28 -> 1.05; 2N / N a / b 2048 1.15 -> 1.01, 2896
+  1.34 -> 1.16, 4096 1.28 -> 1.05, 5792 1.47 -> 1.16, 9744 1.27 -> 1.05, 19488 1.23 -> 1.04.
+  N1 (the wrap's fill): a / b 5792 0.93 -> 0.89, 11584 1.03 -> 0.97, 23168 1.09 -> 1.02, 46336
+  1.09 -> 1.04.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
