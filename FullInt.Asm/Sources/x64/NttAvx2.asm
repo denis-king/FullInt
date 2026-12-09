@@ -4,7 +4,9 @@ CODE_SECTION
 
 ; =============================================================================
 ;  Number-theoretic transform kernels on 8 lanes of 32 bits (AVX2), for the multiplication
-;  through three primes p < 2^30 (4p < 2^32). The values stay lazy in [0, 2p); a product with a
+;  through three primes p < 2^30 (4p < 2^32). The values stay lazy in [0, 2p), the inverse
+;  transform's (Dit*) in [0, 4p): its butterflies reduce x on the way in and leave x ± y·w
+;  unreduced (Scale takes a < 4p, R3PfaDit reduces y0); a product with a
 ;  twiddle w (in Montgomery form, w·2^32 mod p, with wq = w·p^-1 mod 2^32 next to it) is
 ;
 ;    m = a·wq mod 2^32;  r = hi(a·w) - hi(m·p) = a·w·2^-32 mod p, in (-p, p);  r + p in [0, 2p)
@@ -290,12 +292,11 @@ ENTRY Fullint64NttDit1WIN_avx2
 	vmovdqu ymm1, [rsi + rax]
 	MULW ymm2, ymm1, [r9 + rax], [r9 + rax + 4], [r10 + rax], ymm3, ymm4, ymm5
 	vmovdqu ymm0, [rcx + rax]
-	vpaddd ymm1, ymm0, ymm2
-	RED ymm1, ymm3
+	RED ymm0, ymm3                      ; x: [0, 4p) -> [0, 2p)
+	vpaddd ymm1, ymm0, ymm2             ; [0, 4p)
 	vmovdqu [rcx + rax], ymm1
 	vpsubd ymm0, ymm0, ymm2
-	vpaddd ymm0, ymm0, ymm14
-	RED ymm0, ymm3
+	vpaddd ymm0, ymm0, ymm14            ; (0, 4p)
 	vmovdqu [rsi + rax], ymm0
 	add rax, 32
 	cmp rax, r8
@@ -350,31 +351,27 @@ ENTRY Fullint64NttDit2WIN_avx2
 	MULW ymm13, ymm3, ymm9, ymm10, ymm11, ymm5, ymm6, ymm7     ; t3
 	vmovdqu ymm0, [rcx + rax]
 	vmovdqu ymm2, [rdi + rax]
-	vpaddd ymm4, ymm0, ymm12    ; s0
-	RED ymm4, ymm5
+	RED ymm0, ymm5              ; x0, x2: [0, 4p) -> [0, 2p)
+	RED ymm2, ymm5
+	vpaddd ymm4, ymm0, ymm12    ; s0, [0, 4p)
 	vpsubd ymm0, ymm0, ymm12    ; d0
 	vpaddd ymm0, ymm0, ymm14
-	RED ymm0, ymm5
 	vpaddd ymm1, ymm2, ymm13    ; s2
-	RED ymm1, ymm5
 	vpsubd ymm2, ymm2, ymm13    ; d2
 	vpaddd ymm2, ymm2, ymm14
-	RED ymm2, ymm5
 	MULW ymm3, ymm1, [r9 + rax], [r9 + rax + 4], [r10 + rax], ymm5, ymm6, ymm7      ; u0
 	MULW ymm1, ymm2, [r14 + rax], [r14 + rax + 4], [r15 + rax], ymm5, ymm6, ymm7    ; u1
+	RED ymm4, ymm6
+	RED ymm0, ymm6
 	vpaddd ymm5, ymm4, ymm3
-	RED ymm5, ymm6
 	vmovdqu [rcx + rax], ymm5
 	vpsubd ymm4, ymm4, ymm3
 	vpaddd ymm4, ymm4, ymm14
-	RED ymm4, ymm6
 	vmovdqu [rdi + rax], ymm4
 	vpaddd ymm5, ymm0, ymm1
-	RED ymm5, ymm6
 	vmovdqu [rsi + rax], ymm5
 	vpsubd ymm0, ymm0, ymm1
 	vpaddd ymm0, ymm0, ymm14
-	RED ymm0, ymm6
 	vmovdqu [rbx + rax], ymm0
 	add rax, 32
 	cmp rax, r11
@@ -408,30 +405,26 @@ ENTRY Fullint64NttDit3WIN_avx2
 	lea rdx, [rcx + rdx*4]
 .chunk:
 	vmovdqu ymm2, [rcx]                 ; R
-	vmovdqu ymm3, [rcx + 32]            ; S
-	vpaddd ymm0, ymm2, ymm3             ; r
-	RED ymm0, ymm1
+	vmovdqu ymm3, [rcx + 32]            ; S (the pointwise products: [0, 2p))
+	vpaddd ymm0, ymm2, ymm3             ; r, [0, 4p): no reduction (w = 1)
 	vpsubd ymm2, ymm2, ymm3             ; s
 	vpaddd ymm2, ymm2, ymm14
-	RED ymm2, ymm1
 	vpsllq ymm1, ymm2, 32
 	vpblendd ymm3, ymm0, ymm1, 0xAA     ; P = r.even|s.even
 	vpsrlq ymm0, ymm0, 32
 	vpblendd ymm2, ymm0, ymm2, 0xAA     ; Q = r.odd|s.odd
 	MULW ymm1, ymm2, ymm11, ymm12, ymm13, ymm0, ymm4, ymm5      ; t
-	vpaddd ymm0, ymm3, ymm1             ; p1
-	RED ymm0, ymm4
+	RED ymm3, ymm4                      ; P: [0, 2p)
+	vpaddd ymm0, ymm3, ymm1             ; p1, [0, 4p)
 	vpsubd ymm3, ymm3, ymm1             ; q1
 	vpaddd ymm3, ymm3, ymm14
-	RED ymm3, ymm4
 	vpunpcklqdq ymm2, ymm0, ymm3        ; X
 	vpunpckhqdq ymm3, ymm0, ymm3        ; Y
 	MULW ymm1, ymm3, ymm8, ymm9, ymm10, ymm0, ymm4, ymm5        ; t
-	vpaddd ymm0, ymm2, ymm1             ; x1
-	RED ymm0, ymm4
+	RED ymm2, ymm4                      ; X: [0, 2p)
+	vpaddd ymm0, ymm2, ymm1             ; x1, [0, 4p)
 	vpsubd ymm2, ymm2, ymm1             ; y1
 	vpaddd ymm2, ymm2, ymm14
-	RED ymm2, ymm4
 	vperm2i128 ymm1, ymm0, ymm2, 0x20
 	vperm2i128 ymm3, ymm0, ymm2, 0x31
 	vmovdqu [rcx], ymm1
@@ -721,6 +714,7 @@ ENTRY Fullint64NttCrtWIN
 
 %macro R3P_DIT 1
 	vmovdqu ymm0, [rcx + rax]
+	RED ymm0, ymm5                      ; y0 from the inverse transforms: [0, 4p)
 	vmovdqu ymm1, [r10 + rax]
 	vmovdqu ymm2, [r11 + rax]
 	MULW ymm3, ymm1, [r8 + 32*%1], [r8 + 32*(3 + %1)], [r8 + 32*(6 + %1)], ymm5, ymm6, ymm7          ; y1'

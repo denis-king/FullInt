@@ -196,6 +196,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   Cortex-X1: products 2048 0.99 -> 0.86, 4096 0.91 -> 0.79, 4864 1.09 -> 0.95, 11584 1.04 ->
   0.92, 23168 1.00 -> 0.86; squares 2048 1.05 -> 0.87, 2896 1.12 -> 0.98, 4864 1.23 -> 1.08,
   11584 1.18 -> 1.00, 23168 1.07 -> 0.97; a / b 6896 1.01 -> 0.90, 13776 1.02 -> 0.91.
+  The same in NttAvx2.asm (x64, x86; C++ and .NET): Dit1 one reduction (was two), Dit2 four
+  (eight), Dit3 two (six), R3PfaDit reduces y0. Zen 3, NTT products 768-2048 words 1-5% less,
+  4096-32768 4-10% (squares 2-10%).
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

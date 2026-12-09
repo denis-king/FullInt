@@ -104,12 +104,11 @@ ENTRY Fullint64NttDit1WIN_avx2
 	vmovdqu ymm1, [ebp + eax]
 	MULW ymm2, ymm1, [esi + eax], [esi + eax + 4], [edi + eax], ymm3, ymm4, ymm5
 	vmovdqu ymm0, [ecx + eax]
+	RED ymm0, ymm3                      ; x: [0, 4p) -> [0, 2p) (the inverse lazy, x64/NttAvx2.asm)
 	vpaddd ymm1, ymm0, ymm2
-	RED ymm1, ymm3
 	vmovdqu [ecx + eax], ymm1
 	vpsubd ymm0, ymm0, ymm2
 	vpaddd ymm0, ymm0, ymm6
-	RED ymm0, ymm3
 	vmovdqu [ebp + eax], ymm0
 	add eax, 32
 	cmp eax, ebx
@@ -251,28 +250,24 @@ ENTRY Fullint64NttDit3WIN_avx2
 	vmovdqu ymm2, [ecx]
 	vmovdqu ymm3, [ecx + 32]
 	vpaddd ymm0, ymm2, ymm3
-	RED ymm0, ymm1
 	vpsubd ymm2, ymm2, ymm3
 	vpaddd ymm2, ymm2, ymm6
-	RED ymm2, ymm1
 	vpsllq ymm1, ymm2, 32
 	vpblendd ymm3, ymm0, ymm1, 0xAA
 	vpsrlq ymm0, ymm0, 32
 	vpblendd ymm2, ymm0, ymm2, 0xAA
 	MULW ymm1, ymm2, [T_W4], [T_W4O], [T_W4Q], ymm0, ymm4, ymm5
+	RED ymm3, ymm4
 	vpaddd ymm0, ymm3, ymm1
-	RED ymm0, ymm4
 	vpsubd ymm3, ymm3, ymm1
 	vpaddd ymm3, ymm3, ymm6
-	RED ymm3, ymm4
 	vpunpcklqdq ymm2, ymm0, ymm3
 	vpunpckhqdq ymm3, ymm0, ymm3
 	MULW ymm1, ymm3, [T_W8], [T_W8O], [T_W8Q], ymm0, ymm4, ymm5
+	RED ymm2, ymm4
 	vpaddd ymm0, ymm2, ymm1
-	RED ymm0, ymm4
 	vpsubd ymm2, ymm2, ymm1
 	vpaddd ymm2, ymm2, ymm6
-	RED ymm2, ymm4
 	vperm2i128 ymm1, ymm0, ymm2, 0x20
 	vperm2i128 ymm3, ymm0, ymm2, 0x31
 	vmovdqu [ecx], ymm1
@@ -608,6 +603,7 @@ ENTRY Fullint64NttCrtWIN
 	vmovdqu [F_V], ymm2                 ; y1'
 	MULW ymm2, ymm1, [K_RHO], [K_RHO], [K_RHOQ], ymm3, ymm4, ymm5   ; r = ρ·(y1' - y2')
 	vmovdqu ymm3, [ecx + eax]           ; y0
+	RED ymm3, ymm4                      ; (from the inverse transforms: [0, 4p))
 	vpaddd ymm1, ymm3, ymm0
 	RED ymm1, ymm4
 	vpaddd ymm1, ymm1, [F_V]
