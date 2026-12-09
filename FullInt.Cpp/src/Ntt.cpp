@@ -710,7 +710,7 @@ bool Karatsuba::NttWorthBalanced(size_t len, bool tftToo)
     bool tft;
     size_t nd = 2 * len, L = UsedLength(nd, tft);
     if (tft && !tftToo) L = Length(nd);   // as without the truncated transform
-    return ((tft && tftToo) || (L & (L - 1)) == 0) && 6 * nd >= 5 * L;
+    return 6 * nd >= 5 * L;   // 2^a, 3·2^a (since its prime-factor level and the lazy inverse) or the TFT's
 }
 
 bool Karatsuba::NttMultiply(CSpan a, CSpan b, Span r)

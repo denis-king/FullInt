@@ -199,6 +199,14 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   The same in NttAvx2.asm (x64, x86; C++ and .NET): Dit1 one reduction (was two), Dit2 four
   (eight), Dit3 two (six), R3PfaDit reduces y0. Zen 3, NTT products 768-2048 words 1-5% less,
   4096-32768 4-10% (squares 2-10%).
+  ARM64 thresholds again with the NTT a third cheaper: a balanced product below NttBalancedFrom
+  takes a 3·2^a transform filled to 5/6 too (was a power of two only); N1 the NTT and the
+  squares' from 896 (were 1024), the TFT from 1024 (1280, 1344); wide cores (Cortex-X1) the
+  narrow ones' rules - the NTT from 1536 (was 4096), always from 2560 / 2816, the TFT from 1792,
+  the wrap from 4096. N1 against GMP: products 912 words 1.03 -> 0.93, 1072 1.01 -> 0.92, 1520
+  1.01 -> 0.77; squares 912 1.07 -> 1.01, 1280 1.02 -> 0.87, 1520 1.03 -> 0.81. X1: products
+  1824 1.09 -> 1.00, 2176 1.09 -> 0.86, 3648 1.07 -> 0.84, 4352 1.02 -> 0.87; squares 2176 1.11
+  -> 0.83, 3648 1.22 -> 0.95, 4352 1.13 -> 0.95; ToString 4096 0.97 -> 0.91.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

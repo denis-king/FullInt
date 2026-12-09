@@ -68,12 +68,19 @@ struct Karatsuba
     // cyclic one), as the cyclic product on m plus the low N - m words (Karatsuba.cpp, NttWrap).
     // N1 (2026-12-08), of the time without it: N = 1.06·2^a 0.68-0.70, 1.125 0.76-0.81, 1.19
     // 0.82-0.90, 1.25 0.87-1.0 (m 32768: 1.01-1.05); squares and products alike.
+    // Again with the NTT a third cheaper (2026-12-09: the Chinese remainder in passes, the
+    // prime-factor radix-3 level, the lazy inverse), against GMP. N1, from 1024 -> 896 (the TFT
+    // from 1024): products 912 words 1.03 -> 0.93, 1072 1.01 -> 0.92; squares 912 1.07 -> 1.01,
+    // 1280 1.02 -> 0.87. Wide cores (Cortex-X1) the narrow ones' rules, the NTT from 1536 (was
+    // 4096 and the fill rule), the TFT from 1792, the wrap: products 1824 1.09 -> 1.00, 2176 1.09
+    // -> 0.86, 3648 1.07 -> 0.84, 4352 1.02 -> 0.87; squares 2176 1.11 -> 0.83, 3648 1.22 ->
+    // 0.95, 4352 1.13 -> 0.95.
 #if FULLINT_ARM64
-    static inline int NttThreshold = Cpu::ArmNarrow() ? 1024 : 4096;
-    static inline int NttBalancedFrom = Cpu::ArmNarrow() ? 2560 : 0;
-    static inline int SqrNttFrom = Cpu::ArmNarrow() ? 1024 : 0;
-    static inline int SqrNttBalancedFrom = Cpu::ArmNarrow() ? 2816 : 0;
-    static inline int NttWrapFrom = Cpu::ArmNarrow() ? 4096 : 0;
+    static inline int NttThreshold = Cpu::ArmNarrow() ? 896 : 1536;
+    static inline int NttBalancedFrom = 2560;
+    static inline int SqrNttFrom = Cpu::ArmNarrow() ? 896 : 1536;
+    static inline int SqrNttBalancedFrom = 2816;
+    static inline int NttWrapFrom = 4096;
 #elif FULLINT_WORD64
     static inline int NttThreshold = 896;   // (and from 448 when filled: 512, 768 words)
     static inline int NttBalancedFrom = 0;
@@ -104,9 +111,10 @@ struct Karatsuba
     // squares 4864 1.52 -> 1.23, 9744 1.33 -> 1.08, 19488 1.24 -> 1.00, 38960 1.27 -> 1.06.
     // From 12288 digits there (6144 words of product): below it the TFT's fill takes the NTT from
     // half its threshold where the Toom levels win (2432 x 2432 words 1.08 -> 1.11); 3440 x 3440
-    // (13760 digits on 14/16 of 2^14) 1.01 -> 0.92.
+    // (13760 digits on 14/16 of 2^14) 1.01 -> 0.92. With the balanced rule there too (below):
+    // from the start, NttTftWorthFrom decides.
 #if FULLINT_ARM64
-    static inline int NttTft = Cpu::ArmNarrow() ? 1 : 12288;
+    static inline int NttTft = 1;
     static inline int NttTftBlocks = 16;
 #else
     static inline int NttTft = 0;
@@ -117,9 +125,15 @@ struct Karatsuba
     // levels from this many words, a square from SqrNttTftFrom (0: never). N1 with the Chinese
     // remainder in passes (2026-12-08), of Toom's time - products: 1216 1.00, 1280 0.96, 1344-1408
     // 0.92-0.93, 1664 0.85; squares: 1216 1.01, 1280 1.00, 1344 0.95, 1408 0.90, 1664 0.91, 1792
-    // 0.87, 2688 0.82.
+    // 0.87, 2688 0.82. Then (2026-12-09, the NTT a third cheaper) N1 from 1024 both; wide cores
+    // (Cortex-X1) from 1792 (1088-1296 words 1.2-1.4 of GMP with it; 1824 1.09 -> 1.00).
+#if FULLINT_ARM64
+    static inline int NttTftWorthFrom = Cpu::ArmNarrow() ? 1024 : 1792;
+    static inline int SqrNttTftFrom = Cpu::ArmNarrow() ? 1024 : 1792;
+#else
     static inline int NttTftWorthFrom = 1280;
     static inline int SqrNttTftFrom = 1344;
+#endif
     // the NTT product alone (tests): false, r untouched, without the kernels or too long
     static bool NttMultiply(CSpan a, CSpan b, Span r);
     // whether the NTT kernels are there and a product of len words fits them
@@ -129,8 +143,9 @@ struct Karatsuba
     // (512, 768 words on 2048, 3072 digits: x64 of GMP 1.00-1.03 / 0.98-1.00 against the Toom
     // levels' 1.12 / 1.13; not filled, 384 / 640 words: 1.25 / 1.16 against 1.11 / 1.12)
     static bool NttWorth(size_t len, bool full);
-    // a balanced product below NttBalancedFrom: the transform a power of two, filled to 5/6
-    // (tftToo: the truncated transform's length counts as a power of two's)
+    // a balanced product below NttBalancedFrom: the transform (2^a, 3·2^a; tftToo: the
+    // truncated transform's too) filled to 5/6. 3·2^a counts since its prime-factor level and the
+    // lazy inverse (N1 1520 x 1520 words against GMP 1.01 -> 0.77, squares 1.03 -> 0.81)
     static bool NttWorthBalanced(size_t len, bool tftToo = false);
     // the cyclic NTT (C#: NttOps.CyclicLength / MultiplyCyclic): the shortest m = 2^a or 3·2^a >= minWords
     // (0: no kernels or too long); r = a·b mod β^m - 1 through the cyclic convolution of 2m
