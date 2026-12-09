@@ -166,6 +166,18 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   1.34 -> 1.16, 4096 1.28 -> 1.05, 5792 1.47 -> 1.16, 9744 1.27 -> 1.05, 19488 1.23 -> 1.04.
   N1 (the wrap's fill): a / b 5792 0.93 -> 0.89, 11584 1.03 -> 0.97, 23168 1.09 -> 1.02, 46336
   1.09 -> 1.04.
+  The NTT's radix-3 level (3·2^a) as the prime-factor map (AArch64, C++ and .NET): 3 and 2^a
+  coprime, so the cyclic convolution of 3·2^a is the 2-D one of 3 x 2^a - in place of the
+  twiddles w^j, w^2j made as the loop went (a chain of Montgomery products), a cube root of unity
+  ω^(s·c), period 3 in the column, kept in registers (Shoup's form): one product a value, the
+  level 1.55 -> 0.75 ns a value forward, 1.88 -> 0.91 inverse (Neoverse-N1); a 3·2^a transform's
+  product 7-11% less, now 1.03 of a 2^a one per L·log L (was 1.15). Against GMP, N1: products
+  2896 words 0.81 -> 0.72, 5792 0.99 -> 0.88, 11584 1.04 -> 0.92, 23168 1.06 -> 0.96, 46336
+  0.94 -> 0.86; squares 2896 1.07 -> 0.96, 5792 1.13 -> 1.03, 11584 1.16 -> 1.07, 23168 1.15
+  -> 1.07, 46336 1.07 -> 0.99; a / b 11584 0.98 -> 0.90, 23168 1.05 -> 0.93, 46336 1.06 -> 0.96.
+  Cortex-X1: products 2896 1.12 -> 1.00, 5792 1.19 -> 1.07, 11584 1.17 -> 1.05, 23168 1.08 ->
+  1.00, 46336 0.99 -> 0.92; squares 2896 1.28 -> 1.13, 5792 1.32 -> 1.17, 11584 1.31 -> 1.18,
+  23168 1.24 -> 1.08; a / b 11584 1.18 -> 1.05, 46336 1.19 -> 1.05.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

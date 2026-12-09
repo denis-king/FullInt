@@ -5,6 +5,8 @@
 //  4 lanes of 32 bits: the radix-2 and radix-3 levels, the pointwise product, the scaling;
 //  scalar: the load and the CRT (the reference: FullInt.Cpp/src/ntt_portable.cpp).
 //
+//  The radix-3 level of a length 3·2^a: R3PfaDif / R3PfaDit (the prime-factor map, below).
+//
 //  Three primes p < 2^30 (4p < 2^32); the values lazy in [0, 2p). The radix-2 levels' twiddles
 //  in Shoup's form (Ntt.cpp's AArch64 tables: w itself, wq = floor(w·2^32 / p); MULS, five
 //  instructions): q = hi(a·wq), r = a·w - q·p (mod 2^32) in [0, 2p) for any a < 2^32. The
@@ -259,110 +261,125 @@ ENTRY Fullint64NttScaleWIN_neon
 END Fullint64NttScaleWIN_neon
 
 // -----------------------------------------------------------------------------
-// The radix-3 level of a transform of N = 3M values (x64 NttAvx2.asm has the formulas), four j
-// a step. k (Montgomery form): [0..7] w^0..7, [8..15] w^0,2,..,14, [16] w^8, [24] its q,
-// [48] ω, [56] its q, [64] p^-1. The twiddles w^j, w^2j made as the loop goes: times w^4 and
-// w^8 a step, kept below p; their q (·p^-1) computed a step. x0 x, x1 M, x2 k, w3 p.
-// Registers: v29 p^-1, v28 / v27 ω and its q, v26 / v25 w^4 and its q, v24 / v23 w^8 and its
-// q, v22 w^j, v21 w^2j; v0-v7, v16-v20 scratch.
-.macro R3_SETUP
+// The radix-3 level as the prime-factor map (Good–Thomas): N = 3M with M = 2^a coprime to 3, so
+// Z_N = Z_3 x Z_M (n -> (n mod 3, n mod M)) and the cyclic convolution of length N is the 2-D
+// one of 3 x M - no twiddles between the levels. The triple x[c], x[M + c], x[2M + c] (the
+// same as above) has the rows (kM + c) mod 3, so with ω a primitive cube root of unity
+//   Y_s[c] = ω^(s·c) · (DFT3 by ρ = ω^M of the triple)_s,
+// the factor ω^(s·c) of period 3 in c: three vectors each (c = 4i .. 4i + 3, i mod 3), kept in
+// registers in Shoup's form, no table and no chain from step to step - three MULS a vector of
+// columns (one product a value; the twiddled level, w^j and w^2j made as the loop went, had five
+// MULW and two products more: 1.55 / 1.88 ns a value on Neoverse-N1, these 0.75 / 0.91).
+// The inverse: Y_s·ω^-sc, then the inverse DFT3 (ω^-1: the inverse constants).
+// k: 14 vectors of 4 - [0..2] ω^(c mod 3) for the phases 0, 1, 2, [3..5] their q, [6..8]
+// ω^(2c mod 3), [9..11] their q, [12] ρ, [13] its q (Shoup: values below p, q = v·2^32 / p).
+// x0 x, x1 M (a multiple of 16), x2 k, w3 p. Registers: v16-v18 / v19-v21 the first factor and
+// its q, v22-v24 / v25-v27 the second, v28 / v29 ρ and its q; v0-v7 scratch.
+.macro R3P_SETUP
     SETUP_P w3
-    ldr q29, [x2, #256]                 // p^-1
-    ldr q28, [x2, #192]                 // ω
-    ldr q27, [x2, #224]
-    ldr q22, [x2]                       // w^0..3
-    ldr q21, [x2, #32]                  // w^0,2,4,6
-    add x9, x2, #16
-    ld1r {v26.4s}, [x9]                 // w^4
-    mul v25.4s, v26.4s, v29.4s
-    ldr q24, [x2, #64]                  // w^8
-    ldr q23, [x2, #96]
+    ld1 {v16.4s, v17.4s, v18.4s, v19.4s}, [x2], #64
+    ld1 {v20.4s, v21.4s, v22.4s, v23.4s}, [x2], #64
+    ld1 {v24.4s, v25.4s, v26.4s, v27.4s}, [x2], #64
+    ld1 {v28.4s, v29.4s}, [x2]
     add x4, x0, x1, lsl #2              // x + M
     add x5, x4, x1, lsl #2              // x + 2M
+    lsr x1, x1, #2                      // vectors
+    mov x6, #3
+    udiv x7, x1, x6                     // groups of three (the phases 0, 1, 2)
+    msub x8, x7, x6, x1                 // then 1 or 2 vectors (phases 0, 1)
 .endm
 
-// the twiddles four j on: w^j·w^4, w^2j·w^8, below p
-.macro R3_STEP
-    MULW v3, v22, v26, v25, v16, v17, v18
-    sub v6.4s, v3.4s, v31.4s
-    umin v22.4s, v3.4s, v6.4s
-    MULW v3, v21, v24, v23, v16, v17, v18
-    sub v6.4s, v3.4s, v31.4s
-    umin v21.4s, v3.4s, v6.4s
-.endm
-
-// y0 = x0 + x1 + x2, y1 = (x0 - x2 + ω·(x1 - x2))·w^j, y2 = (x0 - x1 - ω·(x1 - x2))·w^2j
-ENTRY Fullint64NttR3DifWIN_neon
-    R3_SETUP
-7:  ldr q0, [x0]
+// one vector of columns, the phase's factors t1 / t1q, t2 / t2q:
+// y0 = x0 + x1 + x2, y1 = (x0 - x2 + u)·t1, y2 = (x0 - x1 - u)·t2, u = ρ·(x1 - x2)
+.macro R3P_DIF t1, t1q, t2, t2q
+    ldr q0, [x0]
     ldr q1, [x4]
     ldr q2, [x5]
     sub v3.4s, v1.4s, v2.4s
     add v3.4s, v3.4s, v30.4s
-    MULW v4, v3, v28, v27, v16, v17, v18    // u = ω·(x1 - x2)
+    MULS v4, v3, v28, v29, v5, v6           // u, [0, 2p)
     add v5.4s, v0.4s, v1.4s                 // y0
     RED v5, v6
     add v5.4s, v5.4s, v2.4s
     RED v5, v6
-    sub v3.4s, v0.4s, v2.4s                 // y1
-    add v3.4s, v3.4s, v30.4s
-    RED v3, v6
-    add v3.4s, v3.4s, v4.4s
-    mul v19.4s, v22.4s, v29.4s
-    MULW v7, v3, v22, v19, v16, v17, v18
-    sub v3.4s, v0.4s, v1.4s                 // y2
+    str q5, [x0], #16
+    sub v3.4s, v0.4s, v1.4s                 // x0 - x1 - u
     add v3.4s, v3.4s, v30.4s
     RED v3, v6
     sub v3.4s, v3.4s, v4.4s
-    add v3.4s, v3.4s, v30.4s
-    mul v19.4s, v21.4s, v29.4s
-    MULW v20, v3, v21, v19, v16, v17, v18
-    str q5, [x0], #16
-    str q7, [x4], #16
-    str q20, [x5], #16
-    R3_STEP
-    subs x1, x1, #4
-    b.ne 7b
-    ret
-END Fullint64NttR3DifWIN_neon
+    add v3.4s, v3.4s, v30.4s                // (0, 4p)
+    sub v2.4s, v0.4s, v2.4s                 // x0 - x2 + u
+    add v2.4s, v2.4s, v30.4s
+    RED v2, v6
+    add v2.4s, v2.4s, v4.4s                 // [0, 4p)
+    MULS v5, v2, \t1, \t1q, v6, v7
+    MULS v1, v3, \t2, \t2q, v6, v7
+    str q5, [x4], #16
+    str q1, [x5], #16
+.endm
 
-// y1' = y1·w^j, y2' = y2·w^2j (w and ω inverted); x0 = y0 + y1' + y2',
-// x1 = y0 - y2' + ω·(y1' - y2'), x2 = y0 - y1' - ω·(y1' - y2')
-ENTRY Fullint64NttR3DitWIN_neon
-    R3_SETUP
-8:  ldr q0, [x0]
+ENTRY Fullint64NttR3PfaDifWIN_neon
+    R3P_SETUP
+    cbz x7, 2f
+1:  R3P_DIF v16, v19, v22, v25
+    R3P_DIF v17, v20, v23, v26
+    R3P_DIF v18, v21, v24, v27
+    subs x7, x7, #1
+    b.ne 1b
+2:  cbz x8, 3f
+    R3P_DIF v16, v19, v22, v25
+    cmp x8, #1
+    b.eq 3f
+    R3P_DIF v17, v20, v23, v26
+3:  ret
+END Fullint64NttR3PfaDifWIN_neon
+
+// y1' = Y1·t1, y2' = Y2·t2 (the inverse factors), u = ρ·(y1' - y2');
+// x0 = y0 + y1' + y2', x1 = y0 - y2' + u, x2 = y0 - y1' - u
+.macro R3P_DIT t1, t1q, t2, t2q
+    ldr q0, [x0]
     ldr q1, [x4]
     ldr q2, [x5]
-    mul v19.4s, v22.4s, v29.4s
-    MULW v3, v1, v22, v19, v16, v17, v18    // y1'
-    mul v19.4s, v21.4s, v29.4s
-    MULW v7, v2, v21, v19, v16, v17, v18    // y2'
-    sub v4.4s, v3.4s, v7.4s
+    MULS v3, v1, \t1, \t1q, v4, v5          // y1'
+    MULS v6, v2, \t2, \t2q, v4, v5          // y2'
+    sub v4.4s, v3.4s, v6.4s
     add v4.4s, v4.4s, v30.4s
-    MULW v20, v4, v28, v27, v16, v17, v18   // u = ω·(y1' - y2')
+    MULS v7, v4, v28, v29, v1, v2           // u
     add v5.4s, v0.4s, v3.4s                 // x0
-    RED v5, v16
-    add v5.4s, v5.4s, v7.4s
-    RED v5, v16
-    sub v4.4s, v0.4s, v7.4s                 // x1
+    RED v5, v1
+    add v5.4s, v5.4s, v6.4s
+    RED v5, v1
+    sub v4.4s, v0.4s, v6.4s                 // x1
     add v4.4s, v4.4s, v30.4s
-    RED v4, v16
-    add v4.4s, v4.4s, v20.4s
-    RED v4, v16
+    RED v4, v1
+    add v4.4s, v4.4s, v7.4s
+    RED v4, v1
     sub v6.4s, v0.4s, v3.4s                 // x2
     add v6.4s, v6.4s, v30.4s
-    RED v6, v16
-    sub v6.4s, v6.4s, v20.4s
+    RED v6, v1
+    sub v6.4s, v6.4s, v7.4s
     add v6.4s, v6.4s, v30.4s
-    RED v6, v16
+    RED v6, v1
     str q5, [x0], #16
     str q4, [x4], #16
     str q6, [x5], #16
-    R3_STEP
-    subs x1, x1, #4
-    b.ne 8b
-    ret
-END Fullint64NttR3DitWIN_neon
+.endm
+
+ENTRY Fullint64NttR3PfaDitWIN_neon
+    R3P_SETUP
+    cbz x7, 2f
+1:  R3P_DIT v16, v19, v22, v25
+    R3P_DIT v17, v20, v23, v26
+    R3P_DIT v18, v21, v24, v27
+    subs x7, x7, #1
+    b.ne 1b
+2:  cbz x8, 3f
+    R3P_DIT v16, v19, v22, v25
+    cmp x8, #1
+    b.eq 3f
+    R3P_DIT v17, v20, v23, v26
+3:  ret
+END Fullint64NttR3PfaDitWIN_neon
 
 // -----------------------------------------------------------------------------
 // void Fullint64NttLoadWIN_neon(const uint64* a, int64 la, uint32* x, int64 L, uint32 p)

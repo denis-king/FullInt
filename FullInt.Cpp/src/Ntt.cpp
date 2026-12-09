@@ -5,8 +5,9 @@
 // 219·2^22 + 1, 880803841 = 105·2^23 + 1): forward transforms, pointwise products, the inverse
 // transform, times L^-1; every term is below (L/2)·2^64 <= 2^85 < p1·p2·p3 (2^89.3), so
 // Garner's CRT gives it exactly and the carries put the words together. L <= 2^22 digits.
-// A length 3·2^k: a radix-3 level on top (R3Dif / R3Dit, twiddles made on the way), then
-// three transforms of 2^k.
+// A length 3·2^k: a radix-3 level on top (R3Dif / R3Dit, twiddles made on the way; AArch64:
+// R3PfaDif / R3PfaDit, the prime-factor map - 3 and 2^k coprime, no twiddles), then three
+// transforms of 2^k.
 // Transforms: radix-2 levels two at a time, depth-first above Block values; the last three
 // levels inside the registers. Twiddles in Montgomery form, W[h + j] = w_2h^j·2^32 mod p for
 // every level h, with Wq = W·p^-1 mod 2^32; the inverse transform has its own tables.
@@ -54,6 +55,15 @@ bool Available() { return true; }
 #define NTT_CRT Fullint64NttCrtWIN_portable
 #endif
 #endif
+
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+#define R3DIF_NAME R3PfaDif
+#define R3DIT_NAME R3PfaDit
+#else
+#define R3DIF_NAME R3Dif
+#define R3DIT_NAME R3Dit
+#endif
+#define NTT_VX(name) NTT_V(name)   // (the name macro expanded first)
 
 constexpr size_t Block = size_t(1) << 12;
 constexpr uint32_t Primes[3] = { 943718401u, 918552577u, 880803841u };
@@ -292,6 +302,9 @@ size_t Length(size_t n)
 // the radix-3 level's constants for N = 3M (NttAvx2.asm): w = w_N (inverse: w^-1), ω = w^M;
 // nine vectors: w^0..7, w^0,2,..,14, w^8 and its q, w^16 and its q, ω and its q, p^-1
 // (Montgomery form: ·2^32 mod p; q = ·p^-1 mod 2^32)
+// AArch64 (NttNeon.s's R3Pfa kernels): the prime-factor map, no twiddles between the levels -
+// ω = w^M (a cube root of unity), fourteen vectors: ω^(c mod 3) for c = 4i .. 4i + 3 of the
+// phases i = 0, 1, 2 and their q, ω^(2c mod 3) and their q, ρ = ω^M and its q (Shoup's form)
 struct R3Constants
 {
     alignas(32) uint32_t c[72];
@@ -300,6 +313,29 @@ struct R3Constants
         uint64_t p = t.p, r = (uint64_t(1) << 32) % p;
         uint64_t w = PowMod(Generators[k], (p - 1) / n, p);
         if (inverse) w = PowMod(w, p - 2, p);
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+        (void)r;
+        size_t M = n / 3;
+        uint64_t cube = PowMod(w, M, p), pw[3] = { 1, cube, cube * cube % p };
+        auto put = [&](int vec, int lane, uint64_t v) {
+            c[4 * vec + lane] = (uint32_t)v;
+            c[4 * (vec + 3) + lane] = (uint32_t)((v << 32) / p);
+        };
+        for (int ph = 0; ph < 3; ph++)
+            for (int l = 0; l < 4; l++)
+            {
+                size_t col = 4 * ph + l;
+                put(ph, l, pw[col % 3]);
+                put(6 + ph, l, pw[2 * col % 3]);
+            }
+        uint64_t rho = pw[M % 3];
+        for (int l = 0; l < 4; l++)
+        {
+            c[48 + l] = (uint32_t)rho;
+            c[52 + l] = (uint32_t)((rho << 32) / p);
+        }
+        return;
+#endif
         auto mont = [&](uint64_t v) { return (uint32_t)(v * r % p); };
         uint64_t wj = 1, w2 = w * w % p, w2j = 1;
         for (int j = 0; j < 8; j++)
@@ -328,7 +364,7 @@ void Forward3(uint32_t* x, size_t M, const R3Constants* k, const Tables& t)
         Forward(x, M, t.W.data(), t.Wq.data(), t.p);
         return;
     }
-    NTT_V(R3Dif)(x, (int64_t)M, k->c, t.p);
+    NTT_VX(R3DIF_NAME)(x, (int64_t)M, k->c, t.p);
     for (int i = 0; i < 3; i++) Forward(x + i * M, M, t.W.data(), t.Wq.data(), t.p);
 }
 
@@ -340,7 +376,7 @@ void Inverse3(uint32_t* x, size_t M, const R3Constants* k, const Tables& t)
         return;
     }
     for (int i = 0; i < 3; i++) Inverse(x + i * M, M, t.IW.data(), t.IWq.data(), t.p);
-    NTT_V(R3Dit)(x, (int64_t)M, k->c, t.p);
+    NTT_VX(R3DIT_NAME)(x, (int64_t)M, k->c, t.p);
 }
 
 // the cyclic convolution of a and b in L 32-bit digits (L = 2^k or 3·2^k, at least the digits
