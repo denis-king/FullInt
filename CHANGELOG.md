@@ -218,6 +218,12 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   (0.7n and two of 0.3n) cost 1.05-1.65 of the whole there on N1, X1 and Zen 3 (x86 1.0-2.3).
   The high half's old rule (only where the full product sat on a cheap NTT, N1 only) gone.
   Neoverse-N1 a / b 3072-6144 words 3-5% less; X1, x64 within noise.
+- **Changed - Newton division's blocks share their factors' transforms** (C++ and .NET): from two
+  full quotient blocks (ShareFrom; `share` in both tuners) B''s transform for the cyclic q̂·B' and
+  I's for q̂ = X·I (where the plain transform is filled to 5/6) are made once, as a prepared
+  divisor's - each later block's products a forward transform fewer. 2N / N against GMP:
+  Neoverse-N1 a / b 1024-65536 words 0.91-0.59 -> 0.86-0.56 (4-7% less), a % b 7-10% less;
+  Cortex-X1 a / b 1-3%, a % b 3-8%; Zen 3 a % b 2-4% from 16384, a / b within noise.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

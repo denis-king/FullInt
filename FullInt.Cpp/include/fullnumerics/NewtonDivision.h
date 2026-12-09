@@ -99,6 +99,10 @@ struct NewtonDivision
     static inline int WrapLowPercent = 0;
 #endif
 
+    // From this many full quotient blocks the transforms of the factors they share (B' for the
+    // cyclic q̂·B', I's top words for q̂ = X·I) are made once (0: never).
+    static inline int ShareFrom = 2;
+
     // Reciprocals of at most this many words are one division (at least 2).
     static inline int InverseBase = 64;
 

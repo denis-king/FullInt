@@ -293,6 +293,27 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
         }
         CSpan bm = bf.empty() ? bn : CSpan(bf);
         Words xm(mw), tm(mw), xv(wrap ? mw + kw : 0), tlw(kw);
+        // two full blocks or more: the transforms of the factors every block shares made once (as
+        // a prepared divisor's) - B' (folded) for the cyclic q̂·B' on the NTT (the same length
+        // there), I's top s words for q̂ = X·I where the plain transform is filled to 5/6 (where
+        // not, the product's own truncated transform or wrap would cost less): each such product
+        // a forward transform fewer from the second block on
+        Karatsuba::NttImage ownB, ownI;
+        size_t fullBlocks = (qn - t) / s + (t == s ? 1 : 0);
+        if (!prepared && ShareFrom > 0 && fullBlocks >= (size_t)ShareFrom)
+        {
+            if (wrap && 8 * s >= n && mw >= cyclicFrom && Karatsuba::NttCyclicLength(mw) == mw)
+            {
+                ownB = Karatsuba::NttPrepare(bm, mw, true);
+                if (ownB.L) bImage = &ownB;
+            }
+            size_t L = Karatsuba::NttCyclicLength(2 * s);   // the full product's transform: 2·(2s) digits
+            if (L && s >= (size_t)Karatsuba::NttThreshold / 2 && 6 * (2 * s) >= 5 * L)
+            {
+                ownI = Karatsuba::NttPrepare(CSpan(*inv).subspan(1, s), 2 * s, false);
+                if (ownI.L) iImage = &ownI;
+            }
+        }
         for (size_t pos = n; pos < at.size(); pos += t, t = s)
         {
             // X = [R, next t words]

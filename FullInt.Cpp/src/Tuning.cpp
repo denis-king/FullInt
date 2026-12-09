@@ -62,6 +62,7 @@ const Tuning::Setting settings[] = {
     { "cyclicfull", &NewtonDivision::CyclicFullFrom, 0, Never, "Newton: the reciprocal's D·Ih cyclic below cyclic, from this many words, where it fills the transform to 7/8 (0: never)" },
     { "highhalvesbelow", &NewtonDivision::HighHalvesBelow, 0, Never, "Newton (ARM64): a block's quotient estimate and the reciprocal's Ih·e by MultiplyHigh below this many words (0: never)" },
     { "wraplow", &NewtonDivision::WrapLowPercent, 0, 50, "Newton: a block's product on a cyclic length below n when the low part is at most this percent of n (0: never)" },
+    { "share", &NewtonDivision::ShareFrom, 0, Never, "Newton: from this many full quotient blocks the shared factors' transforms made once (0: never)" },
     { "longsplit", &NewtonDivision::LongSplit, 1, 4, "Newton: a long quotient's blocks of n / longsplit words" },
     { "inversebase", &NewtonDivision::InverseBase, 2, Never, "Newton reciprocals of at most this many words are one division" },
     { "split", &NewtonDivision::Split, 0, 3, "Newton quotient blocks per divisor length (0: automatic)" },

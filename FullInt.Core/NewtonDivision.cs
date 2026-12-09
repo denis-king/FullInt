@@ -100,6 +100,14 @@ namespace FullNumerics
         public static int SplitFrom { get; set; } = 0;
 
         /// <summary>
+        /// From this many full quotient blocks the transforms of the factors they share (B' for the
+        /// cyclic q̂·B', I's top words for q̂ = X·I where the plain transform is filled to 5/6)
+        /// are made once, as a prepared divisor's (0: never). C++ Neoverse-N1 2N / N: a / b 4-7%
+        /// less, a % b 7-10%.
+        /// </summary>
+        public static int ShareFrom { get; set; } = 2;
+
+        /// <summary>
         /// The core.Div contract: a and b without leading zero words, a.Length &gt;= b.Length;
         /// q: a.Length - b.Length + 1 words, r: b.Length + 2 words (the value right-aligned).
         /// </summary>
@@ -251,6 +259,16 @@ namespace FullNumerics
                 var tm = new ulong[mw];
                 var xv = new ulong[wrap ? mw + CrtWords : 0];
                 var tl3 = new ulong[CrtWords];
+                // two full blocks or more: the transforms of the factors every block shares made once
+                int fullBlocks = (qn - t) / s + (t == s ? 1 : 0);
+                if (prepared == null && ShareFrom > 0 && fullBlocks >= ShareFrom)
+                {
+                    if (wrap && 8 * s >= n && mw >= cyclicFrom && Karatsuba.NttCyclicLength(core, mw) == mw)
+                        bImage = NttOps.Prepare(bn, mw, true);
+                    int lw = Karatsuba.NttCyclicLength(core, 2 * s);   // the full product's transform: 2·(2s) digits
+                    if (lw != 0 && s >= Karatsuba.NttThreshold / 2 && 6 * (2 * s) >= 5 * lw)
+                        iImage = NttOps.Prepare(inv.AsSpan(1, s), 2 * s, false);
+                }
                 for (int pos = n; pos < at.Length; pos += t, t = s)
                 {
                     // X = [R, next t words]

@@ -81,7 +81,7 @@ kara = 64
 | `bz`, `bzquotient`, `bzsplit` | Burnikel–Ziegler: the leaf size; `a / b` by its quotient; the quotient's split |
 | `newton`, `newtonlong`, `cyclic` | Newton division; the same for a long quotient; the products modulo β^m - 1 |
 | `inversebase`, `split`, `splitfrom` | inside Newton (not tuned: kept at their defaults) |
-| `cyclicfull`, `highhalvesbelow`, `wraplow`, `longsplit` | (C++) inside Newton: the reciprocal's D·Ih cyclic from this many words; the high halves by MultiplyHigh below this many; a block's product on a cyclic length below n when the low part is at most this percent; a long quotient's blocks of n / `longsplit` words (not tuned) |
+| `cyclicfull`, `highhalvesbelow`, `wraplow`, `longsplit`, `share` | (C++; `share` .NET too) inside Newton: the reciprocal's D·Ih cyclic from this many words; the high halves by MultiplyHigh below this many; a block's product on a cyclic length below n when the low part is at most this percent; a long quotient's blocks of n / `longsplit` words; from this many full blocks the shared factors' transforms made once (not tuned) |
 | `tostring`, `prepared`, `fraction` | ToString: the kernel below; division by prepared powers; the fraction-method leaves |
 | `parse` | Parse: the kernel below this many digits |
 | `shortwords` | .NET only: ToString in C# up to this many words, no native call (0 on x64 / x86 / ARMv7) |
