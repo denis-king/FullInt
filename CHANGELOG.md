@@ -212,6 +212,12 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   `sqrtoom4`, `mulhifull`, `cyclicfull`, `highhalvesbelow`, `wraplow`, `longsplit`; `fullint_tune`
   measures the balanced products' and the squares' NTT rules and the wrap where they are on
   (ARM64) - the truncated transform's between the powers of two, the wrap at 1.125·2^a.
+- **Changed - the short products on the NTT:** MultiplyLow and MultiplyHigh from where the NTT
+  starts are the full product (MulLoFullFrom, MulHiFullFrom: narrow ARM64 and x64 with AVX2 1024
+  words, wide ARM64 2048, x86 with AVX2 256; .NET MultiplyLow alike) - the short one's pieces
+  (0.7n and two of 0.3n) cost 1.05-1.65 of the whole there on N1, X1 and Zen 3 (x86 1.0-2.3).
+  The high half's old rule (only where the full product sat on a cheap NTT, N1 only) gone.
+  Neoverse-N1 a / b 3072-6144 words 3-5% less; X1, x64 within noise.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

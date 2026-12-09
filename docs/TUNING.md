@@ -77,7 +77,7 @@ kara = 64
 | `sqr` | a Karatsuba square level from this many words (below: the square kernel) |
 | `sqrtoom3`, `sqrtoom4` | (C++) squares' own Toom-3 / Toom-4 from this many words (0: the products'; not tuned) |
 | `mullo` | the short (low half) product splits from this many words |
-| `mulhifull` | (C++) MultiplyHigh by the full product from this many words where that sits on a cheap NTT (0: never; not tuned) |
+| `mullofull`, `mulhifull` | MultiplyLow / MultiplyHigh (C++ only) by the full product from this many words (0: never; not tuned) |
 | `bz`, `bzquotient`, `bzsplit` | Burnikel–Ziegler: the leaf size; `a / b` by its quotient; the quotient's split |
 | `newton`, `newtonlong`, `cyclic` | Newton division; the same for a long quotient; the products modulo β^m - 1 |
 | `inversebase`, `split`, `splitfrom` | inside Newton (not tuned: kept at their defaults) |

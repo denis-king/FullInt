@@ -307,6 +307,20 @@ struct Karatsuba
 #else
     static inline int MulLoThreshold = 96;
 #endif
+    // From this many words the short products (low and high halves) are the full product (0:
+    // never): on the NTT the short one's pieces (0.7n and two of 0.3n) cost more than the whole.
+    // Of the full product's time, low / high: Neoverse-N1 864 words 0.94 / 0.94, 1024-16384
+    // 1.07-1.56 / 1.04-1.36; Cortex-X1 1728 0.95 / -, 2048-16384 1.08-1.52 / 1.04-1.37; Zen 3
+    // 864 0.87 / 0.90, 1024-16384 1.11-1.65 / 1.0-1.9; x86 (Zen 3) 256-16384 1.0-2.3.
+#if FULLINT_ARM64
+    static inline int MulLoFullFrom = Cpu::ArmNarrow() ? 1024 : 2048;
+#elif FULLINT_X64
+    static inline int MulLoFullFrom = (Cpu::Detect() & Cpu::Avx2) ? 1024 : 0;   // (without AVX2 no NTT)
+#elif FULLINT_X86
+    static inline int MulLoFullFrom = (Cpu::Detect() & Cpu::Avx2) ? 256 : 0;   // (the NTT from 256)
+#else
+    static inline int MulLoFullFrom = 0;
+#endif
 
     // r ≈ ⌊a·b / β^n⌋ for a and b of n = r.size() words (the high half; Mulders again: the top
     // k words multiplied in full, the cross terms high and short): below the true value by at
@@ -317,11 +331,16 @@ struct Karatsuba
     // l 20-30% about the same; 40-50% slower than the full product)
     static inline int MulHiThreshold = 32;
     static inline int MulHiPercent = 25;   // l = n - k, in percent of n (at most half)
-    // From this many words the full product where it sits on a cheap NTT (MulHiFull; 0: never).
-    // Neoverse-N1, the short product of the full one's time: 2049, 4097, 4873, 8193 words (the
-    // wrap) 1.09-1.49, 3445 / 6889 (a power of two filled to 0.84) 1.18 / 1.28; elsewhere 0.87-0.96
+    // From this many words the full product (MulHiFull; 0: never). Neoverse-N1 (2026-12-04), the
+    // short product of the full one's time: 2049, 4097, 4873, 8193 words (the wrap) 1.09-1.49,
+    // 3445 / 6889 (a power of two filled to 0.84) 1.18 / 1.28, elsewhere 0.87-0.96 - so only on
+    // those; with the NTT a third cheaper everywhere from where the NTT starts (MulLoFullFrom).
 #if FULLINT_ARM64
-    static inline int MulHiFullFrom = Cpu::ArmNarrow() ? 2048 : 0;
+    static inline int MulHiFullFrom = Cpu::ArmNarrow() ? 1024 : 2048;
+#elif FULLINT_X64
+    static inline int MulHiFullFrom = (Cpu::Detect() & Cpu::Avx2) ? 1024 : 0;
+#elif FULLINT_X86
+    static inline int MulHiFullFrom = (Cpu::Detect() & Cpu::Avx2) ? 256 : 0;
 #else
     static inline int MulHiFullFrom = 0;
 #endif

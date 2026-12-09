@@ -8,7 +8,6 @@
 #include <fullnumerics/Karatsuba.h>
 
 #include <algorithm>
-#include <bit>
 #include <cstring>
 #include <vector>
 
@@ -36,16 +35,17 @@ void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r)
     b = Low(b, n);
     if (a.empty() || b.empty()) { std::memset(r.data(), 0, r.size_bytes()); return; }
     size_t la = a.size(), lb = b.size();
-    if (std::min(la, lb) < (size_t)MulLoThreshold || n < 8)
+    bool whole = MulLoFullFrom > 0 && n >= (size_t)MulLoFullFrom;   // on the NTT the whole costs less
+    if (std::min(la, lb) < (size_t)MulLoThreshold || n < 8 || whole)
     {
 #if FULLINT_X86_FAMILY
-        if (Cpu::Has(Cpu::Bmi2 | Cpu::Adx) && n <= la + lb)   // MulLoAdx.asm (x86: in 32-bit digits)
+        if (!whole && Cpu::Has(Cpu::Bmi2 | Cpu::Adx) && n <= la + lb)   // MulLoAdx.asm (x86: in 32-bit digits)
         {
             Fullint64MulLoWIN_adx(a.data(), b.data(), r.data(), (int)la, (int)lb, (int)n);
             return;
         }
 #elif FULLINT_ARM64 || FULLINT_ARM32
-        if (n <= la + lb)   // AArch64 Sqr.s; ARMv7 (portable C++ or arm32 asm)
+        if (!whole && n <= la + lb)   // AArch64 Sqr.s; ARMv7 (portable C++ or arm32 asm)
         {
             Fullint64MulLoWIN(a.data(), b.data(), r.data(), (int)la, (int)lb, (int)n);
             return;
@@ -98,17 +98,11 @@ void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r)
 //   below β^n); A0·B0 below β^(2l) <= β^n. Each level drops under 6 units of β^n: the error
 //   E(n) <= 6 + 2·E(l), E = 0 for the full product below MulHiThreshold words.
 // the high half of n x n words by the full product: below MulHiThreshold, and from MulHiFullFrom
-// where the full product sits on a cheap NTT - the wrap (2n at most a quarter above a power of
-// two) or a power-of-two transform filled to 4/5 (the short product's pieces land on worse ones)
+// (on the NTT the short product's pieces cost more than the whole)
 bool Karatsuba::MulHiFull(size_t n)
 {
     if (n < (size_t)MulHiThreshold || n < 8) return true;
-    if (MulHiFullFrom <= 0 || n < (size_t)MulHiFullFrom) return false;
-    size_t N = 2 * n, c = NttCyclicLength(N);
-    if (c == 0) return false;
-    size_t p = std::bit_floor(N - 1);
-    if (NttWrapFrom > 0 && p >= (size_t)NttWrapFrom && 4 * N <= 5 * p) return true;
-    return (c & (c - 1)) == 0 && 5 * N >= 4 * c;
+    return MulHiFullFrom > 0 && n >= (size_t)MulHiFullFrom;
 }
 
 void Karatsuba::MultiplyHigh(CSpan a, CSpan b, Span r)

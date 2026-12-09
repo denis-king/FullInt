@@ -14,6 +14,17 @@ namespace FullNumerics
             System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? 24 : 96;
 
         /// <summary>
+        /// From this many words (with the NTT kernels) <see cref="MultiplyLow"/> is the full
+        /// product (0: never): on the NTT the short product's pieces (0.7n and two of 0.3n) cost
+        /// more than the whole. C++, of the full product's time: Zen 3 x64 1024-16384 words
+        /// 1.11-1.65 (864: 0.87), x86 256-16384 1.0-2.1; Neoverse-N1 1024-16384 1.07-1.56; the
+        /// NTT's threshold rounded up to a power of two here.
+        /// </summary>
+        public static int MulLoFullFrom { get; set; } = Environment.Is64BitProcess ? (ArmCpu.Wide ? 4096 : 1024)
+            : System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm ? 0
+            : 256;
+
+        /// <summary>
         /// r = a·b mod β^n, n = r.Length (the low half of the product). Mulders' recursion:
         ///   low_n(a·b) = low_n(a0·b0) + β^k·(low_l(a1·b0) + low_l(a0·b1)),  k = 0.7n, l = n - k
         ///   (a0, b0: the low k words, a1, b1: the next l words; the words above n do not matter)
@@ -26,6 +37,15 @@ namespace FullNumerics
             b = Low(b, n);
             if (a.Length == 0 || b.Length == 0) { r.Clear(); return; }
             int la = a.Length, lb = b.Length;
+            if (MulLoFullFrom > 0 && n >= MulLoFullFrom && NativeNtt(core))   // on the NTT the whole costs less
+            {
+                var whole = new ulong[la + lb];
+                Multiply(core, a, b, whole);
+                r.Clear();
+                int ww = Math.Min(n, whole.Length);
+                whole.AsSpan(whole.Length - ww).CopyTo(r.Slice(n - ww));
+                return;
+            }
             if (Math.Min(la, lb) < MulLoThreshold || n < 8)
             {
                 if (n <= la + lb) { core.MultLow(a, b, r); return; }

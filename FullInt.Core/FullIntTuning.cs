@@ -102,6 +102,7 @@ namespace FullNumerics
             new("fft", () => Karatsuba.FftThreshold, v => Karatsuba.FftThreshold = v, 8, Never, "the FFT product from this many words"),
             new("sqr", () => Karatsuba.SqrThreshold, v => Karatsuba.SqrThreshold = v, 4, Never, "a Karatsuba square level from this many words (below: the square kernel)"),
             new("mullo", () => Karatsuba.MulLoThreshold, v => Karatsuba.MulLoThreshold = v, 4, Never, "the short (low half) product splits from this many words"),
+            new("mullofull", () => Karatsuba.MulLoFullFrom, v => Karatsuba.MulLoFullFrom = v, 0, Never, "the short (low half) product is the full one from this many words, with the NTT kernels (0: never)"),
             new("bz", () => BurnikelZiegler.Threshold, v => BurnikelZiegler.Threshold = v, 2, Never, "Burnikel-Ziegler blocks below this many words go to the kernel division"),
             new("bzquotient", () => BurnikelZiegler.QuotientFrom, v => BurnikelZiegler.QuotientFrom = v, 4, Never, "a / b by the Burnikel-Ziegler quotient from this many divisor words"),
             new("bzsplit", () => BurnikelZiegler.QuotientSplitFrom, v => BurnikelZiegler.QuotientSplitFrom = v, 2, Never, "the Burnikel-Ziegler quotient splits from this many quotient words"),
