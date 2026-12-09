@@ -247,6 +247,37 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
     bool fftNamed = std::find(options.Only.begin(), options.Only.end(), "fft") != options.Only.end();
     if (ntt) tasks.insert(tasks.begin() + 5, Task{ "ntt", mul, nullptr });
     else if (fftNamed) tasks.insert(tasks.begin() + 5, Task{ "fft", mul, nullptr });
+    // the balanced products' and the squares' own NTT rules (ARM64: nttbalanced > 0), after the
+    // NTT's threshold; the wrap on products just above a power of two (n x n, 2n = 1.125·m)
+    if (ntt && Karatsuba::NttBalancedFrom > 0)
+    {
+        auto at = std::find_if(tasks.begin(), tasks.end(), [](const Task& t) { return std::string_view(t.name) == "ntt"; }) + 1;
+        // the truncated transform between the powers of two (at a candidate itself 2^a fills it)
+        auto between = [](const std::vector<int>& c) {
+            std::vector<int> s;
+            for (int x : c) s.push_back(x * 19 / 16);
+            s.push_back(c.back() * 19 / 8);
+            return s;
+        };
+        std::vector<Task> rules = {
+            Task{ "ntttftworth", mul, between },
+            Task{ "nttbalanced", mul, nullptr },
+        };
+        if (Karatsuba::SqrNttFrom > 0)
+        {
+            rules.push_back(Task{ "sqrntt", sqr, nullptr });
+            if (Karatsuba::SqrNttTftFrom > 0) rules.push_back(Task{ "sqrntttft", sqr, between });
+            rules.push_back(Task{ "sqrnttbalanced", sqr, nullptr });
+        }
+        if (Karatsuba::NttWrapFrom > 0)
+            rules.push_back(Task{ "nttwrap", mul, [](const std::vector<int>& c) {
+                                      std::vector<int> s;
+                                      for (int m : c) s.push_back(m * 9 / 16);   // the product 1.125·m words
+                                      s.push_back(c.back() * 9 / 8);
+                                      return s;
+                                  } });
+        tasks.insert(at, rules.begin(), rules.end());
+    }
     // Newton after Burnikel-Ziegler (it falls back to it), before the decimal conversions (they
     // divide); the cyclic products only inside Newton's sizes
     auto at = std::find_if(tasks.begin(), tasks.end(), [](const Task& t) { return std::string_view(t.name) == "tostring"; });

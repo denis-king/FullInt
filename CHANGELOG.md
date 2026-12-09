@@ -207,6 +207,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   1.01 -> 0.77; squares 912 1.07 -> 1.01, 1280 1.02 -> 0.87, 1520 1.03 -> 0.81. X1: products
   1824 1.09 -> 1.00, 2176 1.09 -> 0.86, 3648 1.07 -> 0.84, 4352 1.02 -> 0.87; squares 2176 1.11
   -> 0.83, 3648 1.22 -> 0.95, 4352 1.13 -> 0.95; ToString 4096 0.97 -> 0.91.
+- **Added - the newer C++ thresholds in the tuning profile** (docs/TUNING.md): `ntttftworth`,
+  `sqrntt`, `sqrntttft`, `sqrnttbalanced`, `nttwrap`, `ntttft`, `ntttftblocks`, `sqrtoom3`,
+  `sqrtoom4`, `mulhifull`, `cyclicfull`, `highhalvesbelow`, `wraplow`, `longsplit`; `fullint_tune`
+  measures the balanced products' and the squares' NTT rules and the wrap where they are on
+  (ARM64) - the truncated transform's between the powers of two, the wrap at 1.125·2^a.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

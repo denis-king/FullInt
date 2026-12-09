@@ -69,12 +69,19 @@ kara = 64
 | `kara`, `toom3`, `toom4`, `toom6` | the multiplication algorithm from this many words of the shorter operand |
 | `toom8` | (C++) Toom-8 from this many words (narrow ARM64 cores; elsewhere off) |
 | `ntt`, `fft` | the number-theoretic transform / Schönhage–Strassen from this many words |
-| `nttbalanced` | (C++) balanced products: the transform from `ntt` only when it is a power of two the product fills to 5/6, from this many words always (0: the rule of the others, from half of `ntt` when filled to 0.9) |
+| `nttbalanced` | (C++) balanced products: the transform from `ntt` only when the product fills it to 5/6 (2^a, 3·2^a, the truncated one from `ntttftworth`), from this many words always (0: the rule of the others, from half of `ntt` when filled to 0.9) |
+| `ntttftworth` | (C++, with `nttbalanced`) a balanced product below `nttbalanced`: the truncated transform's length counts from this many words |
+| `sqrntt`, `sqrntttft`, `sqrnttbalanced` | (C++, with `nttbalanced`) squares' own rule: the NTT on a transform filled to 5/6 from `sqrntt` (0: as the products), the truncated transform counting from `sqrntttft` (0: never), always from `sqrnttbalanced` |
+| `nttwrap` | (C++, ARM64) a balanced product just above a power of two m words (from this many): the cyclic product on m and the low part (0: off) |
+| `ntttft`, `ntttftblocks` | (C++, ARM64) the truncated transform from this many digits of product (0: off); its blocks, 8 or 16 (not tuned) |
 | `sqr` | a Karatsuba square level from this many words (below: the square kernel) |
+| `sqrtoom3`, `sqrtoom4` | (C++) squares' own Toom-3 / Toom-4 from this many words (0: the products'; not tuned) |
 | `mullo` | the short (low half) product splits from this many words |
+| `mulhifull` | (C++) MultiplyHigh by the full product from this many words where that sits on a cheap NTT (0: never; not tuned) |
 | `bz`, `bzquotient`, `bzsplit` | Burnikel–Ziegler: the leaf size; `a / b` by its quotient; the quotient's split |
 | `newton`, `newtonlong`, `cyclic` | Newton division; the same for a long quotient; the products modulo β^m - 1 |
 | `inversebase`, `split`, `splitfrom` | inside Newton (not tuned: kept at their defaults) |
+| `cyclicfull`, `highhalvesbelow`, `wraplow`, `longsplit` | (C++) inside Newton: the reciprocal's D·Ih cyclic from this many words; the high halves by MultiplyHigh below this many; a block's product on a cyclic length below n when the low part is at most this percent; a long quotient's blocks of n / `longsplit` words (not tuned) |
 | `tostring`, `prepared`, `fraction` | ToString: the kernel below; division by prepared powers; the fraction-method leaves |
 | `parse` | Parse: the kernel below this many digits |
 | `shortwords` | .NET only: ToString in C# up to this many words, no native call (0 on x64 / x86 / ARMv7) |
