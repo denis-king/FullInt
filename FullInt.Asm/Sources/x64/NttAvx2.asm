@@ -25,9 +25,10 @@ CODE_SECTION
 ;    void Fullint64NttDif3WIN_avx2(uint32* x, int64 L, const uint32* W, const uint32* Wq, uint32 p)
 ;    void Fullint64NttDit1WIN_avx2 / Dit2 (as Dif1 / Dif2, inverse tables; Dit2: levels h/2, h)
 ;    void Fullint64NttDit3WIN_avx2 (as Dif3, inverse tables)
-;    void Fullint64NttR3DifWIN_avx2(uint32* x, int64 M, const uint32* k, uint32 p)
-;    void Fullint64NttR3DitWIN_avx2(uint32* x, int64 M, const uint32* k, uint32 p)
-;         the radix-3 level of a transform of N = 3M values (M a multiple of 8), see below
+;    void Fullint64NttR3PfaDifWIN_avx2(uint32* x, int64 M, const uint32* k, uint32 p)
+;    void Fullint64NttR3PfaDitWIN_avx2(uint32* x, int64 M, const uint32* k, uint32 p)
+;         the radix-3 level of a transform of N = 3M values (M a multiple of 8) as the
+;         prime-factor map, see below
 ;    void Fullint64NttPointWIN_avx2(uint32* x, const uint32* y, int64 n, uint32 p, uint32 pinv)
 ;         x = x·y·2^-32 (n a multiple of 8)
 ;    void Fullint64NttScaleWIN_avx2(uint32* x, int64 n, uint32 p, uint32 c, uint32 cq)
@@ -661,45 +662,36 @@ ENTRY Fullint64NttCrtWIN
 
 ; -----------------------------------------------------------------------------
 ; The radix-3 level on top of a transform of N = 3M values (then three of M = 2^k: the lengths
-; 3·2^k fill the gaps between the powers of two). w = w_N, ω = w^M (a cube root of unity,
-; ω² = -1 - ω). Decimation in frequency, for j < M with x0, x1, x2 = x[j], x[j + M], x[j + 2M]:
+; 3·2^k fill the gaps between the powers of two) as the prime-factor map (Good–Thomas): 3 and
+; M coprime, so Z_N = Z_3 x Z_M (n -> (n mod 3, n mod M)) and the cyclic convolution of N is
+; the 2-D one of 3 x M - no twiddles between the levels. For c < M with x0, x1, x2 = x[c],
+; x[c + M], x[c + 2M] (the rows (kM + c) mod 3), ω a cube root of unity, ρ = ω^M:
 ;   y0 = x0 + x1 + x2
-;   y1 = (x0 + ω·x1 + ω²·x2)·w^j   = (x0 - x2 + ω·(x1 - x2))·w^j
-;   y2 = (x0 + ω²·x1 + ω·x2)·w^2j  = (x0 - x1 - ω·(x1 - x2))·w^2j
-; and in time (the inverse, w and ω inverted): y1' = y1·w^j, y2' = y2·w^2j,
-;   x0 = y0 + y1' + y2',  x1 = y0 - y2' + ω·(y1' - y2'),  x2 = y0 - y1' - ω·(y1' - y2')
-; The twiddles w^j, w^2j are made as the loop goes (times w^8, w^16 a pass, kept below p):
-; no tables. k: nine vectors of 8 values (Montgomery form, ·2^32 mod p; q = ·p^-1 mod 2^32):
-;   [0] w^0..7, [1] w^0,2,..,14, [2] w^8, [3] its q, [4] w^16, [5] its q, [6] ω, [7] its q,
-;   [8] p^-1 (all lanes)
-;   rcx x, rdx M, r8 k, r9 p
-%macro R3_SETUP 0
+;   y1 = (x0 + ρ·x1 + ρ²·x2)·ω^c   = (x0 - x2 + ρ·(x1 - x2))·ω^c
+;   y2 = (x0 + ρ²·x1 + ρ·x2)·ω^2c  = (x0 - x1 - ρ·(x1 - x2))·ω^2c
+; and in time (the inverse, ω inverted): y1' = y1·ω^c, y2' = y2·ω^2c,
+;   x0 = y0 + y1' + y2',  x1 = y0 - y2' + ρ·(y1' - y2'),  x2 = y0 - y1' - ρ·(y1' - y2')
+; ω^c, ω^2c have period 3 in c: a vector of 8 columns from c0 has the phase c0 mod 3 (0, 2, 1,
+; 0, ... vector by vector), three vectors each, read from k - no chain of twiddles from step to
+; step (the twiddled level had w^j, w^2j made as the loop went: five products a vector and
+; two more for their q, these three). k: twenty vectors of 8 (Montgomery form, ·2^32 mod p):
+;   [0..2] ω^(c mod 3) of the phases 0, 1, 2, [3..5] their odd lanes (vpsrlq 32), [6..8] their
+;   q (·p^-1 mod 2^32); [9..17] the same for ω^(2c mod 3); [18] ρ, [19] its q (all lanes)
+;   rcx x, rdx M (a multiple of 8), r8 k, r9 p
+%macro R3P_SETUP 0
 	SAVE_XMM
 	vmovd xmm15, r9d
 	vpbroadcastd ymm15, xmm15
 	vpaddd ymm14, ymm15, ymm15
-	vmovdqu ymm13, [r8 + 256]           ; p^-1
-	vmovdqu ymm12, [r8]                 ; w^j
-	vmovdqu ymm11, [r8 + 32]            ; w^2j
 	lea r10, [rcx + rdx*4]              ; x1
 	lea r11, [r10 + rdx*4]              ; x2
-	shl rdx, 2
+	mov r9, rdx
+	shr r9, 3                           ; vectors
 	xor eax, eax
 %endmacro
 
-; the twiddles one pass on: w^j·w^8, w^2j·w^16, reduced below p
-%macro R3_ADVANCE 0
-	MULW ymm3, ymm12, [r8 + 64], [r8 + 64], [r8 + 96], ymm5, ymm6, ymm7
-	vpsubd ymm4, ymm3, ymm15
-	vpminud ymm12, ymm3, ymm4
-	MULW ymm3, ymm11, [r8 + 128], [r8 + 128], [r8 + 160], ymm5, ymm6, ymm7
-	vpsubd ymm4, ymm3, ymm15
-	vpminud ymm11, ymm3, ymm4
-%endmacro
-ENTRY Fullint64NttR3DifWIN_avx2
-	WIN64_ARGS
-	R3_SETUP
-.word:
+; one vector of columns of the phase %1
+%macro R3P_DIF 1
 	vmovdqu ymm0, [rcx + rax]
 	vmovdqu ymm1, [r10 + rax]
 	vmovdqu ymm2, [r11 + rax]
@@ -710,7 +702,7 @@ ENTRY Fullint64NttR3DifWIN_avx2
 	vmovdqu [rcx + rax], ymm3           ; y0
 	vpsubd ymm3, ymm1, ymm2
 	vpaddd ymm3, ymm3, ymm14            ; x1 - x2
-	MULW ymm4, ymm3, [r8 + 192], [r8 + 192], [r8 + 224], ymm5, ymm6, ymm7   ; r = ω·(x1 - x2)
+	MULW ymm4, ymm3, [r8 + 576], [r8 + 576], [r8 + 608], ymm5, ymm6, ymm7   ; r = ρ·(x1 - x2)
 	vpsubd ymm3, ymm0, ymm2
 	vpaddd ymm3, ymm3, ymm14
 	RED ymm3, ymm5
@@ -720,34 +712,19 @@ ENTRY Fullint64NttR3DifWIN_avx2
 	RED ymm0, ymm5
 	vpsubd ymm0, ymm0, ymm4
 	vpaddd ymm0, ymm0, ymm14            ; B = x0 - x1 - r (< 4p)
-	vpmulld ymm8, ymm12, ymm13
-	vpsrlq ymm9, ymm12, 32
-	MULW ymm1, ymm3, ymm12, ymm9, ymm8, ymm5, ymm6, ymm7
-	vmovdqu [r10 + rax], ymm1           ; y1 = A·w^j
-	vpmulld ymm8, ymm11, ymm13
-	vpsrlq ymm9, ymm11, 32
-	MULW ymm2, ymm0, ymm11, ymm9, ymm8, ymm5, ymm6, ymm7
-	vmovdqu [r11 + rax], ymm2           ; y2 = B·w^2j
-	R3_ADVANCE
+	MULW ymm1, ymm3, [r8 + 32*%1], [r8 + 32*(3 + %1)], [r8 + 32*(6 + %1)], ymm5, ymm6, ymm7
+	vmovdqu [r10 + rax], ymm1           ; y1 = A·ω^c
+	MULW ymm2, ymm0, [r8 + 32*(9 + %1)], [r8 + 32*(12 + %1)], [r8 + 32*(15 + %1)], ymm5, ymm6, ymm7
+	vmovdqu [r11 + rax], ymm2           ; y2 = B·ω^2c
 	add rax, 32
-	cmp rax, rdx
-	jb .word
-	vzeroupper
-	RESTORE_XMM
-	WRET
-ENTRY Fullint64NttR3DitWIN_avx2
-	WIN64_ARGS
-	R3_SETUP
-.word:
+%endmacro
+
+%macro R3P_DIT 1
 	vmovdqu ymm0, [rcx + rax]
 	vmovdqu ymm1, [r10 + rax]
 	vmovdqu ymm2, [r11 + rax]
-	vpmulld ymm8, ymm12, ymm13
-	vpsrlq ymm9, ymm12, 32
-	MULW ymm3, ymm1, ymm12, ymm9, ymm8, ymm5, ymm6, ymm7     ; y1' = y1·w^j
-	vpmulld ymm8, ymm11, ymm13
-	vpsrlq ymm9, ymm11, 32
-	MULW ymm4, ymm2, ymm11, ymm9, ymm8, ymm5, ymm6, ymm7     ; y2' = y2·w^2j
+	MULW ymm3, ymm1, [r8 + 32*%1], [r8 + 32*(3 + %1)], [r8 + 32*(6 + %1)], ymm5, ymm6, ymm7          ; y1'
+	MULW ymm4, ymm2, [r8 + 32*(9 + %1)], [r8 + 32*(12 + %1)], [r8 + 32*(15 + %1)], ymm5, ymm6, ymm7  ; y2'
 	vpaddd ymm1, ymm3, ymm4
 	RED ymm1, ymm5
 	vpaddd ymm1, ymm0, ymm1
@@ -755,7 +732,7 @@ ENTRY Fullint64NttR3DitWIN_avx2
 	vmovdqu [rcx + rax], ymm1           ; x0
 	vpsubd ymm1, ymm3, ymm4
 	vpaddd ymm1, ymm1, ymm14
-	MULW ymm2, ymm1, [r8 + 192], [r8 + 192], [r8 + 224], ymm5, ymm6, ymm7   ; r = ω·(y1' - y2')
+	MULW ymm2, ymm1, [r8 + 576], [r8 + 576], [r8 + 608], ymm5, ymm6, ymm7   ; r = ρ·(y1' - y2')
 	vpsubd ymm1, ymm0, ymm4
 	vpaddd ymm1, ymm1, ymm14
 	RED ymm1, ymm5
@@ -769,13 +746,41 @@ ENTRY Fullint64NttR3DitWIN_avx2
 	vpaddd ymm1, ymm1, ymm14
 	RED ymm1, ymm5
 	vmovdqu [r11 + rax], ymm1           ; x2 = y0 - y1' - r
-	R3_ADVANCE
 	add rax, 32
-	cmp rax, rdx
-	jb .word
+%endmacro
+
+; the vectors three at a time (the phases 0, 2, 1), then one or two (0, 2)
+%macro R3P_LOOP 1
+.three:
+	cmp r9, 3
+	jb .tail
+	%1 0
+	%1 2
+	%1 1
+	sub r9, 3
+	jmp .three
+.tail:
+	test r9, r9
+	jz .done
+	%1 0
+	cmp r9, 1
+	je .done
+	%1 2
+.done:
 	vzeroupper
 	RESTORE_XMM
 	WRET
+%endmacro
+
+ENTRY Fullint64NttR3PfaDifWIN_avx2
+	WIN64_ARGS
+	R3P_SETUP
+	R3P_LOOP R3P_DIF
+
+ENTRY Fullint64NttR3PfaDitWIN_avx2
+	WIN64_ARGS
+	R3P_SETUP
+	R3P_LOOP R3P_DIT
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here

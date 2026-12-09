@@ -21,8 +21,8 @@ namespace FullNumerics
     /// convolution term is below (L/2)·2^64 &lt;= 2^85 &lt; p1·p2·p3 (2^89.3), so the Chinese
     /// remainder (Garner) gives it exactly, and the carries put the words together. L &lt;= 2^22
     /// digits: the products up to 2^21 words. A length 3·2^k has a radix-3 level on top
-    /// (R3Dif / R3Dit, their twiddles made on the way; AArch64: R3PfaDif / R3PfaDit, the
-    /// prime-factor map - 3 and 2^k coprime, no twiddles), then three transforms of 2^k.
+    /// (R3PfaDif / R3PfaDit: the prime-factor map - 3 and 2^k coprime, no twiddles; ARMv7:
+    /// R3Dif / R3Dit, their twiddles made on the way), then three transforms of 2^k.
     ///
     /// The transforms are radix-2 levels, two at a time where they can be, depth-first: above
     /// <see cref="Block"/> values a pass of the top two levels and the four quarters on their own,
@@ -451,6 +451,37 @@ namespace FullNumerics
                 return s;
             }
             uint Mont(ulong v) => (uint)(v * r % p);
+            if (!Arm32)
+            {
+                // x64 / x86 (NttAvx2.asm's R3Pfa kernels): the prime-factor map on 8 lanes,
+                // Montgomery form - twenty vectors: ω^(c mod 3) of the phases 0, 1, 2 (c = 8i ..
+                // 8i + 7, i mod 3), their odd lanes (vpsrlq 32), their q; the same for
+                // ω^(2c mod 3); ρ = ω^M and its q
+                int m = n / 3;
+                ulong cube = PowMod(w, (ulong)m, p);
+                ulong[] pw = { 1, cube, cube * cube % p };
+                var s = new uint[160];
+                for (int e = 1; e <= 2; e++)
+                {
+                    for (int ph = 0; ph < 3; ph++)
+                    {
+                        int v = 8 * (9 * (e - 1) + ph);
+                        for (int l = 0; l < 8; l++) s[v + l] = Mont(pw[e * ((ph + l) % 3) % 3]);
+                        for (int l = 0; l < 8; l++)
+                        {
+                            s[v + 24 + l] = l % 2 == 0 ? s[v + l + 1] : 0u;
+                            s[v + 48 + l] = s[v + l] * t.PInv;
+                        }
+                    }
+                }
+                uint rho = Mont(pw[m % 3]);
+                for (int l = 0; l < 8; l++)
+                {
+                    s[144 + l] = rho;
+                    s[152 + l] = rho * t.PInv;
+                }
+                return s;
+            }
             var c = new uint[72];
             ulong wj = 1, w2 = w * w % p, w2j = 1;
             for (int j = 0; j < 8; j++)
@@ -529,8 +560,8 @@ namespace FullNumerics
         private static unsafe void Dit1(uint* x, long L, long h, uint* w, uint* wq, uint p) { if (Arm) NativeArm.Fullint64NttDit1WIN_neon(x, L, h, w, wq, p); else if (Arm32) NativeArm32.Fullint64NttDit1WIN_neon(x, L, h, w, wq, p); else if (X64) Native64.Fullint64NttDit1WIN_avx2(x, L, h, w, wq, p); else Native86.Fullint64NttDit1WIN_avx2(x, L, h, w, wq, p); }
         private static unsafe void Dit2(uint* x, long L, long h, uint* w, uint* wq, uint p) { if (Arm) NativeArm.Fullint64NttDit2WIN_neon(x, L, h, w, wq, p); else if (Arm32) NativeArm32.Fullint64NttDit2WIN_neon(x, L, h, w, wq, p); else if (X64) Native64.Fullint64NttDit2WIN_avx2(x, L, h, w, wq, p); else Native86.Fullint64NttDit2WIN_avx2(x, L, h, w, wq, p); }
         private static unsafe void Dit3(uint* x, long L, uint* w, uint* wq, uint p) { if (Arm) NativeArm.Fullint64NttDit3WIN_neon(x, L, w, wq, p); else if (Arm32) NativeArm32.Fullint64NttDit3WIN_neon(x, L, w, wq, p); else if (X64) Native64.Fullint64NttDit3WIN_avx2(x, L, w, wq, p); else Native86.Fullint64NttDit3WIN_avx2(x, L, w, wq, p); }
-        private static unsafe void R3Dif(uint* x, long M, uint* k, uint p) { if (Arm) NativeArm.Fullint64NttR3PfaDifWIN_neon(x, M, k, p); else if (Arm32) NativeArm32.Fullint64NttR3DifWIN_neon(x, M, k, p); else if (X64) Native64.Fullint64NttR3DifWIN_avx2(x, M, k, p); else Native86.Fullint64NttR3DifWIN_avx2(x, M, k, p); }
-        private static unsafe void R3Dit(uint* x, long M, uint* k, uint p) { if (Arm) NativeArm.Fullint64NttR3PfaDitWIN_neon(x, M, k, p); else if (Arm32) NativeArm32.Fullint64NttR3DitWIN_neon(x, M, k, p); else if (X64) Native64.Fullint64NttR3DitWIN_avx2(x, M, k, p); else Native86.Fullint64NttR3DitWIN_avx2(x, M, k, p); }
+        private static unsafe void R3Dif(uint* x, long M, uint* k, uint p) { if (Arm) NativeArm.Fullint64NttR3PfaDifWIN_neon(x, M, k, p); else if (Arm32) NativeArm32.Fullint64NttR3DifWIN_neon(x, M, k, p); else if (X64) Native64.Fullint64NttR3PfaDifWIN_avx2(x, M, k, p); else Native86.Fullint64NttR3PfaDifWIN_avx2(x, M, k, p); }
+        private static unsafe void R3Dit(uint* x, long M, uint* k, uint p) { if (Arm) NativeArm.Fullint64NttR3PfaDitWIN_neon(x, M, k, p); else if (Arm32) NativeArm32.Fullint64NttR3DitWIN_neon(x, M, k, p); else if (X64) Native64.Fullint64NttR3PfaDitWIN_avx2(x, M, k, p); else Native86.Fullint64NttR3PfaDitWIN_avx2(x, M, k, p); }
         private static unsafe void Point(uint* x, uint* y, long n, uint p, uint pinv) { if (Arm) NativeArm.Fullint64NttPointWIN_neon(x, y, n, p, pinv); else if (Arm32) NativeArm32.Fullint64NttPointWIN_neon(x, y, n, p, pinv); else if (X64) Native64.Fullint64NttPointWIN_avx2(x, y, n, p, pinv); else Native86.Fullint64NttPointWIN_avx2(x, y, n, p, pinv); }
         private static unsafe void Scale(uint* x, long n, uint p, uint c, uint cq) { if (Arm) NativeArm.Fullint64NttScaleWIN_neon(x, n, p, c, cq); else if (Arm32) NativeArm32.Fullint64NttScaleWIN_neon(x, n, p, c, cq); else if (X64) Native64.Fullint64NttScaleWIN_avx2(x, n, p, c, cq); else Native86.Fullint64NttScaleWIN_avx2(x, n, p, c, cq); }
         private static unsafe void Load(ulong* a, long la, uint* x, long L, uint p) { if (Arm) NativeArm.Fullint64NttLoadWIN_neon(a, la, x, L, p); else if (Arm32) NativeArm32.Fullint64NttLoadWIN_neon(a, la, x, L, p); else if (X64) Native64.Fullint64NttLoadWIN_avx2(a, la, x, L, p); else Native86.Fullint64NttLoadWIN_avx2(a, la, x, L, p); }
@@ -556,9 +587,9 @@ namespace FullNumerics
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
             public static extern void Fullint64NttDit3WIN_avx2(uint* x, long L, uint* w, uint* wq, uint p);
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-            public static extern void Fullint64NttR3DifWIN_avx2(uint* x, long M, uint* k, uint p);
+            public static extern void Fullint64NttR3PfaDifWIN_avx2(uint* x, long M, uint* k, uint p);
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-            public static extern void Fullint64NttR3DitWIN_avx2(uint* x, long M, uint* k, uint p);
+            public static extern void Fullint64NttR3PfaDitWIN_avx2(uint* x, long M, uint* k, uint p);
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
             public static extern void Fullint64NttPointWIN_avx2(uint* x, uint* y, long n, uint p, uint pinv);
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
@@ -650,9 +681,9 @@ namespace FullNumerics
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
             public static extern void Fullint64NttDit3WIN_avx2(uint* x, long L, uint* w, uint* wq, uint p);
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-            public static extern void Fullint64NttR3DifWIN_avx2(uint* x, long M, uint* k, uint p);
+            public static extern void Fullint64NttR3PfaDifWIN_avx2(uint* x, long M, uint* k, uint p);
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-            public static extern void Fullint64NttR3DitWIN_avx2(uint* x, long M, uint* k, uint p);
+            public static extern void Fullint64NttR3PfaDitWIN_avx2(uint* x, long M, uint* k, uint p);
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
             public static extern void Fullint64NttPointWIN_avx2(uint* x, uint* y, long n, uint p, uint pinv);
             [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

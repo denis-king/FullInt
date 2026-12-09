@@ -5,7 +5,7 @@
 // 219·2^22 + 1, 880803841 = 105·2^23 + 1): forward transforms, pointwise products, the inverse
 // transform, times L^-1; every term is below (L/2)·2^64 <= 2^85 < p1·p2·p3 (2^89.3), so
 // Garner's CRT gives it exactly and the carries put the words together. L <= 2^22 digits.
-// A length 3·2^k: a radix-3 level on top (R3Dif / R3Dit, twiddles made on the way; AArch64:
+// A length 3·2^k: a radix-3 level on top (R3Dif / R3Dit, twiddles made on the way; AArch64, x64, x86:
 // R3PfaDif / R3PfaDit, the prime-factor map - 3 and 2^k coprime, no twiddles), then three
 // transforms of 2^k.
 // Transforms: radix-2 levels two at a time, depth-first above Block values; the last three
@@ -56,7 +56,7 @@ bool Available() { return true; }
 #endif
 #endif
 
-#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+#if (FULLINT_ARM64 && FULLINT_ARM64_ASM) || FULLINT_X86_FAMILY
 #define R3DIF_NAME R3PfaDif
 #define R3DIT_NAME R3PfaDit
 #else
@@ -304,10 +304,13 @@ size_t Length(size_t n)
 // (Montgomery form: ·2^32 mod p; q = ·p^-1 mod 2^32)
 // AArch64 (NttNeon.s's R3Pfa kernels): the prime-factor map, no twiddles between the levels -
 // ω = w^M (a cube root of unity), fourteen vectors: ω^(c mod 3) for c = 4i .. 4i + 3 of the
-// phases i = 0, 1, 2 and their q, ω^(2c mod 3) and their q, ρ = ω^M and its q (Shoup's form)
+// phases i = 0, 1, 2 and their q, ω^(2c mod 3) and their q, ρ = ω^M and its q (Shoup's form).
+// x64 / x86 (NttAvx2.asm's R3Pfa): the same map on 8 lanes, Montgomery form - twenty vectors:
+// ω^(c mod 3) of the phases 0, 1, 2 (c = 8i .. 8i + 7, i mod 3), their odd lanes, their q;
+// the same for ω^(2c mod 3); ρ and its q.
 struct R3Constants
 {
-    alignas(32) uint32_t c[72];
+    alignas(32) uint32_t c[160];
     R3Constants(int k, const Tables& t, size_t n, bool inverse)
     {
         uint64_t p = t.p, r = (uint64_t(1) << 32) % p;
@@ -333,6 +336,30 @@ struct R3Constants
         {
             c[48 + l] = (uint32_t)rho;
             c[52 + l] = (uint32_t)((rho << 32) / p);
+        }
+        return;
+#elif FULLINT_X86_FAMILY
+        size_t M = n / 3;
+        uint64_t cube = PowMod(w, M, p), pw[3] = { 1, cube, cube * cube % p };
+        auto montf = [&](uint64_t v) { return (uint32_t)(v * r % p); };
+        for (int s = 1; s <= 2; s++)
+            for (int ph = 0; ph < 3; ph++)
+            {
+                uint32_t* v = c + 8 * (9 * (s - 1) + ph);
+                for (int l = 0; l < 8; l++) v[l] = montf(pw[s * ((ph + l) % 3) % 3]);
+                uint32_t* odd = v + 24;
+                uint32_t* q = v + 48;
+                for (int l = 0; l < 8; l++)
+                {
+                    odd[l] = l % 2 == 0 ? v[l + 1] : 0;   // vpsrlq 32
+                    q[l] = v[l] * t.pinv;
+                }
+            }
+        uint32_t rho = montf(pw[M % 3]);
+        for (int l = 0; l < 8; l++)
+        {
+            c[144 + l] = rho;
+            c[152 + l] = rho * t.pinv;
         }
         return;
 #endif

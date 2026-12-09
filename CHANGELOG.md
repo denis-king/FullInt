@@ -178,6 +178,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   Cortex-X1: products 2896 1.12 -> 1.00, 5792 1.19 -> 1.07, 11584 1.17 -> 1.05, 23168 1.08 ->
   1.00, 46336 0.99 -> 0.92; squares 2896 1.28 -> 1.13, 5792 1.32 -> 1.17, 11584 1.31 -> 1.18,
   23168 1.24 -> 1.08; a / b 11584 1.18 -> 1.05, 46336 1.19 -> 1.05.
+  The same map in NttAvx2.asm (x64, x86; C++ and .NET): ω^c, ω^2c of the three phases (8
+  columns a vector, 8 mod 3 = 2: the phases 0, 2, 1) read from twenty constant vectors in
+  Montgomery form, three products a vector (were five and two for the twiddles' q, a chain from
+  step to step). Zen 3, the NTT product of 3·2^a: 768-6144 words 4-7% less (squares 3-5%),
+  12288-24576 2-5%; now as a 2^a one per L·log L (was 1.06 of it).
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

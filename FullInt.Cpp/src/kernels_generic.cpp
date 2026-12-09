@@ -616,8 +616,8 @@ void Fullint64NttDif3WIN_avx2(uint32_t*, int64_t, const uint32_t*, const uint32_
 void Fullint64NttDit1WIN_avx2(uint32_t*, int64_t, int64_t, const uint32_t*, const uint32_t*, uint32_t) { NotHere(); }
 void Fullint64NttDit2WIN_avx2(uint32_t*, int64_t, int64_t, const uint32_t*, const uint32_t*, uint32_t) { NotHere(); }
 void Fullint64NttDit3WIN_avx2(uint32_t*, int64_t, const uint32_t*, const uint32_t*, uint32_t) { NotHere(); }
-void Fullint64NttR3DifWIN_avx2(uint32_t*, int64_t, const uint32_t*, uint32_t) { NotHere(); }
-void Fullint64NttR3DitWIN_avx2(uint32_t*, int64_t, const uint32_t*, uint32_t) { NotHere(); }
+void Fullint64NttR3PfaDifWIN_avx2(uint32_t*, int64_t, const uint32_t*, uint32_t) { NotHere(); }
+void Fullint64NttR3PfaDitWIN_avx2(uint32_t*, int64_t, const uint32_t*, uint32_t) { NotHere(); }
 void Fullint64NttPointWIN_avx2(uint32_t*, const uint32_t*, int64_t, uint32_t, uint32_t) { NotHere(); }
 void Fullint64NttScaleWIN_avx2(uint32_t*, int64_t, uint32_t, uint32_t, uint32_t) { NotHere(); }
 void Fullint64NttLoadWIN_avx2(const uint64_t*, int64_t, uint32_t*, int64_t, uint32_t) { NotHere(); }

@@ -540,80 +540,35 @@ ENTRY Fullint64NttCrtWIN
 	ret
 
 ; -----------------------------------------------------------------------------
-; The radix-3 level on top of a transform of N = 3M values (x64/NttAvx2.asm has the scheme and
-; the constants k). Here the current twiddles, their q and odd lanes, and one value of the
-; butterfly wait in the frame: five registers for the work.
-;   void Fullint64NttR3DifWIN_avx2(uint32* x, int64 M, const uint32* k, uint32 p)
-;   void Fullint64NttR3DitWIN_avx2(... the inverse constants ...)
-;   after 3 pushes and the 192-byte frame: x +208, M +212, k +220, p +224
-%define F_W1    esp             ; w^j
-%define F_W2    esp+32          ; w^2j
-%define F_V     esp+64          ; a value of the butterfly
-%define F_TQ    esp+96          ; the twiddle in use: its q
-%define F_TO    esp+128         ; its odd lanes
-%define K_S1    ebx+64
-%define K_S1Q   ebx+96
-%define K_S2    ebx+128
-%define K_S2Q   ebx+160
-%define K_OM    ebx+192
-%define K_OMQ   ebx+224
-%define K_PINV  ebx+256
+; The radix-3 level on top of a transform of N = 3M values as the prime-factor map
+; (x64/NttAvx2.asm has the scheme and the constants k: twenty vectors, ω^c / ω^2c of the three
+; phases with their odd lanes and q, ρ and its q). Every constant a memory operand; x0 - x1
+; waits in the frame.
+;   void Fullint64NttR3PfaDifWIN_avx2(uint32* x, int64 M, const uint32* k, uint32 p)
+;   void Fullint64NttR3PfaDitWIN_avx2(... the inverse constants ...)
+;   after 3 pushes and the 32-byte frame: x +48, M +52, k +60, p +64
+%define F_V     esp             ; x0 - x1
+%define K_RHO   ebx+576
+%define K_RHOQ  ebx+608
 
-%macro R3X_SETUP 0
+%macro R3P_SETUP 0
 	push ebx
 	push esi
 	push edi
-	sub esp, 192
-	mov ebx, [esp + 220]
-	vpbroadcastd ymm7, [esp + 224]
+	sub esp, 32
+	mov ebx, [esp + 60]
+	vpbroadcastd ymm7, [esp + 64]
 	vpaddd ymm6, ymm7, ymm7
-	vmovdqu ymm0, [ebx]
-	vmovdqu [F_W1], ymm0
-	vmovdqu ymm0, [ebx + 32]
-	vmovdqu [F_W2], ymm0
-	mov ecx, [esp + 208]
-	mov edx, [esp + 212]
+	mov ecx, [esp + 48]
+	mov edx, [esp + 52]
 	lea esi, [ecx + edx*4]      ; x1
 	lea edi, [esi + edx*4]      ; x2
-	shl edx, 2
+	shr edx, 3                  ; vectors
 	xor eax, eax
 %endmacro
 
-; F_TQ, F_TO for the twiddle at %1 (ymm0, ymm1 overwritten)
-%macro R3X_TWIDDLE 1
-	vmovdqu ymm0, [%1]
-	vpmulld ymm1, ymm0, [K_PINV]
-	vmovdqu [F_TQ], ymm1
-	vpsrlq ymm1, ymm0, 32
-	vmovdqu [F_TO], ymm1
-%endmacro
-
-; the twiddles one pass on (times w^8, w^16), below p
-%macro R3X_ADVANCE 0
-	vmovdqu ymm0, [F_W1]
-	MULW ymm1, ymm0, [K_S1], [K_S1], [K_S1Q], ymm2, ymm3, ymm4
-	vpsubd ymm2, ymm1, ymm7
-	vpminud ymm1, ymm1, ymm2
-	vmovdqu [F_W1], ymm1
-	vmovdqu ymm0, [F_W2]
-	MULW ymm1, ymm0, [K_S2], [K_S2], [K_S2Q], ymm2, ymm3, ymm4
-	vpsubd ymm2, ymm1, ymm7
-	vpminud ymm1, ymm1, ymm2
-	vmovdqu [F_W2], ymm1
-%endmacro
-
-%macro R3X_DONE 0
-	vzeroupper
-	add esp, 192
-	pop edi
-	pop esi
-	pop ebx
-	ret
-%endmacro
-
-ENTRY Fullint64NttR3DifWIN_avx2
-	R3X_SETUP
-.word:
+; one vector of columns of the phase %1
+%macro R3P_DIF 1
 	vmovdqu ymm0, [ecx + eax]
 	vmovdqu ymm1, [esi + eax]
 	vmovdqu ymm2, [edi + eax]
@@ -631,66 +586,82 @@ ENTRY Fullint64NttR3DifWIN_avx2
 	RED ymm0, ymm4                      ; x0 - x2
 	vpsubd ymm1, ymm1, ymm2
 	vpaddd ymm1, ymm1, ymm6             ; x1 - x2
-	MULW ymm2, ymm1, [K_OM], [K_OM], [K_OMQ], ymm3, ymm4, ymm5   ; r
+	MULW ymm2, ymm1, [K_RHO], [K_RHO], [K_RHOQ], ymm3, ymm4, ymm5   ; r
 	vpaddd ymm0, ymm0, ymm2             ; A = x0 - x2 + r
 	vmovdqu ymm1, [F_V]
 	vpsubd ymm1, ymm1, ymm2
 	vpaddd ymm1, ymm1, ymm6             ; B = x0 - x1 - r
-	vmovdqu [F_V], ymm1
-	vmovdqu ymm2, ymm0                  ; A
-	R3X_TWIDDLE F_W1
-	MULW ymm0, ymm2, [F_W1], [F_TO], [F_TQ], ymm3, ymm4, ymm5
-	vmovdqu [esi + eax], ymm0           ; y1 = A·w^j
-	R3X_TWIDDLE F_W2
-	vmovdqu ymm2, [F_V]
-	MULW ymm0, ymm2, [F_W2], [F_TO], [F_TQ], ymm3, ymm4, ymm5
-	vmovdqu [edi + eax], ymm0           ; y2 = B·w^2j
-	R3X_ADVANCE
+	MULW ymm3, ymm0, [ebx + 32*%1], [ebx + 32*(3 + %1)], [ebx + 32*(6 + %1)], ymm2, ymm4, ymm5
+	vmovdqu [esi + eax], ymm3           ; y1 = A·ω^c
+	MULW ymm0, ymm1, [ebx + 32*(9 + %1)], [ebx + 32*(12 + %1)], [ebx + 32*(15 + %1)], ymm2, ymm4, ymm5
+	vmovdqu [edi + eax], ymm0           ; y2 = B·ω^2c
 	add eax, 32
-	cmp eax, edx
-	jb .word
-	R3X_DONE
+%endmacro
 
-ENTRY Fullint64NttR3DitWIN_avx2
-	R3X_SETUP
-.word:
-	R3X_TWIDDLE F_W1
+%macro R3P_DIT 1
 	vmovdqu ymm1, [esi + eax]
-	MULW ymm2, ymm1, [F_W1], [F_TO], [F_TQ], ymm3, ymm4, ymm5    ; y1' = y1·w^j
-	vmovdqu [F_V], ymm2
-	R3X_TWIDDLE F_W2
+	MULW ymm2, ymm1, [ebx + 32*%1], [ebx + 32*(3 + %1)], [ebx + 32*(6 + %1)], ymm3, ymm4, ymm5    ; y1'
 	vmovdqu ymm1, [edi + eax]
-	MULW ymm3, ymm1, [F_W2], [F_TO], [F_TQ], ymm0, ymm4, ymm5    ; y2' = y2·w^2j
-	vmovdqu ymm2, [F_V]                 ; y1'
-	vmovdqu ymm0, [ecx + eax]           ; y0
-	vpaddd ymm1, ymm2, ymm3
+	MULW ymm0, ymm1, [ebx + 32*(9 + %1)], [ebx + 32*(12 + %1)], [ebx + 32*(15 + %1)], ymm3, ymm4, ymm5   ; y2'
+	vpsubd ymm1, ymm2, ymm0
+	vpaddd ymm1, ymm1, ymm6
+	vmovdqu [F_V], ymm2                 ; y1'
+	MULW ymm2, ymm1, [K_RHO], [K_RHO], [K_RHOQ], ymm3, ymm4, ymm5   ; r = ρ·(y1' - y2')
+	vmovdqu ymm3, [ecx + eax]           ; y0
+	vpaddd ymm1, ymm3, ymm0
 	RED ymm1, ymm4
-	vpaddd ymm1, ymm0, ymm1
+	vpaddd ymm1, ymm1, [F_V]
 	RED ymm1, ymm4
-	vmovdqu [ecx + eax], ymm1           ; x0
-	vpsubd ymm1, ymm2, ymm3
-	vpaddd ymm1, ymm1, ymm6             ; d = y1' - y2'
-	vpsubd ymm3, ymm0, ymm3
-	vpaddd ymm3, ymm3, ymm6
-	RED ymm3, ymm4                      ; y0 - y2'
-	vpsubd ymm2, ymm0, ymm2
-	vpaddd ymm2, ymm2, ymm6
-	RED ymm2, ymm4                      ; y0 - y1'
-	vmovdqu [F_V], ymm2
-	MULW ymm0, ymm1, [K_OM], [K_OM], [K_OMQ], ymm2, ymm4, ymm5   ; r = ω·d
-	vpaddd ymm3, ymm3, ymm0
-	RED ymm3, ymm4
-	vmovdqu [esi + eax], ymm3           ; x1 = y0 - y2' + r
-	vmovdqu ymm1, [F_V]
-	vpsubd ymm1, ymm1, ymm0
+	vmovdqu [ecx + eax], ymm1           ; x0 = y0 + y2' + y1'
+	vpsubd ymm1, ymm3, ymm0
+	vpaddd ymm1, ymm1, ymm6
+	RED ymm1, ymm4
+	vpaddd ymm1, ymm1, ymm2
+	RED ymm1, ymm4
+	vmovdqu [esi + eax], ymm1           ; x1 = y0 - y2' + r
+	vpsubd ymm1, ymm3, [F_V]
+	vpaddd ymm1, ymm1, ymm6
+	RED ymm1, ymm4
+	vpsubd ymm1, ymm1, ymm2
 	vpaddd ymm1, ymm1, ymm6
 	RED ymm1, ymm4
 	vmovdqu [edi + eax], ymm1           ; x2 = y0 - y1' - r
-	R3X_ADVANCE
 	add eax, 32
-	cmp eax, edx
-	jb .word
-	R3X_DONE
+%endmacro
+
+; the vectors three at a time (the phases 0, 2, 1), then one or two (0, 2)
+%macro R3P_LOOP 1
+.three:
+	cmp edx, 3
+	jb .tail
+	%1 0
+	%1 2
+	%1 1
+	sub edx, 3
+	jmp .three
+.tail:
+	test edx, edx
+	jz .done
+	%1 0
+	cmp edx, 1
+	je .done
+	%1 2
+.done:
+	vzeroupper
+	add esp, 32
+	pop edi
+	pop esi
+	pop ebx
+	ret
+%endmacro
+
+ENTRY Fullint64NttR3PfaDifWIN_avx2
+	R3P_SETUP
+	R3P_LOOP R3P_DIF
+
+ENTRY Fullint64NttR3PfaDitWIN_avx2
+	R3P_SETUP
+	R3P_LOOP R3P_DIT
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here
