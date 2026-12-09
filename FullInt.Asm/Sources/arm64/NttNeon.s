@@ -7,7 +7,9 @@
 //
 //  The radix-3 level of a length 3·2^a: R3PfaDif / R3PfaDit (the prime-factor map, below).
 //
-//  Three primes p < 2^30 (4p < 2^32); the values lazy in [0, 2p). The radix-2 levels' twiddles
+//  Three primes p < 2^30 (4p < 2^32); the values lazy in [0, 2p), the inverse transform's
+//  (Dit*) in [0, 4p) - its butterflies reduce u on the way in, the consumers (Scale: a < 4p,
+//  R3PfaDit, Ntt.cpp's truncated transform) take them so. The radix-2 levels' twiddles
 //  in Shoup's form (Ntt.cpp's AArch64 tables: w itself, wq = floor(w·2^32 / p); MULS, five
 //  instructions): q = hi(a·wq), r = a·w - q·p (mod 2^32) in [0, 2p) for any a < 2^32. The
 //  pointwise product (two transforms, no precomputed factor) and the scaling in Montgomery's
@@ -28,7 +30,7 @@
 //    void Fullint64NttPointWIN_neon(uint32* x, const uint32* y, int64 n, uint32 p, uint32 pinv)
 //    void Fullint64NttScaleWIN_neon(uint32* x, int64 n, uint32 p, uint32 c, uint32 cq)
 //
-//  v31 = p, v30 = 2p; v0-v7, v16-v26 scratch (v8-v15 untouched: callee-saved).
+//  v31 = p, v30 = 2p; v0-v7, v16-v29 scratch (v8-v15 untouched: callee-saved).
 // =============================================================================
 
 // r = a·w·2^-32 mod p in [0, 2p); a < 4p. r distinct from t0-t2; a / w / wq may be reused after.
@@ -59,36 +61,42 @@
     umin \v\().4s, \v\().4s, \t\().4s
 .endm
 
-// DIF: (u, v) -> (u + v, (u - v)·w); results in u (sum) and v (product); s, d, t, m0, m1 scratch
+// DIF: (u, v) -> (u + v, (u - v)·w); results in u (sum) and v (product); d, t, m0, m1 scratch
+// (s unused). Inputs and outputs in [0, 2p).
 .macro DIF_BFLY u, v, w, wq, s=v4, d=v5, t=v6, m0=v16, m1=v17
-    add \s\().4s, \u\().4s, \v\().4s
     sub \d\().4s, \u\().4s, \v\().4s
+    add \u\().4s, \u\().4s, \v\().4s
     add \d\().4s, \d\().4s, v30.4s              // u - v + 2p in (0, 4p)
-    RED \s, \t
+    RED \u, \t
     MULS \v, \d, \w, \wq, \m0, \m1
-    mov \u\().16b, \s\().16b
 .endm
 
-// DIT: (u, v) -> (u + v·w, u - v·w)
+// DIT: (u, v) -> (u + v·w, u - v·w); inputs in [0, 4p), outputs in [0, 4p): u reduced first,
+// v·w in [0, 2p), so u + v·w and u - v·w + 2p stay below 4p - one reduction a butterfly (two,
+// both on the outputs, made the pass 1.4 times as long: Neoverse-N1 1.02 -> 0.73 ns a value
+// for two levels)
 .macro DIT_BFLY u, v, w, wq, s=v4, d=v5, t=v6, m0=v16, m1=v17
     MULS \s, \v, \w, \wq, \m0, \m1              // v·w in [0, 2p)
-    add \d\().4s, \u\().4s, \s\().4s
+    RED \u, \t
     sub \v\().4s, \u\().4s, \s\().4s
+    add \u\().4s, \u\().4s, \s\().4s
     add \v\().4s, \v\().4s, v30.4s
-    RED \d, \t
-    RED \v, \t
-    mov \u\().16b, \d\().16b
 .endm
 
 // the twiddle 1 (the level h = 1: W[1] = w_2^0, Shoup's form keeps it 1): (u, v) -> (u + v,
-// u - v), no product - DIF and DIT alike
+// u - v), no product. DIF: outputs in [0, 2p); the inverse's first level (BFLY1_DIT): inputs
+// in [0, 2p) (the pointwise products), outputs in [0, 4p), no reduction.
 .macro BFLY1 u, v, s=v4, t=v6
-    add \s\().4s, \u\().4s, \v\().4s
-    sub \v\().4s, \u\().4s, \v\().4s
-    add \v\().4s, \v\().4s, v30.4s
-    RED \s, \t
+    sub \s\().4s, \u\().4s, \v\().4s
+    add \u\().4s, \u\().4s, \v\().4s
+    add \v\().4s, \s\().4s, v30.4s
+    RED \u, \t
     RED \v, \t
-    mov \u\().16b, \s\().16b
+.endm
+.macro BFLY1_DIT u, v, s=v4
+    sub \s\().4s, \u\().4s, \v\().4s
+    add \u\().4s, \u\().4s, \v\().4s
+    add \v\().4s, \s\().4s, v30.4s
 .endm
 
 .macro SETUP_P p
@@ -149,39 +157,31 @@
 .if \dif
     DIF_BFLY v0, v1, v20, v21           // level 4
     DIF_BFLY v2, v3, v20, v21
-    zip1 v19.2d, v0.2d, v1.2d           // U, V
-    zip2 v1.2d, v0.2d, v1.2d
-    mov v0.16b, v19.16b
-    zip1 v19.2d, v2.2d, v3.2d
-    zip2 v3.2d, v2.2d, v3.2d
-    mov v2.16b, v19.16b
-    DIF_BFLY v0, v1, v22, v23           // level 2
-    DIF_BFLY v2, v3, v22, v23
-    uzp1 v19.4s, v0.4s, v1.4s           // P, Q
-    uzp2 v1.4s, v0.4s, v1.4s
-    mov v0.16b, v19.16b
-    uzp1 v19.4s, v2.4s, v3.4s
-    uzp2 v3.4s, v2.4s, v3.4s
-    mov v2.16b, v19.16b
+    zip1 v24.2d, v0.2d, v1.2d           // U, V (into v24-v27: no moves back)
+    zip2 v25.2d, v0.2d, v1.2d
+    zip1 v26.2d, v2.2d, v3.2d
+    zip2 v27.2d, v2.2d, v3.2d
+    DIF_BFLY v24, v25, v22, v23         // level 2
+    DIF_BFLY v26, v27, v22, v23
+    uzp1 v0.4s, v24.4s, v25.4s          // P, Q
+    uzp2 v1.4s, v24.4s, v25.4s
+    uzp1 v2.4s, v26.4s, v27.4s
+    uzp2 v3.4s, v26.4s, v27.4s
     BFLY1 v0, v1                        // level 1 (w = 1)
     BFLY1 v2, v3
 .else
-    BFLY1 v0, v1                        // level 1 on P, Q (w = 1)
-    BFLY1 v2, v3
-    zip1 v19.4s, v0.4s, v1.4s           // U, V
-    zip2 v1.4s, v0.4s, v1.4s
-    mov v0.16b, v19.16b
-    zip1 v19.4s, v2.4s, v3.4s
-    zip2 v3.4s, v2.4s, v3.4s
-    mov v2.16b, v19.16b
-    DIT_BFLY v0, v1, v22, v23           // level 2
-    DIT_BFLY v2, v3, v22, v23
-    zip1 v19.2d, v0.2d, v1.2d           // A, B
-    zip2 v1.2d, v0.2d, v1.2d
-    mov v0.16b, v19.16b
-    zip1 v19.2d, v2.2d, v3.2d
-    zip2 v3.2d, v2.2d, v3.2d
-    mov v2.16b, v19.16b
+    BFLY1_DIT v0, v1                    // level 1 on P, Q (w = 1)
+    BFLY1_DIT v2, v3
+    zip1 v24.4s, v0.4s, v1.4s           // U, V
+    zip2 v25.4s, v0.4s, v1.4s
+    zip1 v26.4s, v2.4s, v3.4s
+    zip2 v27.4s, v2.4s, v3.4s
+    DIT_BFLY v24, v25, v22, v23         // level 2
+    DIT_BFLY v26, v27, v22, v23
+    zip1 v0.2d, v24.2d, v25.2d          // A, B
+    zip2 v1.2d, v24.2d, v25.2d
+    zip1 v2.2d, v26.2d, v27.2d
+    zip2 v3.2d, v26.2d, v27.2d
     DIT_BFLY v0, v1, v20, v21           // level 4
     DIT_BFLY v2, v3, v20, v21
 .endif
@@ -340,6 +340,7 @@ END Fullint64NttR3PfaDifWIN_neon
     ldr q0, [x0]
     ldr q1, [x4]
     ldr q2, [x5]
+    RED v0, v4                              // y0 from the inverse transforms: [0, 4p)
     MULS v3, v1, \t1, \t1q, v4, v5          // y1'
     MULS v6, v2, \t2, \t2q, v4, v5          // y2'
     sub v4.4s, v3.4s, v6.4s

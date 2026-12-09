@@ -568,7 +568,7 @@ void TftInverse(uint32_t* x, size_t S, size_t l, const TftCtx& c)
             const uint32_t *wr = w + r * M, *wqr = wq + r * M;
             for (size_t i = 0; i < M; i++)
             {
-                uint32_t a = u[i], b = v[i];
+                uint32_t a = Red2(u[i], p2), b = v[i];   // (AArch64: the kernels' inverse leaves [0, 4p))
                 u[i] = Red2(Red2(a + a, p2) - b + p2, p2);
                 v[i] = MulSh(a - b + p2, wr[i], wqr[i], p);
             }
@@ -580,7 +580,7 @@ void TftInverse(uint32_t* x, size_t S, size_t l, const TftCtx& c)
             const uint32_t *iwr = iw + r * M, *iwqr = iwq + r * M;
             for (size_t i = 0; i < M; i++)
             {
-                uint32_t a = u[i], b = MulSh(v[i], iwr[i], iwqr[i], p);
+                uint32_t a = Red2(u[i], p2), b = MulSh(v[i], iwr[i], iwqr[i], p);
                 u[i] = Red2(a + b, p2);
                 v[i] = Red2(a - b + p2, p2);
             }
@@ -601,7 +601,11 @@ void TftInverse(uint32_t* x, size_t S, size_t l, const TftCtx& c)
         for (size_t r = 0; r < l; r++)   // X_r = 2A_r - X_(r+half)
         {
             uint32_t *u = x + r * M, *v = x + (r + half) * M;
-            for (size_t i = 0; i < M; i++) u[i] = Red2(Red2(u[i] + u[i], p2) - v[i] + p2, p2);
+            for (size_t i = 0; i < M; i++)
+            {
+                uint32_t a = Red2(u[i], p2);
+                u[i] = Red2(Red2(a + a, p2) - v[i] + p2, p2);
+            }
         }
     }
 }

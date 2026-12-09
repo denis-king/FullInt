@@ -183,6 +183,19 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   Montgomery form, three products a vector (were five and two for the twiddles' q, a chain from
   step to step). Zen 3, the NTT product of 3·2^a: 768-6144 words 4-7% less (squares 3-5%),
   12288-24576 2-5%; now as a 2^a one per L·log L (was 1.06 of it).
+  The NTT's inverse levels lazy (AArch64, C++ and .NET): a DIT butterfly reduces u on the way
+  in and leaves u ± v·w in [0, 4p) (two reductions on the outputs, on the chain after the
+  product, made a level 1.4 times as long); the inverse's first level (w = 1) no reduction at
+  all; the consumers take [0, 4p) (Scale, R3PfaDit reduces y0, the truncated transform's pairs
+  reduce A). The forward and the last three levels without the register moves. Neoverse-N1,
+  ns a value: two inverse levels 1.02 -> 0.73, the last three 1.40 -> 0.92 (forward 1.22 ->
+  1.12, two levels 0.67 -> 0.61): every NTT product 10-15% less. Against GMP, N1: products 2048
+  words 0.75 -> 0.66, 4096 0.82 -> 0.70, 8192 0.69 -> 0.59, 11584 0.95 -> 0.82, 23168 0.96 ->
+  0.83; squares 2048 0.83 -> 0.72, 4096 0.95 -> 0.82, 4864 1.08 -> 0.95, 8192 0.82 -> 0.67,
+  11584 1.06 -> 0.91, 23168 1.08 -> 0.91; a / b 4096 0.88 -> 0.78, 11584 0.90 -> 0.77.
+  Cortex-X1: products 2048 0.99 -> 0.86, 4096 0.91 -> 0.79, 4864 1.09 -> 0.95, 11584 1.04 ->
+  0.92, 23168 1.00 -> 0.86; squares 2048 1.05 -> 0.87, 2896 1.12 -> 0.98, 4864 1.23 -> 1.08,
+  11584 1.18 -> 1.00, 23168 1.07 -> 0.97; a / b 6896 1.01 -> 0.90, 13776 1.02 -> 0.91.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
