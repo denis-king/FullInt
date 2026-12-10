@@ -224,6 +224,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   divisor's - each later block's products a forward transform fewer. 2N / N against GMP:
   Neoverse-N1 a / b 1024-65536 words 0.91-0.59 -> 0.86-0.56 (4-7% less), a % b 7-10% less;
   Cortex-X1 a / b 1-3%, a % b 3-8%; Zen 3 a % b 2-4% from 16384, a / b within noise.
+- **Changed - Toom-8 on wide ARM64 cores** (C++): from 768 words (was off; narrow cores keep 384).
+  Cortex-X1 against GMP: products 816-1632 words 1.01-1.08 -> 0.93-1.02 (976 1.08 -> 1.00, 1056
+  1.07 -> 0.97), squares 2-7% less; division within noise.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

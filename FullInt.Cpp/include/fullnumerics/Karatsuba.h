@@ -205,7 +205,11 @@ struct Karatsuba
     // With the evaluation in fused passes (Sum4Lsh, 2026-12-07) from 384: of the time from 768,
     // products 384-736 words 0.94-0.98 (against GMP 384-448 1.05-1.07 -> 0.99-1.01, 640 1.07 ->
     // 1.03), squares 0.95-0.99, 768-1600 equal; from 352 the square of 352 words 1.06
-    static inline int Toom8Threshold = Cpu::ArmNarrow() ? 384 : 1 << 24;
+    // Wide cores (Cortex-X1, 2026-12-10, of GMP's time, medians of three; it was off): from 768
+    // products 816-1632 words 1.01-1.08 -> 0.93-1.02 (976 1.08 -> 1.00, 1056 1.07 -> 0.97),
+    // squares 2-7% less (976 1.08 -> 1.01); from 640 the square of 688 words 1.07 -> 1.12, from
+    // 896 816 not won
+    static inline int Toom8Threshold = Cpu::ArmNarrow() ? 384 : 768;
 #elif FULLINT_WORD64
     // Shorter operand below this many words: the basecase (column) multiply.
     // C# uses 64: there each core call costs ~10-15 ns more (interop). Here a kernel call is

@@ -67,7 +67,7 @@ kara = 64
 | Setting | Decides |
 |---|---|
 | `kara`, `toom3`, `toom4`, `toom6` | the multiplication algorithm from this many words of the shorter operand |
-| `toom8` | (C++) Toom-8 from this many words (narrow ARM64 cores; elsewhere off) |
+| `toom8` | (C++) Toom-8 from this many words (ARM64: narrow cores 384, wide 768; elsewhere off) |
 | `ntt`, `fft` | the number-theoretic transform / Schönhage–Strassen from this many words |
 | `nttbalanced` | (C++) balanced products: the transform from `ntt` only when the product fills it to 5/6 (2^a, 3·2^a, the truncated one from `ntttftworth`), from this many words always (0: the rule of the others, from half of `ntt` when filled to 0.9) |
 | `ntttftworth` | (C++, with `nttbalanced`) a balanced product below `nttbalanced`: the truncated transform's length counts from this many words |
