@@ -49,8 +49,11 @@ struct BurnikelZiegler
     // at 192; 5N / N: 0.90 at 48-64, 1.07 at 96).
     // Narrow ARM64 (Neoverse-N1) 160, against GMP, 224 / 160: 2N / N 184 words 1.155 / 1.11,
     // 216 1.245 / 1.13 (128: 1.03 / 1.03; from 128 there 1.09); 3N / N 112-128 1.02 / 0.84-0.96.
+    // Wide ARM64 (Cortex-X1, with the lean pass) 368, 2N / N against GMP, two runs, of 224:
+    // 224 1.035 -> 0.92, 256 1.06 -> 0.97, 272 1.06 -> 0.99, 304 1.10 -> 1.04, 352 1.10 -> 1.08-1.09;
+    // from 384 Burnikel–Ziegler ahead (384 1.045, the kernel 1.12; 416 1.03 / 1.13).
 #if FULLINT_ARM64
-    static inline int QuotientFrom = Cpu::ArmNarrow() ? 160 : 224;
+    static inline int QuotientFrom = Cpu::ArmNarrow() ? 160 : 368;
 #else
     static inline int QuotientFrom = 224;
 #endif

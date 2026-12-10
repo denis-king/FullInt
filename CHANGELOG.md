@@ -246,6 +246,8 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   4-12 words). Cortex-X1, of the time: 2N / N Div 0.76-0.82 at 24-192 words, Quotient 0.79-0.88,
   Burnikel–Ziegler 384-1024 0.95-0.96; against GMP a / b 16-48 words 1.04-1.11 -> 0.91-0.98,
   64-208 1.10-1.16 -> 0.85-0.93, 432-1216 1.07-1.15 -> 0.99-1.08.
+  With it the kernel keeps a / b up to 368 divisor words there (BurnikelZiegler::QuotientFrom, was
+  224): 224 1.035 -> 0.92, 256 1.06 -> 0.97, 304 1.10 -> 1.04, 352 1.10 -> 1.08.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
