@@ -248,6 +248,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   64-208 1.10-1.16 -> 0.85-0.93, 432-1216 1.07-1.15 -> 0.99-1.08.
   With it the kernel keeps a / b up to 368 divisor words there (BurnikelZiegler::QuotientFrom, was
   224): 224 1.035 -> 0.92, 256 1.06 -> 0.97, 304 1.10 -> 1.04, 352 1.10 -> 1.08.
+- **Changed - products on wide ARM64 cores re-tuned** (C++; set on Cortex-X1 before the newer
+  passes): Karatsuba from 20 words (was 24), Toom-6 from 288 (was 512), the square's Karatsuba
+  level from 40 (was 48). Cortex-X1 against GMP, medians of three: products 304 words 1.03 ->
+  0.96, 336-464 1.04-1.08 -> 0.97-1.02, 160 1.05 -> 1.00; squares 304-512 1.05-1.10 ->
+  1.00-1.06; a / b 2N / N 656-944 1.03-1.09 -> 1.02-1.05.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

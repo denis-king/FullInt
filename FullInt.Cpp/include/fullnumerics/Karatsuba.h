@@ -193,10 +193,16 @@ struct Karatsuba
     // N1 again (2026-12-07, every Karatsuba level below Toom-3 on the kernels directly): Toom-3
     // from 68 (of GMP's time, from 80 -> 68: 68 1.01 -> 0.98, 74-78 1.01-1.06 -> 0.97-1.00, 80
     // 1.05 -> 1.04; from 64: 64 0.97 -> 1.04, Karatsuba's halves of 32 there).
-    static inline int Threshold = Cpu::ArmNarrow() ? 12 : 24;
+    // Wide cores again (Cortex-X1, 2026-12-10, with all of the above; medians of three, of GMP's
+    // time): Karatsuba from 20 and Toom-6 from 288 (with the squares' level from 40, below):
+    // products 304 words 1.03 -> 0.96, 336-464 1.04-1.08 -> 0.97-1.02, 160 1.05 -> 1.00, 176
+    // 0.96 -> 0.92; squares 304-512 1.05-1.10 -> 1.00-1.06; a / b 2N / N 656-944 1.03-1.09 ->
+    // 1.02-1.05; elsewhere within noise. Toom-6 from 384 / 416 left 304-368 at 1.03-1.08; Toom-3
+    // from 128 lost 8% at 128, Toom-4 from 192 within noise, Karatsuba from 16 / 28 / 32 lost.
+    static inline int Threshold = Cpu::ArmNarrow() ? 12 : 20;
     static inline int Toom3Threshold = Cpu::ArmNarrow() ? 68 : 192;
     static inline int Toom4Threshold = Cpu::ArmNarrow() ? 96 : 256;
-    static inline int Toom6Threshold = Cpu::ArmNarrow() ? 144 : 512;
+    static inline int Toom6Threshold = Cpu::ArmNarrow() ? 144 : 288;
     // Toom-8 (Toom8.cpp): 15 products of an eighth against Toom-6's 11 of a sixth, a longer
     // interpolation (N1 at 1408 words: 60 us of 400, Toom-6's 36 of 416). N1 (2026-12-06), of
     // Toom-6's time (NTT as by default): from 768 768-896 words 0.96-0.98, 1152-1664 0.90-0.97,
@@ -254,9 +260,10 @@ struct Karatsuba
     // a narrow-multiplier core (Cpu::ArmNarrow): 16 - Neoverse-N1 with the square kernel at the
     // multiplier's 6.9 cycles a word product (Sqr.s, 2026-12-08), of the time of 24: squares of
     // 16-22, 32-44 and 256 words 0.88-0.93, 64-512 0.96-0.98, none slower (14: 30 words 1.03;
-    // 24 was fullint_tune's, 0.82 of 96); a wide one 48 (Cortex-X1 48-68, 0.96-0.98; Neoverse-N2
-    // 48 twice)
-    static inline int SqrThreshold = Cpu::ArmNarrow() ? 16 : 48;
+    // 24 was fullint_tune's, 0.82 of 96); a wide one 40 (Cortex-X1 48-68, 0.96-0.98; Neoverse-N2
+    // 48 twice; X1 again 2026-12-10 with Karatsuba from 20: 40, squares of 320-544 words 3-5%
+    // less than with 48, 32 / 64 not better)
+    static inline int SqrThreshold = Cpu::ArmNarrow() ? 16 : 40;
 #elif FULLINT_WORD64
     // 96 with the 8-way SqrAdx.asm (64..832 words of GMP's squares: mean 1.075, with 64 1.12)
     static inline int SqrThreshold = 96;
