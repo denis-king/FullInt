@@ -231,12 +231,14 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   `split3below` in both tuners, .NET 0): a reciprocal of a third, n / 3's products sitting
   better on the transforms. Cortex-X1 2N / N a / b against GMP: 1440-1872 words 4-11% less (1712
   1.11 -> 0.99), 2224-2656 5-6% less; 2048 6% more (its halves fill their transforms).
-- **Changed - Newton division in three blocks just above a power of two** (C++ narrow ARM64
-  cores: a divisor above 2^a by less than Split3Above = 50% of it; `split3above` in both tuners,
-  .NET 0): n / 2 just over 2^(a-1) fills its transforms poorly, n / 3 below it well.
-  Neoverse-N1 2N / N a / b against GMP, two runs: 1120 0.99-1.02 -> 0.88-0.90, 2240 0.955 ->
-  0.83-0.85, 4464 0.85 -> 0.75, 8928 0.83 -> 0.71-0.73, 17872 0.81 -> 0.71, 35728 0.81 ->
-  0.68-0.72; a few sizes within noise or up to 1% more (4864, 5312, 10624).
+- **Changed - Newton division in three blocks just above a power of two** (C++ ARM64: a divisor
+  above 2^a by at most Split3Above = 50% of it; `split3above` in both tuners, .NET 0): n / 2 just
+  over 2^(a-1) fills its transforms poorly, n / 3 below it well; a power of two keeps two blocks
+  (Split3Below's too: Cortex-X1 2048 back to 0.94). Neoverse-N1 2N / N a / b against GMP, two
+  runs: 1120 0.99-1.02 -> 0.88-0.90, 2240 0.955 -> 0.83-0.85, 4464 0.85 -> 0.75, 8928 0.83 ->
+  0.71-0.73, 17872 0.81 -> 0.71, 35728 0.81 -> 0.68-0.72; a few sizes within noise or up to 1%
+  more (4864, 5312, 10624). Cortex-X1: 4352 1.01 -> 0.95-0.96, 8688 0.98-1.00 -> 0.88, 12288
+  0.78-0.80 -> 0.75-0.78, 17376 0.92-0.94 -> 0.84-0.87, 24576 0.79 -> 0.75-0.77.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

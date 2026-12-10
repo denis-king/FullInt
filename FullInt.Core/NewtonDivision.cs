@@ -106,9 +106,10 @@ namespace FullNumerics
         public static int Split3Below { get; set; } = 0;
 
         /// <summary>
-        /// Three blocks also where the divisor is above a power of two by less than this percent of
-        /// it: n / 2 just over half of it fills its transforms poorly, n / 3 below that well (0:
-        /// never; C++ on narrow ARM64 cores 50, Neoverse-N1 2N / N 3-14% less; here 0 - not measured).
+        /// Three blocks also where the divisor is above a power of two by at most this percent of
+        /// it (a power of two itself: two blocks): n / 2 just over half of it fills its transforms
+        /// poorly, n / 3 below that well (0: never; C++ on ARM64 50, Neoverse-N1 and Cortex-X1 2N / N
+        /// 3-14% less; here 0 - not measured).
         /// </summary>
         public static int Split3Above { get; set; } = 0;
 
@@ -116,7 +117,7 @@ namespace FullNumerics
         {
             int p = 1;
             while (p <= n / 2) p *= 2;
-            return n < Split3Below || (n > p && 100L * (n - p) < (long)Split3Above * p);
+            return n != p && (n < Split3Below || 100L * (n - p) <= (long)Split3Above * p);
         }
 
         /// <summary>

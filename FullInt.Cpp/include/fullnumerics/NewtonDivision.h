@@ -126,31 +126,34 @@ struct NewtonDivision
     static inline int SplitFrom = 0;
 
     // The automatic split: three blocks (a reciprocal of a third) below this many divisor words,
-    // where n / 3's products sit better on the transforms. Wide ARM64 cores 3072 (Cortex-X1,
-    // 2N / N a / b against GMP, best of two: 1440-1872 words 4-11% less (1712 1.11 -> 0.99),
-    // 2224-2656 5-6% less (2432 1.03 -> 0.98), 1216-1328 within noise; 2048 loses, 0.94 -> 1.00,
-    // n / 2 there filling its transforms; from 4096 three blocks lose: 4096 0.88 -> 0.92, 6896
-    // 0.89 -> 0.94, 8192 0.82 -> 0.85). Elsewhere 0 (not measured).
+    // where n / 3's products sit better on the transforms; a power of two keeps two (n / 2 fills
+    // its transforms: Cortex-X1 2048 0.94, three 1.00). Wide ARM64 cores 3072 (Cortex-X1, 2N / N
+    // a / b against GMP, best of two: 1440-1872 words 4-11% less (1712 1.11 -> 0.99), 2224-2656
+    // 5-6% less (2432 1.03 -> 0.98), 1216-1328 within noise; above, Split3Above's rule). Elsewhere
+    // 0 (not measured).
 #if FULLINT_ARM64
     static inline int Split3Below = Cpu::ArmNarrow() ? 0 : 3072;
 #else
     static inline int Split3Below = 0;
 #endif
-    // Three blocks also where n is above a power of two 2^a by less than this percent of it: n / 2
-    // just over 2^(a-1) fills its transforms poorly, n / 3 below it well (0: never). Narrow ARM64
-    // 50 (Neoverse-N1, 2N / N a / b against GMP, two runs: 1.07-1.5·2^a 3-14% less - 1120 0.99-1.02
+    // Three blocks also where n is above a power of two 2^a by at most this percent of it: n / 2
+    // just over 2^(a-1) fills its transforms poorly, n / 3 below it well (0: never). ARM64 50.
+    // Neoverse-N1, 2N / N a / b against GMP, two runs: 1.07-1.5·2^a 3-14% less - 1120 0.99-1.02
     // -> 0.88-0.90, 2240 0.955 -> 0.83-0.85, 4464 0.85 -> 0.75, 8928 0.83 -> 0.71-0.73, 17872
     // 0.81 -> 0.71, 35728 0.81 -> 0.68-0.72; some within noise or up to 1% more, 4864, 5312, 10624;
-    // from 1.5·2^a two blocks win, 1728-2048, 3152-3760, 13776-15024 3-15%). Elsewhere 0.
+    // from 1.5·2^a two blocks win, 1728-2048, 3152-3760, 13776-15024 3-15%. Cortex-X1: 4352
+    // 1.01 -> 0.95-0.96, 6144 0.87 -> 0.80-0.83, 8688 0.98-1.00 -> 0.88, 10336 0.94 -> 0.87-0.89,
+    // 12288 0.78-0.80 -> 0.75-0.78, 17376 0.92-0.94 -> 0.84-0.87, 24576 0.79 -> 0.75-0.77, 5168 and
+    // 20672 within noise; at 1.78·2^a two blocks win (3648, 7312, 14608: 4-12%). Elsewhere 0.
 #if FULLINT_ARM64
-    static inline int Split3Above = Cpu::ArmNarrow() ? 50 : 0;
+    static inline int Split3Above = 50;
 #else
     static inline int Split3Above = 0;
 #endif
     static bool Split3(size_t n)
     {
         size_t p = std::bit_floor(n);
-        return n < (size_t)Split3Below || (n > p && 100 * (n - p) < (size_t)Split3Above * p);
+        return n != p && (n < (size_t)Split3Below || 100 * (n - p) <= (size_t)Split3Above * p);
     }
 
     static bool Use(size_t dividendLength, size_t divisorLength, bool quotientOnly = false)

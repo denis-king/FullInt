@@ -67,7 +67,7 @@ const Tuning::Setting settings[] = {
     { "inversebase", &NewtonDivision::InverseBase, 2, Never, "Newton reciprocals of at most this many words are one division" },
     { "split", &NewtonDivision::Split, 0, 3, "Newton quotient blocks per divisor length (0: automatic)" },
     { "split3below", &NewtonDivision::Split3Below, 0, Never, "the automatic split: three blocks below this many divisor words (0: never)" },
-    { "split3above", &NewtonDivision::Split3Above, 0, Never, "the automatic split: three blocks where the divisor is above a power of two by less than this percent of it (0: never)" },
+    { "split3above", &NewtonDivision::Split3Above, 0, Never, "the automatic split: three blocks where the divisor is above a power of two by at most this percent of it (0: never)" },
     { "splitfrom", &NewtonDivision::SplitFrom, 0, Never, "the automatic split halves the blocks from this many divisor words" },
     { "tostring", &DecimalConversion::ToStringThreshold, 2, Never, "ToString: below this many words the kernel" },
     { "parse", &DecimalConversion::ParseThreshold, 20, Never, "Parse: below this many digits the kernel" },

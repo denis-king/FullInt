@@ -80,7 +80,7 @@ kara = 64
 | `mullofull`, `mulhifull` | MultiplyLow / MultiplyHigh (C++ only) by the full product from this many words (0: never; not tuned) |
 | `bz`, `bzquotient`, `bzsplit` | Burnikel–Ziegler: the leaf size; `a / b` by its quotient; the quotient's split |
 | `newton`, `newtonlong`, `cyclic` | Newton division; the same for a long quotient; the products modulo β^m - 1 |
-| `inversebase`, `split`, `splitfrom`, `split3below`, `split3above` | inside Newton (not tuned: kept at their defaults; `split3below`: three blocks below this many divisor words, C++ wide ARM64 3072; `split3above`: three blocks where the divisor is above a power of two by less than this percent of it, C++ narrow ARM64 50) |
+| `inversebase`, `split`, `splitfrom`, `split3below`, `split3above` | inside Newton (not tuned: kept at their defaults; `split3below`: three blocks below this many divisor words, C++ wide ARM64 3072; `split3above`: three blocks where the divisor is above a power of two by at most this percent of it, C++ ARM64 50; a power of two: two blocks) |
 | `cyclicfull`, `highhalvesbelow`, `wraplow`, `longsplit`, `share` | (C++; `share` .NET too) inside Newton: the reciprocal's D·Ih cyclic from this many words; the high halves by MultiplyHigh below this many; a block's product on a cyclic length below n when the low part is at most this percent; a long quotient's blocks of n / `longsplit` words; from this many full blocks the shared factors' transforms made once (not tuned) |
 | `tostring`, `prepared`, `fraction` | ToString: the kernel below; division by prepared powers; the fraction-method leaves |
 | `parse` | Parse: the kernel below this many digits |
