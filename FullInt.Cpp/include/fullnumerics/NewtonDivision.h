@@ -124,6 +124,18 @@ struct NewtonDivision
     // 2N / N of GMP at 4096 / 8192: split 2 0.87 / 0.81, split 1 1.07 / 0.93).
     static inline int SplitFrom = 0;
 
+    // The automatic split: three blocks (a reciprocal of a third) below this many divisor words,
+    // where n / 3's products sit better on the transforms. Wide ARM64 cores 3072 (Cortex-X1,
+    // 2N / N a / b against GMP, best of two: 1440-1872 words 4-11% less (1712 1.11 -> 0.99),
+    // 2224-2656 5-6% less (2432 1.03 -> 0.98), 1216-1328 within noise; 2048 loses, 0.94 -> 1.00,
+    // n / 2 there filling its transforms; from 4096 three blocks lose: 4096 0.88 -> 0.92, 6896
+    // 0.89 -> 0.94, 8192 0.82 -> 0.85). Elsewhere 0 (not measured).
+#if FULLINT_ARM64
+    static inline int Split3Below = Cpu::ArmNarrow() ? 0 : 3072;
+#else
+    static inline int Split3Below = 0;
+#endif
+
     static bool Use(size_t dividendLength, size_t divisorLength, bool quotientOnly = false)
     {
         (void)quotientOnly;   // the same sizes: Quotient pays off where DivRem does

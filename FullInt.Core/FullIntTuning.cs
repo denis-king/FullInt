@@ -111,6 +111,7 @@ namespace FullNumerics
             new("cyclic", () => NewtonDivision.CyclicFrom, v => NewtonDivision.CyclicFrom = v, 8, Never, "products modulo b^m - 1 through the cyclic transforms from this many words"),
             new("inversebase", () => NewtonDivision.InverseBase, v => NewtonDivision.InverseBase = v, 2, Never, "Newton reciprocals of at most this many words are one division"),
             new("split", () => NewtonDivision.Split, v => NewtonDivision.Split = v, 0, 3, "Newton quotient blocks per divisor length (0: automatic)"),
+            new("split3below", () => NewtonDivision.Split3Below, v => NewtonDivision.Split3Below = v, 0, Never, "the automatic split: three blocks below this many divisor words (0: never)"),
             new("splitfrom", () => NewtonDivision.SplitFrom, v => NewtonDivision.SplitFrom = v, 0, Never, "the automatic split halves the blocks from this many divisor words"),
             new("share", () => NewtonDivision.ShareFrom, v => NewtonDivision.ShareFrom = v, 0, Never, "from this many full quotient blocks the shared factors' transforms made once (0: never)"),
             new("tostring", () => DecimalConversion.ToStringThreshold, v => DecimalConversion.ToStringThreshold = v, 2, Never, "ToString: below this many words the kernel"),

@@ -227,6 +227,10 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 - **Changed - Toom-8 on wide ARM64 cores** (C++): from 768 words (was off; narrow cores keep 384).
   Cortex-X1 against GMP: products 816-1632 words 1.01-1.08 -> 0.93-1.02 (976 1.08 -> 1.00, 1056
   1.07 -> 0.97), squares 2-7% less; division within noise.
+- **Changed - Newton division in three blocks below Split3Below** (C++ wide ARM64 cores 3072;
+  `split3below` in both tuners, .NET 0): a reciprocal of a third, n / 3's products sitting
+  better on the transforms. Cortex-X1 2N / N a / b against GMP: 1440-1872 words 4-11% less (1712
+  1.11 -> 0.99), 2224-2656 5-6% less; 2048 6% more (its halves fill their transforms).
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

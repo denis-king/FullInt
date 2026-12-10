@@ -100,6 +100,12 @@ namespace FullNumerics
         public static int SplitFrom { get; set; } = 0;
 
         /// <summary>
+        /// The automatic split: three blocks (a reciprocal of a third) below this many divisor words
+        /// (C++ on wide ARM64 cores 3072; here 0 - not measured).
+        /// </summary>
+        public static int Split3Below { get; set; } = 0;
+
+        /// <summary>
         /// From this many full quotient blocks the transforms of the factors they share (B' for the
         /// cyclic q̂·B', I's top words for q̂ = X·I where the plain transform is filled to 5/6)
         /// are made once, as a prepared divisor's (0: never). C++ Neoverse-N1 2N / N: a / b 4-7%
@@ -235,7 +241,7 @@ namespace FullNumerics
                 }
                 else
                 {
-                    if (split == 0) split = qn >= 2 * n || n < SplitFrom ? 1 : 2;
+                    if (split == 0) split = qn >= 2 * n || n < SplitFrom ? 1 : n < Split3Below ? 3 : 2;
                     // blocks of n / split words (k divisor lengths of quotient: of qn / (k·split)
                     // if shorter): a quotient a word or two over (the shift of A, the guard word)
                     // goes into a short first block, the others keep the even length
