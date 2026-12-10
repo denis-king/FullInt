@@ -202,6 +202,10 @@ uint64_t Fullint64KaraDiffWIN(const uint64_t* a, const uint64_t* b, uint64_t* da
 // both multiples; q may be a, r may be b; the odd parts of da, db below 2^32); returns 0 when
 // both were multiples
 uint64_t Fullint64DivExact2WIN(const uint64_t* a, uint64_t* q, const uint64_t* b, uint64_t* r, int64_t len, uint64_t da, uint64_t db);
+// the long divisions (Div.s) with the step's pass by the corrected quotient word (no B added
+// back through the ALUs): the wide cores, where the multiplier keeps up and the ALUs do not
+void Fullint64DivWIN_recipl(const uint64_t* a, const uint64_t* b, uint64_t* q, uint64_t* r, int lenA, int lenB, uint64_t* work);
+uint64_t Fullint64DivQWIN_recipl(const uint64_t* a, const uint64_t* b, uint64_t* q, uint64_t* r, int lenA, int lenB, uint64_t* work);
 #endif
 
 #if FULLINT_GENERIC_KERNELS && FULLINT_ARM_ASM

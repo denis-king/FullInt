@@ -369,6 +369,12 @@ void Divisions()
                         AT("Div_recip la=%d lb=%d kind=%d shape=%d", la, lb, kind, shape);
                         Fullint64DivWIN_recip(a.data(), b.data(), q3.data() + 1, r3.data() + 1, la, lb, work.data() + 1);
                         CHECK(q3 == q2 && r3 == r2 && work[0] == Guard && work[la + 2] == Guard, Str("Div recip", la, lb, kind * 2 + shape));
+#if FULLINT_ARM64
+                        V q4(lq + 2, Guard), r4(lb + 4, Guard), work4(la + 1 + 2, Guard);
+                        AT("Div_recipl la=%d lb=%d kind=%d shape=%d", la, lb, kind, shape);
+                        Fullint64DivWIN_recipl(a.data(), b.data(), q4.data() + 1, r4.data() + 1, la, lb, work4.data() + 1);
+                        CHECK(q4 == q2 && r4 == r2 && work4[0] == Guard && work4[la + 2] == Guard, Str("Div recipl", la, lb, kind * 2 + shape));
+#endif
                     }
                     if (la > lb && lb >= 3)
                     {
@@ -378,8 +384,21 @@ void Divisions()
                         int le = la + 1 - lb + 1;
                         V qe(le), re(lb + 2), qa(le + 2, Guard), work(la + 2 + 2, Guard);
                         Fullint64DivWin_generic(a0.data(), b.data(), qe.data(), re.data(), la + 1, lb);
-                        AT("DivQ_recip la=%d lb=%d kind=%d shape=%d", la, lb, kind, shape);
+#if FULLINT_ARM64
+                        for (int lean = 0; lean < 2; lean++)
+#else
+                        for (int lean = 0; lean < 1; lean++)
+#endif
+                        {
+                        std::fill(qa.begin(), qa.end(), Guard);
+                        std::fill(work.begin(), work.end(), Guard);
+                        AT("DivQ_recip la=%d lb=%d kind=%d shape=%d lean=%d", la, lb, kind, shape, lean);
+#if FULLINT_ARM64
+                        uint64_t sat = lean ? Fullint64DivQWIN_recipl(a.data(), b.data(), qa.data() + 1, nullptr, la, lb, work.data() + 1)
+                                            : Fullint64DivQWIN_recip(a.data(), b.data(), qa.data() + 1, nullptr, la, lb, work.data() + 1);
+#else
                         uint64_t sat = Fullint64DivQWIN_recip(a.data(), b.data(), qa.data() + 1, nullptr, la, lb, work.data() + 1);
+#endif
                         bool ok = qa[0] == Guard && qa[le + 1] == Guard && work[0] == Guard && work[la + 3] == Guard;
                         if (sat == 0)
                         {
@@ -391,7 +410,8 @@ void Divisions()
                             ok = ok && diff[le - 1] <= 1;
                         }
                         else ok = ok && sat == 1;
-                        CHECK(ok, Str("DivQ recip", la, lb, kind * 2 + shape));
+                        CHECK(ok, Str(lean ? "DivQ recipl" : "DivQ recip", la, lb, kind * 2 + shape));
+                        }
                     }
                 }
     for (int lb : { 2, 3, 16, 33 })
@@ -406,6 +426,10 @@ void Divisions()
             CHECK(q1 == q2 && r1 == r2, Str("Div long", la, lb));
             Fullint64DivWIN_recip(a.data(), b.data(), q1.data(), r1.data(), la, lb, work.data());
             CHECK(q1 == q2 && r1 == r2, Str("Div recip long", la, lb));
+#if FULLINT_ARM64
+            Fullint64DivWIN_recipl(a.data(), b.data(), q1.data(), r1.data(), la, lb, work.data());
+            CHECK(q1 == q2 && r1 == r2, Str("Div recipl long", la, lb));
+#endif
         }
 
     // exact division (Toom-Cook): multiples and not

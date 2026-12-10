@@ -134,12 +134,21 @@ namespace FullNumerics
         [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong Fullint64DivQWIN_recipadx(IntPtr a, IntPtr b, IntPtr q, IntPtr r, int lenA, int lenB, IntPtr work);
 
+        // AArch64 wide cores (Cortex-X1 ...): the long divisions' pass by the corrected quotient
+        // word (arm64/Div.s, lean: no B added back through the ALUs - the multiplier keeps up there,
+        // the ALUs do not; C++: FullIntCore::DivLean). Narrow cores (Neoverse-N1) keep the other.
+        [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void Fullint64DivWIN_recipl(IntPtr a, IntPtr b, IntPtr q, IntPtr r, int lenA, int lenB, IntPtr work);
+        [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
+        private static extern ulong Fullint64DivQWIN_recipl(IntPtr a, IntPtr b, IntPtr q, IntPtr r, int lenA, int lenB, IntPtr work);
+        private static readonly bool DivLean = ArmCpu.Wide;
+
         // DivRecip.asm's approximate quotient (0: done; 1: saturated)
         protected override bool QuotientKernel(IntPtr a, IntPtr b, IntPtr qa, int lenA, int lenB, IntPtr work)
         {
             if (!DivRecip) return false;
-            ulong saturated = MultAdx
-                ? Fullint64DivQWIN_recipadx(a, b, qa, IntPtr.Zero, lenA, lenB, work)
+            ulong saturated = DivLean ? Fullint64DivQWIN_recipl(a, b, qa, IntPtr.Zero, lenA, lenB, work)
+                : MultAdx ? Fullint64DivQWIN_recipadx(a, b, qa, IntPtr.Zero, lenA, lenB, work)
                 : Fullint64DivQWIN_recip(a, b, qa, IntPtr.Zero, lenA, lenB, work);
             return saturated == 0;
         }
@@ -148,7 +157,8 @@ namespace FullNumerics
         {
             // the multiply-subtract pass on mulx / adcx / adox: 1.06-1.10x from 64-word divisors,
             // even at 16..32, slower below
-            if (MultAdx && lenB >= 16) Fullint64DivWIN_recipadx(a, b, q, r, lenA, lenB, work);
+            if (DivLean) Fullint64DivWIN_recipl(a, b, q, r, lenA, lenB, work);
+            else if (MultAdx && lenB >= 16) Fullint64DivWIN_recipadx(a, b, q, r, lenA, lenB, work);
             else Fullint64DivWIN_recip(a, b, q, r, lenA, lenB, work);
         }
 

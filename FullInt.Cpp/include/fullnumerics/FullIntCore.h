@@ -132,6 +132,11 @@ struct FullIntCore
 #endif
     }
 
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+    // the long divisions' pass by the corrected quotient word (Div.s, lean): the wide cores
+    static inline bool DivLean = !Cpu::ArmNarrow();
+#endif
+
     static void Div(CSpan dividend, CSpan divisor, Span quotient, Span remainder) noexcept
     {
 #if FULLINT_WORD64
@@ -155,6 +160,14 @@ struct FullIntCore
             {
                 Fullint64DivWIN_recipadx(dividend.data(), divisor.data(), quotient.data(), remainder.data(),
                                          (int)dividend.size(), (int)divisor.size(), work);
+                return;
+            }
+#endif
+#if FULLINT_ARM64 && FULLINT_ARM64_ASM
+            if (DivLean)
+            {
+                Fullint64DivWIN_recipl(dividend.data(), divisor.data(), quotient.data(), remainder.data(),
+                                       (int)dividend.size(), (int)divisor.size(), work);
                 return;
             }
 #endif
@@ -198,6 +211,10 @@ struct FullIntCore
 #if FULLINT_X64
             uint64_t saturated = Cpu::Has(Cpu::Bmi2 | Cpu::Adx)
                 ? Fullint64DivQWIN_recipadx(dividend.data(), divisor.data(), qa, nullptr, (int)la, (int)lb, work)
+                : Fullint64DivQWIN_recip(dividend.data(), divisor.data(), qa, nullptr, (int)la, (int)lb, work);
+#elif FULLINT_ARM64 && FULLINT_ARM64_ASM
+            uint64_t saturated = DivLean
+                ? Fullint64DivQWIN_recipl(dividend.data(), divisor.data(), qa, nullptr, (int)la, (int)lb, work)
                 : Fullint64DivQWIN_recip(dividend.data(), divisor.data(), qa, nullptr, (int)la, (int)lb, work);
 #else
             uint64_t saturated = Fullint64DivQWIN_recip(dividend.data(), divisor.data(), qa, nullptr, (int)la, (int)lb, work);

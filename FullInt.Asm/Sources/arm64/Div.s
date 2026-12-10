@@ -350,8 +350,13 @@ END Fullint64DivWin
 // each product's low word - and / adds / cinc on the ALUs, not the multiplier) or q (x30 = 0);
 // the rare q + 2 (r >= d after the correction) multiplies by q + 1 with x30 = -1. The quotient
 // word in x29. (Neoverse N1: the multiplier stood idle while q^ went through the corrections.)
+// lean = 1 (the _recipl entries, the wide cores): the pass waits for q^ and multiplies by it, no
+// B added back - three ALU operations a word fewer (and / adds / cinc), where the ALUs, not the
+// multiplier, are the limit (Cortex-X1: 2N / N Div 0.76-0.82 of the time at 24-192 words,
+// Quotient 0.79-0.88; Neoverse N1 1.05-1.10 at 4-12 words, about even from 16, Quotient from 48:
+// it keeps the other).
 // x3, x10: scratch (saved around the steps).
-.macro DIVN_STEP appr, sat
+.macro DIVN_STEP appr, sat, lean=0
     ldr x22, [x6, #16]                  // n0 = W[2]
     mov x0, xzr                         // r2
 .if \appr
@@ -404,7 +409,11 @@ END Fullint64DivWin
     sub x14, x14, x30                   // the pass by q^ (q or q + 1) and B once more
     mov x30, #-1
     add x29, x29, #1
-45: cbz x29, 56f                        // q^ = 0: the window below stays
+45:
+.if \lean
+    mov x14, x29                        // lean: the pass by q^ itself, no B added back
+.endif
+    cbz x29, 56f                        // q^ = 0: the window below stays
 .if \appr
     add x15, x4, #1                     // the words of B kept: min(lenB, steps left + 1)
     cmp x15, x5
@@ -421,10 +430,14 @@ END Fullint64DivWin
     ldr x13, [x19, #-8]!                // then two, then four a step (as DIV_STEP's); each
     ldr x15, [x20, #-8]!                // product q·b + (b & x30) (< β^2 - β: its high word
     mul x16, x13, x14                   // + 1 fits)
+.if !\lean
     and x3, x13, x30
+.endif
     umulh x21, x13, x14
+.if !\lean
     adds x16, x16, x3
     cinc x21, x21, hs
+.endif
     subs x15, x15, x16
     cinc x21, x21, lo
     str x15, [x20]
@@ -434,12 +447,14 @@ END Fullint64DivWin
     umulh x22, x13, x14
     mul x17, x15, x14
     umulh x23, x15, x14
+.if !\lean
     and x3, x13, x30
     and x10, x15, x30
     adds x16, x16, x3
     cinc x22, x22, hs
     adds x17, x17, x10
     cinc x23, x23, hs
+.endif
     ldp x15, x13, [x20, #-16]!
     subs x13, x13, x16
     sbcs x15, x15, x17
@@ -456,6 +471,12 @@ END Fullint64DivWin
     mul x23, x15, x14
     mul x25, x16, x14
     mul x26, x17, x14
+.if \lean
+    umulh x13, x13, x14
+    umulh x15, x15, x14
+    umulh x16, x16, x14
+    umulh x17, x17, x14
+.else
     and x3, x13, x30
     and x10, x15, x30
     umulh x13, x13, x14
@@ -472,6 +493,7 @@ END Fullint64DivWin
     cinc x16, x16, hs
     adds x26, x26, x10
     cinc x17, x17, hs
+.endif
     ldp x27, x28, [x20, #-16]!
     subs x22, x28, x22
     sbcs x23, x27, x23
@@ -523,7 +545,7 @@ END Fullint64DivWin
 56: str x29, [x2], #8
 .endm
 
-.macro DIV_LONG appr
+.macro DIV_LONG appr, lean=0
     sxtw x4, w4
     sxtw x5, w5
     SAVE_X19_X24
@@ -651,7 +673,7 @@ END Fullint64DivWin
     sub x4, x4, #1
 74: ldp x11, x12, [x6]                  // the window's top two words
     cbz x4, 64f                         // (Div with lenA = lenB: that word was the quotient)
-61: DIVN_STEP \appr, 66f
+61: DIVN_STEP \appr, 66f, \lean
     add x6, x6, #8                      // the next window: one word down
     subs x4, x4, #1
     b.ne 61b
@@ -708,3 +730,11 @@ END Fullint64DivWIN_recip
 ENTRY Fullint64DivQWIN_recip
     DIV_LONG 1
 END Fullint64DivQWIN_recip
+
+ENTRY Fullint64DivWIN_recipl
+    DIV_LONG 0, 1
+END Fullint64DivWIN_recipl
+
+ENTRY Fullint64DivQWIN_recipl
+    DIV_LONG 1, 1
+END Fullint64DivQWIN_recipl

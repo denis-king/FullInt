@@ -239,6 +239,13 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   0.71-0.73, 17872 0.81 -> 0.71, 35728 0.81 -> 0.68-0.72; a few sizes within noise or up to 1%
   more (4864, 5312, 10624). Cortex-X1: 4352 1.01 -> 0.95-0.96, 8688 0.98-1.00 -> 0.88, 12288
   0.78-0.80 -> 0.75-0.78, 17376 0.92-0.94 -> 0.84-0.87, 24576 0.79 -> 0.75-0.77.
+- **Changed - the long division's pass on wide ARM64 cores** (C++ and .NET; arm64/Div.s, the
+  `_recipl` entries): a step multiplies the divisor by the corrected quotient word, no divisor
+  added back through the ALUs - three ALU operations a word fewer where the ALUs, not the
+  multiplier, are the limit (narrow cores keep the other: Neoverse-N1 1.05-1.10 of the time at
+  4-12 words). Cortex-X1, of the time: 2N / N Div 0.76-0.82 at 24-192 words, Quotient 0.79-0.88,
+  Burnikel–Ziegler 384-1024 0.95-0.96; against GMP a / b 16-48 words 1.04-1.11 -> 0.91-0.98,
+  64-208 1.10-1.16 -> 0.85-0.93, 432-1216 1.07-1.15 -> 0.99-1.08.
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps
