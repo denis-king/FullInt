@@ -106,6 +106,20 @@ namespace FullNumerics
         public static int Split3Below { get; set; } = 0;
 
         /// <summary>
+        /// Three blocks also where the divisor is above a power of two by less than this percent of
+        /// it: n / 2 just over half of it fills its transforms poorly, n / 3 below that well (0:
+        /// never; C++ on narrow ARM64 cores 50, Neoverse-N1 2N / N 3-14% less; here 0 - not measured).
+        /// </summary>
+        public static int Split3Above { get; set; } = 0;
+
+        static bool Split3(int n)
+        {
+            int p = 1;
+            while (p <= n / 2) p *= 2;
+            return n < Split3Below || (n > p && 100L * (n - p) < (long)Split3Above * p);
+        }
+
+        /// <summary>
         /// From this many full quotient blocks the transforms of the factors they share (B' for the
         /// cyclic q̂·B', I's top words for q̂ = X·I where the plain transform is filled to 5/6)
         /// are made once, as a prepared divisor's (0: never). C++ Neoverse-N1 2N / N: a / b 4-7%
@@ -241,7 +255,7 @@ namespace FullNumerics
                 }
                 else
                 {
-                    if (split == 0) split = qn >= 2 * n || n < SplitFrom ? 1 : n < Split3Below ? 3 : 2;
+                    if (split == 0) split = qn >= 2 * n || n < SplitFrom ? 1 : Split3(n) ? 3 : 2;
                     // blocks of n / split words (k divisor lengths of quotient: of qn / (k·split)
                     // if shorter): a quotient a word or two over (the shift of A, the guard word)
                     // goes into a short first block, the others keep the even length

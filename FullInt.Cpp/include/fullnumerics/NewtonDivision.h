@@ -4,6 +4,7 @@
 #include <fullnumerics/FullIntCore.h>
 #include <fullnumerics/Karatsuba.h>
 
+#include <bit>
 #include <vector>
 
 namespace fullnumerics {
@@ -135,6 +136,22 @@ struct NewtonDivision
 #else
     static inline int Split3Below = 0;
 #endif
+    // Three blocks also where n is above a power of two 2^a by less than this percent of it: n / 2
+    // just over 2^(a-1) fills its transforms poorly, n / 3 below it well (0: never). Narrow ARM64
+    // 50 (Neoverse-N1, 2N / N a / b against GMP, two runs: 1.07-1.5·2^a 3-14% less - 1120 0.99-1.02
+    // -> 0.88-0.90, 2240 0.955 -> 0.83-0.85, 4464 0.85 -> 0.75, 8928 0.83 -> 0.71-0.73, 17872
+    // 0.81 -> 0.71, 35728 0.81 -> 0.68-0.72; some within noise or up to 1% more, 4864, 5312, 10624;
+    // from 1.5·2^a two blocks win, 1728-2048, 3152-3760, 13776-15024 3-15%). Elsewhere 0.
+#if FULLINT_ARM64
+    static inline int Split3Above = Cpu::ArmNarrow() ? 50 : 0;
+#else
+    static inline int Split3Above = 0;
+#endif
+    static bool Split3(size_t n)
+    {
+        size_t p = std::bit_floor(n);
+        return n < (size_t)Split3Below || (n > p && 100 * (n - p) < (size_t)Split3Above * p);
+    }
 
     static bool Use(size_t dividendLength, size_t divisorLength, bool quotientOnly = false)
     {
