@@ -458,10 +458,476 @@ ENTRY %1
 	jmp .stored
 %endmacro
 
-DIV_RECIP_LONG Fullint64DivWIN_recip, 0, 0
-DIV_RECIP_LONG Fullint64DivWIN_recipadx, 1, 0     ; BMI2 + ADX
-DIV_RECIP_LONG Fullint64DivQWIN_recip, 0, 1
-DIV_RECIP_LONG Fullint64DivQWIN_recipadx, 1, 1
+DIV_RECIP_LONG Fullint64DivWIN_recipf, 0, 0
+DIV_RECIP_LONG Fullint64DivWIN_recipadxf, 1, 0    ; BMI2 + ADX
+DIV_RECIP_LONG Fullint64DivQWIN_recipf, 0, 1
+DIV_RECIP_LONG Fullint64DivQWIN_recipadxf, 1, 1
+
+; =============================================================================
+;  The kernels above as the entries run them: B and U normalized once (B copied shifted onto the
+;  stack, U shifted as it is copied; B with its top bit set: B itself), so a step works on whole
+;  words: the top two words of the window stay in registers (r15, rbp), the 3-by-2 estimate gives
+;  them as its remainder (r1 : r0), and the pass W -= q^*B covers B's words below its top two only
+;  (B[2 ..] against W[3 ..]), its carry taken from (r2 : r1 : r0). No shifts in a step, two words
+;  of the pass fewer, and the next estimate waits for the pass's carry only, not for words
+;  reloaded from memory. A divisor of more than DIVN_STACK words to shift goes to the kernels
+;  above (W in memory, shifted on the fly). The same arithmetic as arm64/Div.s (DIVN_STEP).
+;
+;  The pass, four words a block: four products (mulx: q^ in rdx; or mul: q^ in r15), the row by
+;  an adc chain (its top word, the carry, in r13), W by a sbb chain on the borrow (rbp): two
+;  chains apart, short - the steps follow each other, so the pass's latency, not only its
+;  throughput, counts (Zen 3: ~0.55 ns a word, the multiplier's pace; the mulx / adcx / adox
+;  pass of the kernels above ~0.63).
+;
+;  Frame (below the eight pushes): [rsp + DN_*] the locals, B's shifted copy from rsp + DN_FRAME.
+;  Registers in a step: rsi B, rdi W (its top word), r15 / rbp W[0] / W[1] (n2 n1, then r1 r0);
+;  the rest scratch (the pass takes all of them).
+; =============================================================================
+
+DIVN_STACK equ 256
+%define DN_Q      rsp + 00h            ; the next quotient word's address
+%define DN_STEPS  rsp + 08h            ; steps left (this one included)
+%define DN_N      rsp + 10h            ; lenB
+%define DN_D1     rsp + 18h
+%define DN_D0     rsp + 20h
+%define DN_V      rsp + 28h
+%define DN_SH     rsp + 30h
+%define DN_R      rsp + 38h
+%define DN_FREE   rsp + 40h            ; the bytes to free at the end
+%define DN_R2     rsp + 48h            ; r2 before the pass: 0, or 1 (q^ = beta - 1)
+%define DN_KEPT   rsp + 50h            ; the words of B a step uses (DivQ: min(n, steps + 1))
+%define DN_RR1    rsp + 58h            ; r1, r0 during the pass
+%define DN_RR0    rsp + 60h
+DN_FRAME equ 70h
+
+; one word of the pass (the leftovers, from the low end): B[rcx + 1] against W[rcx + 2]; the
+; row's carry in r13, the borrow in rbp (0 / -1): two chains apart, the next word waits for neither
+%macro DN_PASS1 1
+%if %1
+	mulx r10, rax, [rsi + rcx*8 + 8]
+%else
+	mov rax, [rsi + rcx*8 + 8]
+	mul r15
+	mov r10, rdx
+%endif
+	add rax, r13
+	adc r10, 0
+	mov r13, r10
+	mov r11, [rdi + rcx*8 + 16]
+	add rbp, rbp                        ; CF = the borrow
+	sbb r11, rax
+	sbb rbp, rbp
+	mov [rdi + rcx*8 + 16], r11
+%endmacro
+
+; four words of the pass: B[rcx - 2 .. rcx + 1] against W[rcx - 1 .. rcx + 2]; the row (four
+; products, the carry, an adc chain - its top word the next carry), then W by a sbb chain on the
+; borrow: the carry's chain five operations a block, the borrow's six
+%macro DN_PASS4 1
+%if %1
+	mulx r10, rax, [rsi + rcx*8 + 8]    ; h0 l0 (the lowest word)
+	mulx r11, rbx, [rsi + rcx*8]        ; h1 l1
+	mulx r12, r8, [rsi + rcx*8 - 8]     ; h2 l2
+	add rax, r13
+	mulx r13, r9, [rsi + rcx*8 - 16]    ; h3 l3 (mulx leaves the flags)
+%else
+	mov rax, [rsi + rcx*8 + 8]
+	mul r15
+	mov r10, rdx                        ; h0, l0 in r9 for now
+	mov r9, rax
+	mov rax, [rsi + rcx*8]
+	mul r15
+	mov rbx, rax                        ; l1
+	mov r11, rdx                        ; h1
+	mov rax, [rsi + rcx*8 - 8]
+	mul r15
+	mov r8, rax                         ; l2
+	mov r12, rdx                        ; h2
+	mov rax, [rsi + rcx*8 - 16]
+	mul r15                             ; h3 l3 in rdx rax
+	add r9, r13
+	mov r13, rdx
+	xchg rax, r9                        ; l0 in rax, l3 in r9
+%endif
+	adc rbx, r10
+	adc r8, r11
+	adc r9, r12
+	adc r13, 0
+	mov r10, [rdi + rcx*8 + 16]
+	mov r11, [rdi + rcx*8 + 8]
+	mov r12, [rdi + rcx*8]
+	mov r14, [rdi + rcx*8 - 8]
+	add rbp, rbp                        ; CF = the borrow
+	sbb r10, rax
+	sbb r11, rbx
+	sbb r12, r8
+	sbb r14, r9
+	sbb rbp, rbp
+	mov [rdi + rcx*8 + 16], r10
+	mov [rdi + rcx*8 + 8], r11
+	mov [rdi + rcx*8], r12
+	mov [rdi + rcx*8 - 8], r14
+%endmacro
+
+; one step on the window at rdi (W[0], W[1] in r15, rbp); the quotient word to [DN_Q], which
+; moves on; after it r15, rbp hold W[1], W[2] (the next window's top two). %1 appr (DivQ: the
+; pass on the top min(n, steps left + 1) words of B; (n2 n1) above (d1 d0) or r2 = 1 after the
+; pass jump to %3), %2 mulx
+%macro DIVN_STEP 3
+	mov rbx, [rdi + 16]                 ; n0
+	mov qword [DN_R2], 0
+%if %1
+	cmp r15, [DN_D1]
+	jb %%est
+	ja %3                               ; (n2, n1) > (d1, d0): the left-out error only
+	cmp rbp, [DN_D0]
+	je %%qmax
+	ja %3
+%else
+	cmp r15, [DN_D1]
+	jne %%est
+	cmp rbp, [DN_D0]
+	je %%qmax
+%endif
+%%est:                                  ; 3-by-2: (n2 n1 n0) / (d1 d0)
+	mov rax, [DN_V]
+	mul r15                             ; v * n2
+	add rax, rbp
+	adc rdx, r15                        ; (q : q0) = v*n2 + (n2 : n1)
+	mov r8, rax                         ; q0
+	mov rcx, rdx                        ; q
+	imul rdx, [DN_D1]
+	mov r15, rbp
+	sub r15, rdx                        ; r1 = n1 - d1*q
+	mov rbp, rbx
+	sub rbp, [DN_D0]
+	sbb r15, [DN_D1]                    ; (r1 : r0) = (r1 : n0) - (d1 : d0)
+	mov rax, [DN_D0]
+	mul rcx                             ; d0*q
+	sub rbp, rax
+	sbb r15, rdx                        ; (r1 : r0) -= d0*q
+	cmp r15, r8
+	adc rcx, 0                          ; q^ = q + 1 (r1 < q0) or q: two operations after r1
+	cmp r15, r8
+	sbb rax, rax
+	not rax                             ; mask = r1 >= q0
+	mov rdx, rax
+	and rax, [DN_D0]
+	and rdx, [DN_D1]
+	add rbp, rax
+	adc r15, rdx                        ; (r1 : r0) += mask & (d1 : d0)
+	cmp r15, [DN_D1]
+	jae %%fix                           ; rare: (r1 : r0) >= (d1 : d0)
+%%pass:
+	mov rax, [DN_Q]
+	mov [rax], rcx
+	test rcx, rcx
+	jz %%stored                         ; q^ = 0: the window below stays
+	mov [DN_RR1], r15                   ; (r1 : r0) wait in memory: the pass takes every register
+	mov [DN_RR0], rbp
+%if %2
+	mov rdx, rcx
+%else
+	mov r15, rcx
+%endif
+	xor r13d, r13d                      ; the carry (the row's word above)
+	xor ebp, ebp                        ; the borrow
+	mov rcx, [DN_KEPT]
+	sub rcx, 2                          ; the pass: B[2 .. kept-1] against W[3 .. kept]
+	jz %%passDone
+	test ecx, 3
+	jz %%blocks
+%%one:                                  ; the leftovers (kept - 2 mod 4) first, from the low end
+	DN_PASS1 %2
+	dec rcx
+	test ecx, 3
+	jnz %%one
+	test rcx, rcx
+	jz %%passDone
+%%blocks:
+	DN_PASS4 %2
+	sub rcx, 4
+	jnz %%blocks
+%%passDone:
+	sub r13, rbp                        ; owed to (r2 r1 r0): the carry + the borrow
+	mov rax, [DN_R2]
+	mov r15, [DN_RR1]
+	mov rbp, [DN_RR0]
+	sub rbp, r13                        ; (r2 r1 r0) -= it
+	sbb r15, 0
+	sbb rax, 0
+	js %%addBack
+%if %1
+	jnz %3                              ; the window reached beta^n (the left-out error)
+%endif
+%%stored:
+	add qword [DN_Q], 8
+	jmp %%end
+%%qmax:                                 ; q^ = beta - 1: (r2 r1 r0) = (n2 n1 n0) - (beta - 1)(d1 d0)
+	mov rcx, -1                         ;   = (d1 d0) + n0
+	mov rbp, [DN_D0]
+	add rbp, rbx
+	mov r15, [DN_D1]
+	adc r15, 0
+	setc al
+	movzx eax, al
+	mov [DN_R2], rax
+	jmp %%pass
+%%fix:
+	ja %%inc
+	cmp rbp, [DN_D0]
+	jb %%pass
+%%inc:
+	inc rcx                             ; q^ + 1, (r1 : r0) - (d1 : d0)
+	sub rbp, [DN_D0]
+	sbb r15, [DN_D1]
+	jmp %%pass
+%%addBack:                              ; W < 0: q^ - 1, W += B (until the carry comes out of the top)
+	mov rdx, [DN_Q]
+	dec qword [rdx]
+	mov rcx, [DN_KEPT]
+	sub rcx, 2
+	clc
+	jz %%addTop
+%%addLoop:
+	mov rdx, [rsi + rcx*8 + 8]
+	adc [rdi + rcx*8 + 16], rdx
+	dec rcx
+	jnz %%addLoop
+%%addTop:
+	adc rbp, [DN_D0]
+	adc r15, [DN_D1]
+	adc rax, 0
+	js %%addBack
+	jmp %%stored
+%%end:
+%endmacro
+
+; the long division (Div: %2 = 0, DivQ: 1) on normalized B and U; %1 the name, %3 mulx,
+; %4 the kernel above for a divisor of more than DIVN_STACK words to shift
+%macro DIVN_LONG 4
+ENTRY %1
+%ifdef FULLINT_WIN64
+	mov rax, [rdx]                      ; B[0]
+	mov r10d, [rsp + 30h]               ; lenB
+%else
+	mov rax, [rsi]
+	mov r10d, r9d
+%endif
+	test rax, rax
+	js %%go                             ; normalized: B itself
+	cmp r10d, DIVN_STACK
+	ja KREF(%4)
+%%go:
+	WIN64_ARGS
+	push rbx
+	push rbp
+	push rsi
+	push rdi
+	push r12
+	push r13
+	push r14
+	push r15
+	movsxd r10, dword [rsp + 68h]       ; lenA (28h + 8 pushes)
+	movsxd r11, dword [rsp + 70h]       ; n = lenB
+	mov rdi, [rsp + 78h]                ; work
+	mov rsi, rdx                        ; B
+	mov rax, [rsi]
+	bsr rbx, rax
+	xor ebx, 63                         ; sh
+	xor r12d, r12d                      ; B's copy: n words (rounded up to 16 bytes) when sh != 0
+	test ebx, ebx
+	jz %%noCopy
+	lea r12, [r11*8 + 15]
+	and r12, -16
+%%noCopy:
+	lea r13, [r12 + DN_FRAME]
+	sub rsp, r13
+	mov [DN_FREE], r13
+	mov [DN_Q], r8
+	mov [DN_R], r9
+	mov [DN_N], r11
+	mov [DN_KEPT], r11
+	mov [DN_SH], rbx
+	mov r8, rcx                         ; A
+	mov ecx, ebx                        ; cl = sh
+	test ebx, ebx
+	jz %%bDone
+	lea r12, [rsp + DN_FRAME]           ; B << sh onto the stack
+	mov rax, [rsi]
+	xor edx, edx
+	inc rdx
+%%bCopy:
+	mov r9, [rsi + rdx*8]
+	shld rax, r9, cl
+	mov [r12 + rdx*8 - 8], rax
+	mov rax, r9
+	inc rdx
+	cmp rdx, r11
+	jb %%bCopy
+	shl rax, cl
+	mov [r12 + rdx*8 - 8], rax
+	mov rsi, r12
+%%bDone:
+	xor eax, eax                        ; U = [0, A (, 0)] << sh: U[i] = A[i-1]:A[i] >> (64 - sh)
+	xor edx, edx
+%%uCopy:
+	mov r9, [r8 + rdx*8]
+	shld rax, r9, cl
+	mov [rdi + rdx*8], rax
+	mov rax, r9
+	inc rdx
+	cmp rdx, r10
+	jb %%uCopy
+	shl rax, cl
+	mov [rdi + rdx*8], rax
+	sub r10, r11
+	inc r10                             ; steps = lenA - lenB + 1
+%if %2
+	mov qword [rdi + rdx*8 + 8], 0
+	inc r10                             ; one more: the guard word
+%endif
+	mov [DN_STEPS], r10
+
+	; v: 2-by-1 reciprocal of d1, then adjusted for d0 (as the kernels above)
+	mov r12, [rsi]
+	mov r13, [rsi + 8]
+	mov [DN_D1], r12
+	mov [DN_D0], r13
+	mov rdx, r12
+	not rdx
+	mov rax, -1
+	div r12
+	mov r14, rax
+	mov rax, r12
+	imul rax, r14
+	add rax, r13
+	jnc %%inv1
+	dec r14
+	cmp rax, r12
+	jb %%inv0
+	dec r14
+	sub rax, r12
+%%inv0:
+	sub rax, r12
+%%inv1:
+	mov rbx, rax
+	mov rax, r13
+	mul r14
+	add rbx, rdx
+	jnc %%invDone
+	dec r14
+	cmp rbx, r12
+	jb %%invDone
+	ja %%inv2
+	cmp rax, r13
+	jb %%invDone
+%%inv2:
+	dec r14
+%%invDone:
+	mov [DN_V], r14
+
+	; U[0] = 0 (always when sh = 0): the first window [0, U[1 .. n]] is below 2B, its quotient
+	; word 0 or 1 - by a comparison and a subtraction, not a step
+	cmp qword [rdi], 0
+	jne %%top
+	xor ecx, ecx
+%%cmp:
+	mov rax, [rdi + rcx*8 + 8]
+	cmp rax, [rsi + rcx*8]
+	jne %%cmpDone
+	inc rcx
+	cmp rcx, r11
+	jb %%cmp                            ; all equal: CF = 0 (>=)
+%%cmpDone:
+	mov eax, 0
+	jb %%first                          ; U[1 .. n] < B: 0
+	mov rcx, r11                        ; U[1 .. n] -= B from the low end
+	clc
+%%sub1:
+	mov rax, [rsi + rcx*8 - 8]
+	sbb [rdi + rcx*8], rax
+	dec rcx
+	jnz %%sub1
+	mov eax, 1
+%%first:
+	mov rdx, [DN_Q]
+	mov [rdx], rax
+	add qword [DN_Q], 8
+	add rdi, 8                          ; the next window: one word down
+	dec qword [DN_STEPS]
+%%top:
+	mov r15, [rdi]                      ; the window's top two words
+	mov rbp, [rdi + 8]
+	cmp qword [DN_STEPS], 0
+	je %%done                           ; (Div with lenA = lenB: that word was the quotient)
+%%step:
+%if %2
+	mov rax, [DN_STEPS]                 ; the words of B kept: min(n, steps left + 1)
+	inc rax
+	cmp rax, [DN_N]
+	cmova rax, [DN_N]
+	mov [DN_KEPT], rax
+%endif
+	DIVN_STEP %2, %3, %%sat
+	add rdi, 8                          ; the next window: one word down
+	dec qword [DN_STEPS]
+	jnz %%step
+%%done:
+%if %2
+	xor eax, eax                        ; 0: Q' within 1
+%%ret:
+%else
+	; the remainder: the last window's low n words (r15, rbp, then [rdi + 16 ..]) shifted back
+	; by sh -> R[2 ..]; R[0] = R[1] = 0
+	mov [rdi], r15
+	mov [rdi + 8], rbp
+	mov rcx, [DN_SH]
+	mov rdx, [DN_R]
+	mov r11, [DN_N]
+	xor eax, eax
+	mov [rdx], rax
+	mov [rdx + 8], rax
+	xor r8d, r8d                        ; the word above
+	xor r9d, r9d
+%%rem:
+	mov rax, [rdi + r9*8]
+	mov r10, rax
+	shrd rax, r8, cl                    ; (sh = 0: rax as it is)
+	mov [rdx + r9*8 + 16], rax
+	mov r8, r10
+	inc r9
+	cmp r9, r11
+	jb %%rem
+%endif
+	add rsp, [DN_FREE]
+	pop r15
+	pop r14
+	pop r13
+	pop r12
+	pop rdi
+	pop rsi
+	pop rbp
+	pop rbx
+	WRET
+%if %2
+%%sat:                                  ; saturated: the rest of Q' (this word on) beta - 1
+	mov rdx, [DN_Q]
+	mov rcx, [DN_STEPS]
+%%satLoop:
+	mov qword [rdx], -1
+	add rdx, 8
+	dec rcx
+	jnz %%satLoop
+	mov eax, 1
+	jmp %%ret
+%endif
+%endmacro
+
+DIVN_LONG Fullint64DivWIN_recip, 0, 0, Fullint64DivWIN_recipf
+DIVN_LONG Fullint64DivWIN_recipadx, 0, 1, Fullint64DivWIN_recipadxf     ; BMI2 (mulx)
+DIVN_LONG Fullint64DivQWIN_recip, 1, 0, Fullint64DivQWIN_recipf
+DIVN_LONG Fullint64DivQWIN_recipadx, 1, 1, Fullint64DivQWIN_recipadxf
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here

@@ -23,6 +23,12 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   1.08-1.30 -> 0.78-0.83); the long division on normalized operands, the pass two words a step
   shorter, the quotient alone (a / b) from 8 divisor words: a / b 0.84-0.92 of the time at 4-32
   words, a % b 0.88-0.95 (N1 and Cortex-X1). .NET and C++ alike.
+- **Changed - x64 and x86 long division:** the ARM64 scheme - operands normalized once, the
+  window's top two words from the estimate's remainder, the pass two words shorter, on x64 a new
+  pass (four words a block, the row's carry and the borrow in two short chains). x64 against fat
+  GMP (C++): a / b 1.05-1.17 at 16-256 words (was 1.16-1.31), a % b 0.99-1.14 (was 1.03-1.27);
+  the kernel 0.85-0.94 of the time, the quotient alone 0.79-0.94; x86 0.86-0.97. .NET and C++
+  alike.
 - **Changed - C++ products:** the Karatsuba level adds its middle in place (5m words of passes,
   not 6m); on Neoverse-N1 Toom-4 from 128 words: products 0.96 of the time at 128 words, 0.98 at
   16-64 and 256, Toom-6 from 256 (320-384 words 0.93-0.96); x64 0.98.

@@ -888,8 +888,463 @@ ENTRY %1
 	jmp .stored
 %endmacro
 
-DIV_RECIP_V2 Fullint64DivWIN_recip_v2, 0
-DIV_RECIP_V2 Fullint64DivQWIN_recip, 1
+DIV_RECIP_V2 Fullint64DivWIN_recip_v2f, 0
+DIV_RECIP_V2 Fullint64DivQWIN_recipf, 1
+
+; =============================================================================
+;  The word version as the entries run it: B and U normalized once (B copied shifted onto the
+;  stack, U shifted as A is copied into work; B with its top bit set: B itself), so a step reads
+;  whole digits - no shld per step - and the pass covers B's words below its top two only:
+;  the two ministeps give T - q^ * S, the window's top two words after the step, and the pass
+;  W -= q^ * B[2 ..] runs on them (its borrow into W[0], the sign). Two words of the pass fewer a
+;  step. A divisor of more than DIVN_STACK words to shift goes to the version above. The same
+;  arithmetic as x64/DivRecip.asm (DIVN_LONG) and arm64/Div.s (DIVN_STEP).
+; =============================================================================
+
+DIVN_STACK equ 256
+%define V_BP    esp+88          ; B normalized (BN, or B itself)
+%define BN      esp+128
+%define FRN     (128 + 8 * DIVN_STACK)
+%define NA_A    esp+FRN+20
+%define NA_B    esp+FRN+24
+%define NA_Q    esp+FRN+28
+%define NA_R    esp+FRN+32
+%define NA_LA   esp+FRN+36
+%define NA_LB   esp+FRN+40
+%define NA_W    esp+FRN+44
+
+; (0, the ebp words at esi) << (32 a + cl) -> ebp + 1 words at edi, a = [V_A] (0 / 1):
+; out[i] from X[i], X[i + 1] (X = (0, src, 0)), the current word in eax (high) : ebx (low).
+; eax, ebx, edx, esi, edi, ebp clobbered
+%macro SHLW1 1
+	xor eax, eax
+	xor ebx, ebx
+%%loop:
+	mov edx, [esi + 4]          ; next.hi
+%if %1 == 0
+	shld eax, ebx, cl
+	mov [edi + 4], eax
+	shld ebx, edx, cl
+	mov [edi], ebx
+	mov eax, edx
+	mov ebx, [esi]
+%else
+	shld ebx, edx, cl
+	mov [edi + 4], ebx
+	mov ebx, [esi]
+	mov eax, edx
+	shld edx, ebx, cl
+	mov [edi], edx
+%endif
+	add esi, 8
+	add edi, 8
+	dec ebp
+	jnz %%loop
+%if %1 == 0
+	shld eax, ebx, cl
+	shl ebx, cl
+	mov [edi + 4], eax
+	mov [edi], ebx
+%else
+	shl ebx, cl
+	mov [edi + 4], ebx
+	mov dword [edi], 0
+%endif
+%endmacro
+
+%macro SHLW 0
+	cmp dword [V_A], 0
+	jne %%a1
+	SHLW1 0
+	jmp %%done
+%%a1:
+	SHLW1 1
+%%done:
+%endmacro
+
+; the ebp words at esi >> (32 a + cl) -> ebp words at edi, a = [V_A]: out[i] from W[i], W[i - 1]
+; (W[-1] = 0), the previous word in eax (high) : ebx (low). eax, ebx, edx, esi, edi, ebp clobbered
+%macro SHRW1 1
+	xor eax, eax
+	xor ebx, ebx
+%%loop:
+%if %1 == 0
+	mov edx, [esi + 4]          ; cur.hi
+	shrd edx, ebx, cl
+	mov [edi + 4], edx
+	mov eax, [esi]
+	mov edx, [esi + 4]
+	shrd eax, edx, cl
+	mov [edi], eax
+	mov ebx, [esi]
+%else
+	mov edx, [esi + 4]          ; cur.hi
+	shrd edx, ebx, cl
+	mov [edi], edx
+	shrd ebx, eax, cl
+	mov [edi + 4], ebx
+	mov eax, [esi + 4]
+	mov ebx, [esi]
+%endif
+	add esi, 8
+	add edi, 8
+	dec ebp
+	jnz %%loop
+%endmacro
+
+%macro SHRW 0
+	cmp dword [V_A], 0
+	jne %%a1
+	SHRW1 0
+	jmp %%done
+%%a1:
+	SHRW1 1
+%%done:
+%endmacro
+
+; %1 the name, %2 = 1: the approximate quotient (as DIV_RECIP_V2), %3 the version above
+%macro DIVN_V2 3
+ENTRY %1
+	mov eax, [esp + 8]          ; B
+	test dword [eax + 4], 80000000h
+	jnz %%normalized
+	cmp dword [esp + 24], DIVN_STACK
+	ja KREF(%3)                 ; a long B to shift: the version above, arguments untouched
+%%normalized:
+	push ebp
+	push ebx
+	push esi
+	push edi
+	sub esp, FRN
+
+	; sh = a * 32 + b: the leading zeros of B[0]
+	mov esi, [NA_B]
+	xor edx, edx
+	mov eax, [esi + 4]
+	test eax, eax
+	jnz .shHigh
+	mov eax, [esi]
+	inc edx
+.shHigh:
+	bsr ecx, eax
+	xor ecx, 31
+	mov [V_A], edx
+	mov [V_B], ecx
+
+	; S = the top 4 digits of B normalized (B has >= 6 digits: lenB >= 3)
+	mov eax, [esi + 4]
+	mov [TT], eax
+	mov eax, [esi]
+	mov [TT + 4], eax
+	mov eax, [esi + 12]
+	mov [TT + 8], eax
+	mov eax, [esi + 8]
+	mov [TT + 12], eax
+	mov eax, [esi + 20]
+	mov [TT + 16], eax
+	mov eax, [esi + 16]
+	mov [TT + 20], eax
+	lea esi, [esp + TTOFF + edx*4]
+	mov eax, [esi]
+	mov ebx, [esi + 4]
+	shld eax, ebx, cl
+	mov [L_D1], eax             ; s3
+	mov eax, [esi + 8]
+	shld ebx, eax, cl
+	mov [L_D0], ebx             ; s2
+	mov ebx, [esi + 12]
+	shld eax, ebx, cl
+	mov [V_S1], eax             ; s1
+	mov eax, [esi + 16]
+	shld ebx, eax, cl
+	mov [V_S0], ebx             ; s0
+	INVERT_PI1                  ; v of (s3 s2)
+
+	; B normalized: B << sh into BN (sh = 0: B itself)
+	mov esi, [NA_B]
+	mov [V_BP], esi
+	mov eax, [V_A]
+	or eax, [V_B]
+	jz .bReady
+	lea edi, [BN]
+	mov [V_BP], edi
+	sub edi, 8                  ; (its top word 0, before BN)
+	mov ebp, [NA_LB]
+	mov ecx, [V_B]
+	SHLW
+.bReady:
+
+	; work = [guard][U: (0, A (, 0)) << sh]
+	mov edi, [NA_W]
+	xor eax, eax
+	mov [edi], eax
+	mov [edi + 4], eax
+	add edi, 8
+	mov esi, [NA_A]
+	mov ebp, [NA_LA]
+	mov ecx, [V_B]
+	SHLW
+%if %2
+	xor eax, eax
+	mov [edi + 8], eax
+	mov [edi + 12], eax
+%endif
+
+	mov eax, [NA_LA]
+	sub eax, [NA_LB]
+	inc eax
+%if %2
+	inc eax                     ; and the guard word
+%endif
+	mov [V_STEPS], eax          ; lenA - lenB + 1 quotient words
+	mov eax, [NA_Q]
+	mov [V_QP], eax
+	mov eax, [NA_LB]
+	mov [V_LB], eax
+	mov ebp, [NA_W]
+	add ebp, 8                  ; W: the first window (U[0])
+
+.step:
+	; TT = T, the top 6 digits of W (normalized)
+	mov eax, [ebp + 4]
+	mov [TT], eax
+	mov eax, [ebp]
+	mov [TT + 4], eax
+	mov eax, [ebp + 12]
+	mov [TT + 8], eax
+	mov eax, [ebp + 8]
+	mov [TT + 12], eax
+	mov eax, [ebp + 20]
+	mov [TT + 16], eax
+	mov eax, [ebp + 16]
+	mov [TT + 20], eax
+
+%if %2
+	; the top 4 digits of T == S: q^ = 2^64 - 1; above S: saturated (the left-out error)
+	mov eax, [TT]
+	cmp eax, [L_D1]
+	jb .mini
+	ja .saturate
+	mov eax, [TT + 4]
+	cmp eax, [L_D0]
+	jb .mini
+	ja .saturate
+	mov eax, [TT + 8]
+	cmp eax, [V_S1]
+	jb .mini
+	ja .saturate
+	mov eax, [TT + 12]
+	cmp eax, [V_S0]
+	jb .mini
+	ja .saturate
+%else
+	; the top 4 digits of T == S: q^ = 2^64 - 1
+	mov eax, [TT]
+	cmp eax, [L_D1]
+	jne .mini
+	mov eax, [TT + 4]
+	cmp eax, [L_D0]
+	jne .mini
+	mov eax, [TT + 8]
+	cmp eax, [V_S1]
+	jne .mini
+	mov eax, [TT + 12]
+	cmp eax, [V_S0]
+	jne .mini
+%endif
+	mov dword [QLO], -1
+	mov dword [QHI], -1
+	; T - (2^64 - 1) S = (W[2] + S's low word) + (S's high word) 2^64: W[0 .. 2] (W[0]: the carry)
+	mov eax, [V_S0]
+	add [ebp + 16], eax
+	mov eax, [V_S1]
+	adc [ebp + 20], eax
+	mov eax, [L_D0]
+	mov edx, [L_D1]
+	adc eax, 0
+	adc edx, 0
+	mov [ebp + 8], eax
+	mov [ebp + 12], edx
+	mov eax, 0
+	adc eax, 0
+	mov [ebp], eax
+	mov dword [ebp + 4], 0
+	jmp .submul
+.mini:
+	MINISTEP 0
+	mov [QHI], ebx
+	MINISTEP 4
+	mov [QLO], ebx
+	or ebx, [QHI]
+	jz .stored                  ; q^ = 0: W stays
+	; T - q^ S = TT[2 .. 5]: W[1], W[2]; W[0] = 0
+	xor eax, eax
+	mov [ebp], eax
+	mov [ebp + 4], eax
+	mov eax, [TT + 8]
+	mov [ebp + 12], eax
+	mov eax, [TT + 12]
+	mov [ebp + 8], eax
+	mov eax, [TT + 16]
+	mov [ebp + 20], eax
+	mov eax, [TT + 20]
+	mov [ebp + 16], eax
+
+.submul:                        ; W -= q^ * B[2 ..], from the low end (as the pass above)
+	mov edi, [V_BP]
+	mov esi, [V_LB]
+%if %2
+	mov eax, [V_STEPS]
+	add eax, 2                  ; the words of B kept: min(lenB, steps left + 2)
+	cmp esi, eax
+	jbe .submulCount
+	mov esi, eax
+.submulCount:
+%endif
+	dec esi
+	align 16
+.submulLoop:
+	mov eax, [edi + esi*8]      ; B[i] * q^ = P3:P2:P1:P0 (P2:P1 in ecx:ebx)
+	mul dword [QLO]
+	mov [P0], eax
+	mov ebx, edx
+	mov eax, [edi + esi*8]
+	mul dword [QHI]
+	add ebx, eax
+	mov ecx, edx
+	adc ecx, 0
+	mov eax, [edi + esi*8 + 4]
+	mul dword [QLO]
+	add ebx, eax
+	adc ecx, edx
+	mov dword [P3], 0
+	adc dword [P3], 0
+	mov eax, [edi + esi*8 + 4]
+	mul dword [QHI]
+	add ecx, eax
+	adc [P3], edx
+
+	mov eax, [P0]
+	sub [ebp + esi*8 + 8], eax  ; W[i + 1] -= the low half
+	sbb [ebp + esi*8 + 12], ebx
+	mov eax, [P3]
+	sbb [ebp + esi*8], ecx      ; W[i] -= the high half
+	sbb [ebp + esi*8 + 4], eax
+	sbb dword [ebp + esi*8 - 8], 0   ; W[i - 1] -= borrow
+	sbb dword [ebp + esi*8 - 4], 0
+	jc .borrow                  ; rare: the borrow runs further
+.borrowDone:
+	dec esi
+	cmp esi, 2
+	jae .submulLoop
+
+	mov eax, [ebp]
+	or eax, [ebp + 4]
+%if %2
+	jz .stored
+	test dword [ebp + 4], 80000000h
+	jnz .addBack                ; W < 0 (rare): its top word is beta - 1
+	jmp .saturate               ; a small top word: the window reached B (the left-out error)
+%else
+	jnz .addBack                ; W < 0 (rare): its top word is not 0
+%endif
+.stored:
+	mov edx, [V_QP]
+	mov eax, [QLO]
+	mov [edx], eax
+	mov eax, [QHI]
+	mov [edx + 4], eax
+	add edx, 8
+	mov [V_QP], edx
+	add ebp, 8                  ; the next window
+	dec dword [V_STEPS]
+	jnz .step
+%if %2
+	xor eax, eax                ; 0: Q' within 1
+.done:
+	xor edx, edx                ; (the result is u64: edx:eax)
+%else
+
+	; the remainder: the low lenB words of the last window (at ebp now) >> sh -> R[2 ..]
+	mov edx, [NA_R]
+	xor eax, eax
+	mov [edx], eax
+	mov [edx + 4], eax
+	mov [edx + 8], eax
+	mov [edx + 12], eax
+	lea edi, [edx + 16]
+	mov esi, ebp
+	mov ebp, [V_LB]
+	mov ecx, [V_B]
+	SHRW
+%endif
+
+	add esp, FRN
+	pop edi
+	pop esi
+	pop ebx
+	pop ebp
+	ret
+
+;------------------------------------------------------------------------------
+; cold paths
+;------------------------------------------------------------------------------
+.borrow:                        ; the borrow out of W[i - 1]: on up (past W[0]: dropped)
+	lea eax, [esi - 2]
+.borrowLoop:
+	cmp eax, -1
+	jl .borrowDone
+	sub dword [ebp + eax*8], 1
+	sbb dword [ebp + eax*8 + 4], 0
+	jnc .borrowDone
+	dec eax
+	jmp .borrowLoop
+
+%if %2
+.saturate:                      ; the rest of Q' (this word on) is beta - 1
+	mov edx, [V_QP]
+	mov ecx, [V_STEPS]
+.saturateLoop:
+	mov dword [edx], -1
+	mov dword [edx + 4], -1
+	add edx, 8
+	dec ecx
+	jnz .saturateLoop
+	mov eax, 1                  ; 1: saturated
+	jmp .done
+%endif
+
+.addBack:                       ; q^ - 1, W += B, until the top word of W is 0
+	sub dword [QLO], 1
+	sbb dword [QHI], 0
+	mov edi, [V_BP]
+	mov esi, [V_LB]
+%if %2
+	mov eax, [V_STEPS]
+	add eax, 2                  ; the same words of B as the pass
+	cmp esi, eax
+	jbe .addBackCount
+	mov esi, eax
+.addBackCount:
+%endif
+	xor eax, eax                ; CF = 0
+.addBackLoop:
+	mov eax, [edi + esi*8 - 8]
+	adc [ebp + esi*8], eax
+	mov eax, [edi + esi*8 - 4]
+	adc [ebp + esi*8 + 4], eax
+	dec esi
+	jnz .addBackLoop
+	adc dword [ebp], 0
+	adc dword [ebp + 4], 0
+	mov eax, [ebp]
+	or eax, [ebp + 4]
+	jnz .addBack
+	jmp .stored
+%endmacro
+
+DIVN_V2 Fullint64DivWIN_recip_v2, 0, Fullint64DivWIN_recip_v2f
+DIVN_V2 Fullint64DivQWIN_recip, 1, Fullint64DivQWIN_recipf
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here
