@@ -536,7 +536,16 @@ private:
     static FullInt addMagnitudes(CSpan a, CSpan b, bool negative);
     static FullInt subMagnitudes(CSpan a, CSpan b, bool neg1, bool neg2);
     static FullInt multGeneral(const FullInt& value1, const FullInt& value2);
-    static void divRem(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder);
+    // the quotient alone and with the remainder built apart (FullIntEngine.cpp): the quotient's
+    // short way (FullIntCore::Quotient inline) grew the remainder's function too (Neoverse-N1:
+    // a % b of 4-8 words 1-2% slower)
+    static void divRem(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder)
+    {
+        if (remainder) divRemT<true>(value1, value2, quotient, remainder);
+        else divRemT<false>(value1, value2, quotient, nullptr);
+    }
+    template <bool WithRemainder>
+    static void divRemT(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder);
     static FullInt bitwise(int op, const FullInt& value1, const FullInt& value2);
     static FullInt shiftLeftGeneral(const FullInt& value, int shift);
     static FullInt shiftRightGeneral(const FullInt& value, int shift);

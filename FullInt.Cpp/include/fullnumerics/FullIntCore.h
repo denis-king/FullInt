@@ -188,8 +188,11 @@ struct FullIntCore
     // against Div (the kernel keeping min(lenB, steps left + 2) words of B): x64 (Zen 3) 6 words
     // 1.0, 8 0.95, 12 0.8, 16 0.77, 32 0.67; x86 6 1.03, 8 0.93, 12 0.88, 16 0.77
 #if FULLINT_ARM64
-    // the AArch64 kernel (Neoverse-N1): 6 words 1.0, 8 0.91, 12 0.82, 16 0.76
-    static constexpr size_t QuotientWordsMin = 8;
+    // the AArch64 kernel (Neoverse-N1): 6 words 1.0, 8 0.91, 12 0.82, 16 0.76; from its least
+    // divisor, 3 words, with Quotient inline in the engine's a / b (FullIntEngine::divRemT<false>),
+    // a / b 2N / N against GMP: N1 3 words 1.28 -> 1.18, 4 1.28 -> 1.16, 5-7 1.33-1.37 -> 1.15;
+    // Cortex-X1 5-7 1.10-1.18 -> 1.03-1.04
+    static constexpr size_t QuotientWordsMin = 3;
 #elif FULLINT_WORD64
     static constexpr size_t QuotientWordsMin = 10;
 #else
@@ -197,8 +200,9 @@ struct FullIntCore
 #endif
 
     // guardRoom: quotient.data() has a word more after the quotient, the kernel writes there
-    // directly (the guard word in it; no copy)
-    static void Quotient(CSpan dividend, CSpan divisor, Span quotient, bool guardRoom = false) noexcept
+    // directly (the guard word in it; no copy). Inline: a call of its own (its frame, the stack
+    // buffer's guard) cost the engine's a / b about 5 ns (Neoverse-N1, 8-24 words)
+    FULLINT_FORCEINLINE static void Quotient(CSpan dividend, CSpan divisor, Span quotient, bool guardRoom = false) noexcept
     {
         size_t la = dividend.size(), lb = divisor.size(), lq = quotient.size();
         if (Cpu::Has(Cpu::Recip) && lb >= QuotientWordsMin && la > lb)

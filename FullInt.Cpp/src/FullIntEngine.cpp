@@ -748,8 +748,10 @@ FullInt FullIntEngine::div(const FullInt& value1, const FullInt& value2, FullInt
 // The results are built in their own buffers; one that is an operand goes through
 // divRemAliased (locals moved in at the end - out of line: their unwind frame cost every short
 // division several ns).
-void FullIntEngine::divRem(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder)
+template <bool WithRemainder>
+void FullIntEngine::divRemT(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder)
 {
+    if constexpr (!WithRemainder) remainder = nullptr;   // every remainder branch folded away
     if ((quotient && (quotient == &value1 || quotient == &value2)) ||
         (remainder && (remainder == &value1 || remainder == &value2 || remainder == quotient)))
     {
@@ -872,6 +874,9 @@ void FullIntEngine::divRem(const FullInt& value1, const FullInt& value2, FullInt
     if (remainder) remainder->Normalize(neg1);
     if (quotient) quotient->Normalize(neg1 != neg2);
 }
+
+template void FullIntEngine::divRemT<true>(const FullInt&, const FullInt&, FullInt*, FullInt*);
+template void FullIntEngine::divRemT<false>(const FullInt&, const FullInt&, FullInt*, FullInt*);
 
 void FullIntEngine::divRemAliased(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder)
 {

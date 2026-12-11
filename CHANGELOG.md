@@ -278,6 +278,14 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   of the product alone (Mulders' short product mirrored: 0.87-0.93 of the full product's time at
   64-1024 words), the reciprocal's D·Ih cyclic below 724 words too where it fills the transform
   to 7/8: N1 a / b at 1024 words 1.10 -> 1.00 of GMP's time, 1536 1.10 -> 1.06.
+- **Changed - short a / b (C++):** the quotient alone and the division with a remainder are
+  built apart (`divRemT<false>` / `<true>`), the kernel's approximate quotient inline in the
+  first (a call of its own cost about 5 ns); on ARM64 the quotient alone from 3 divisor words
+  (was 8). a / b 2N / N against GMP, medians: Neoverse-N1 4 words 0.95 -> 0.89 (into a result
+  1.12 -> 1.07), 8 1.06 -> 1.03 (1.12 -> 1.09), 16 1.08 -> 1.06 into a result, 5-7 words
+  1.33-1.37 -> 1.15; Cortex-X1 4 0.61 -> 0.57 (1.03 -> 0.98), 8 1.04 -> 1.01 into a result,
+  5-7 1.10-1.18 -> 1.03-1.04; x64 into a result 4 0.77 -> 0.69, 8 0.87 -> 0.82. a % b within
+  noise but N1 at 4 words (0.84 -> 0.87).
 
 ## 1.0.0-preview.1
 
