@@ -253,6 +253,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   level from 40 (was 48). Cortex-X1 against GMP, medians of three: products 304 words 1.03 ->
   0.96, 336-464 1.04-1.08 -> 0.97-1.02, 160 1.05 -> 1.00; squares 304-512 1.05-1.10 ->
   1.00-1.06; a / b 2N / N 656-944 1.03-1.09 -> 1.02-1.05.
+  Squares there on their own Toom-3 / Toom-4 thresholds, 256 / 320 (were the products' 192 /
+  256): 192-208 words 1.04-1.06 -> 0.99-1.01, 272 1.02 -> 0.99. A squares' own Toom-6 threshold
+  too (`SqrToom6Threshold`, `sqrtoom6`; 0, as the products: from 384-640 it lost up to 8%).
 - **Changed - division on ARM64 (C++; the kernels .NET too):** a step's multiply-subtract pass
   starts from the 3-by-2 estimate's first quotient (the correction by one added through the ALUs,
   the multiplier no longer idle while it goes through); the approximate quotient (a / b) keeps

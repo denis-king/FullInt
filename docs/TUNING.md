@@ -75,7 +75,7 @@ kara = 64
 | `nttwrap` | (C++, ARM64) a balanced product just above a power of two m words (from this many): the cyclic product on m and the low part (0: off) |
 | `ntttft`, `ntttftblocks` | (C++, ARM64) the truncated transform from this many digits of product (0: off); its blocks, 8 or 16 (not tuned) |
 | `sqr` | a Karatsuba square level from this many words (below: the square kernel) |
-| `sqrtoom3`, `sqrtoom4` | (C++) squares' own Toom-3 / Toom-4 from this many words (0: the products'; not tuned) |
+| `sqrtoom3`, `sqrtoom4`, `sqrtoom6` | (C++) squares' own Toom-3 / Toom-4 / Toom-6 from this many words (0: the products'; not tuned) |
 | `mullo` | the short (low half) product splits from this many words |
 | `mullofull`, `mulhifull` | MultiplyLow / MultiplyHigh (C++ only) by the full product from this many words (0: never; not tuned) |
 | `bz`, `bzquotient`, `bzsplit` | Burnikel–Ziegler: the leaf size; `a / b` by its quotient; the quotient's split |
