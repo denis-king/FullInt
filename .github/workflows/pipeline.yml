@@ -372,9 +372,13 @@ jobs:
         with:
           name: nuget-package
           path: out/nuget
+      # codesign took the runner's clock for 182 s off the timestamp server's and refused the app's
+      # dylibs (December 2026): the clock set from the network, and no secure timestamp asked (the
+      # simulator's ad-hoc signature needs none)
       - name: Build the app for the simulator
         run: |
-          dotnet build pack/test-ios -c Debug -f net10.0-ios -p:RuntimeIdentifier=iossimulator-arm64             -p:FullIntVersion=${{ needs.pack.outputs.version }} -p:ValidateXcodeVersion=false
+          sudo sntp -sS time.apple.com || echo "::warning::sntp failed"
+          dotnet build pack/test-ios -c Debug -f net10.0-ios -p:RuntimeIdentifier=iossimulator-arm64             -p:FullIntVersion=${{ needs.pack.outputs.version }} -p:ValidateXcodeVersion=false             -p:CodesignExtraArgs=--timestamp=none
           echo "APP=$(ls -d pack/test-ios/bin/Debug/net10.0-ios/iossimulator-arm64/*.app)" >> "$GITHUB_ENV"
       - name: Run it on an iPhone simulator
         run: |
