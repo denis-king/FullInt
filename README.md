@@ -38,7 +38,12 @@ FullInt is at least as fast in every measured cell, from a single word up. The g
 
 For values that fit in 64 or 128 bits, `long` and `Int128` beat both.
 
-The C++ library on the same kernels runs at or ahead of GMP 6.3 on x64 and x86 (0.11–1.0 of its time in almost every cell) and on ARMv7 for most operations; on ARM64 it is behind in division (1.1–1.4×) and `ToString` (up to 1.5×). The tables: [docs/benchmarks/2026-11-27-all-platforms.md](docs/benchmarks/2026-11-27-all-platforms.md); the way there: [docs/HISTORY.md](docs/HISTORY.md).
+The C++ library on the same kernels is compared with GMP 6.3, and the result depends on how GMP was built (x64, Ryzen 7 7730U, December 2026):
+- **a generic build** (vcpkg's, compiled by MSVC; Ubuntu's `libgmp`): FullInt is at or ahead of it almost everywhere, on x64 and x86;
+- **a fat build** (MSYS2's: Zen 3 kernels picked at run time): ahead in products, addition, shifts, bitwise operations and `Parse`; behind in division at 8–256 words (1.05–1.2×);
+- **GMP built for this CPU** (its Zen 3 assembly and thresholds, GCC): behind in division and remainder at 8–1024 words (1.1–1.35×), products at 32–256 words (up to 1.13×) and `ToString` at 64–1024 words (up to 1.18×); ahead on 1–4 words, in bitwise operations and comparison, and from 4096 words.
+
+On ARM64 (Neoverse-N1, Cortex-X1, against Ubuntu's GMP) it is within a few percent of GMP in most cells (short division up to 1.15×), and on ARMv7 ahead in most operations. The November tables (against vcpkg's and Ubuntu's GMP): [docs/benchmarks/2026-11-27-all-platforms.md](docs/benchmarks/2026-11-27-all-platforms.md); the way there: [docs/HISTORY.md](docs/HISTORY.md).
 
 ## Quick start
 
@@ -143,7 +148,7 @@ How the native build works:
 | `-p:FullIntNativeRid=<rid>` | Build the native library for another RID |
 | `-p:FullIntSkipNative=true` | No native build; the managed core is used |
 
-The C++ library and its tests against GMP: [docs/CPP_INSTALL.md](docs/CPP_INSTALL.md) and `FullInt.Cpp/CMakePresets.json` (`x64-bench`, `x86-bench`).
+The C++ library and its tests against GMP: [docs/CPP_INSTALL.md](docs/CPP_INSTALL.md) and `FullInt.Cpp/CMakePresets.json` (`x64-bench`, `x86-bench`). The stronger references for the benchmark: `FullInt.Cpp/bench/gmp-fat-win.ps1` (Windows x64 against MSYS2's fat GMP) and `docker/test-linux-x64.ps1 -NoCSharp -NoCpp -Bench -GmpNative` (Linux x64 against GMP built for the machine's CPU).
 
 ## Repository
 

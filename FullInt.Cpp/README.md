@@ -51,9 +51,19 @@ FullInt's time divided by GMP's, below 1 means FullInt is faster. Windows x64 (R
 
 The large gains on 1-8 words come mostly from the inline storage (GMP allocates every new value);
 from about 16 words on it is the kernels and the algorithms against GMP's.
-- **x86:** at or ahead of GMP almost everywhere.
+
+The table is against vcpkg's GMP: built by MSVC, generic C. A stronger GMP narrows it:
+- **a fat build** (MSYS2's, Zen 3 kernels at run time): FullInt still ahead in products,
+  addition, shifts and `Parse`; behind in division at 8-256 words (1.05-1.2×);
+- **GMP built for the CPU** (Zen 3 assembly and thresholds, GCC on Linux): behind in division and
+  remainder at 8-1024 words (1.1-1.35×), products at 32-256 words (up to 1.13×), `ToString` at
+  64-1024 words (up to 1.18×); ahead on 1-4 words, in bitwise operations and from 4096 words.
+
+The scripts for both: `bench/gmp-fat-win.ps1` and `docker/test-linux-x64.ps1 -Bench -GmpNative`.
+- **x86:** at or ahead of vcpkg's GMP almost everywhere.
 - **ARMv7:** ahead in multiplication and most operations.
-- **ARM64 (Neoverse-N1):** behind in division (1.1-1.4×) and `ToString` (up to 1.5×).
+- **ARM64 (Neoverse-N1, Cortex-X1):** within a few percent of Ubuntu's GMP in most cells, short
+  division up to 1.15×.
 
 Every platform and operation, with the raw times:
 [docs/benchmarks/2026-11-27-all-platforms.md](../docs/benchmarks/2026-11-27-all-platforms.md).

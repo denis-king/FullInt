@@ -23,6 +23,10 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   1.08-1.30 -> 0.78-0.83); the long division on normalized operands, the pass two words a step
   shorter, the quotient alone (a / b) from 8 divisor words: a / b 0.84-0.92 of the time at 4-32
   words, a % b 0.88-0.95 (N1 and Cortex-X1). .NET and C++ alike.
+- **Added - stronger GMP references for the C++ benchmark:** `FullInt.Cpp/bench/gmp-fat-win.ps1`
+  (Windows x64 against MSYS2's fat GMP) and `docker/test-linux-x64.ps1 -Bench -GmpNative` (Linux x64
+  against GMP built for the CPU). The README and the C++ README now give the standing against these
+  too: vcpkg's GMP and Ubuntu's are generic builds, about 1.5x slower in products and division.
 - **Changed - x64 and x86 long division:** the ARM64 scheme - operands normalized once, the
   window's top two words from the estimate's remainder, the pass two words shorter, on x64 a new
   pass (four words a block, the row's carry and the borrow in two short chains). x64 against fat

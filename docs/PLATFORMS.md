@@ -203,7 +203,11 @@ The script mounts the repository read-only and `run-tests.sh` copies it into the
 - runs the tests with the CPU's kernels and with `FULLINT_CPU=baseline`;
 - builds the `.so` and runs the .NET tests on the x64 asm core, in both CPU modes.
 
-CPU detection and kernel choice are the same as on Windows. First runs (Ryzen 7 7730U, WSL2): every test passed. C++ against Ubuntu's GMP (GCC, fat build) is within about 10% everywhere except short division at 4–32 words (1.14–1.58, open).
+CPU detection and kernel choice are the same as on Windows. Every test passes (Ryzen 7 7730U, WSL2). Ubuntu's `libgmp` is a generic x86-64 build, not a fat one: against it the C++ library is at or ahead almost everywhere (division 0.9–1.03 from 16 words; 4–8 words up to 1.18, into a result up to 1.37). `-GmpNative` builds GMP 6.3.0 from source for the machine's CPU (configure's own guess: zen3 assembly and thresholds) and benchmarks against it - the strongest reference: there division and remainder are 1.1–1.35× at 8–1024 words, products 1.02–1.13× at 32–256, `ToString` 1.04–1.18× at 64–1024.
+
+```powershell
+powershell -File docker/test-linux-x64.ps1 -NoCSharp -NoCpp -Bench -GmpNative   # CSV in out/linux-x64
+```
 
 ### Linux ARM64 on a cloud machine (native)
 

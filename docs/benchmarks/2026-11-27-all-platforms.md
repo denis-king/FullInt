@@ -2,6 +2,11 @@
 
 2026-11-27, one run per platform, the same commit. A word is 64 bits; the operands are random, `div` /
 `mod` a 2N-word dividend by an N-word divisor; each cell the minimum over the rounds.
+> The x64 / x86 GMP here is vcpkg's: built by MSVC from generic C, about 1.5x slower in products and
+> division than a fat build. Against a fat GMP or one built for the CPU FullInt is behind in division
+> and at some sizes in products and `ToString` (README, "Why not BigInteger"; the scripts `FullInt.Cpp/bench/gmp-fat-win.ps1`,
+> `docker/test-linux-x64.ps1 -Bench -GmpNative`).
+
 - **Windows** (x64 and x86): AMD Ryzen 7 7730U (Zen 3), Windows 11, MSVC 19.5x, GMP 6.3 (vcpkg);
   .NET 10.0. The machine was not idle (about 19% background load: the small sizes carry a few
   percent of noise - a repeat of the .NET `todec` row at 2-4 words gave 1.06-1.08 where this run has
