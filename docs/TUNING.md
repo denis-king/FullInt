@@ -6,6 +6,10 @@ CPU: how fast it multiplies, how big its caches are, and in .NET what a call int
 kernels costs. The built-in values were measured on a few machines (Zen 3 for x64 and x86,
 Neoverse-N1 and Cortex-X1 for ARM) and are chosen by architecture and core type at start-up.
 
+Which kernel version runs at each dispatch point (the products on mulx / adcx / adox or plain
+mul / adc, the logic on AVX2 or not, the division's pass) is a setting too: `auto` keeps the rule
+by cpuid, a profile may name another version.
+
 A **profile** replaces them with values measured on the machine itself. The library never measures
 or reads a file on its own: a profile is made by the tuner and applied only when asked.
 
@@ -49,6 +53,8 @@ range gives the same results.
 cpu = AMD Ryzen 7 7730U with Radeon Graphics
 
 [cpp-x64]
+kmul = auto
+kdiv = recip
 kara = 48
 toom3 = 384
 ...
@@ -63,9 +69,17 @@ kara = 64
   Linux ARM (Neoverse-N1: `ARM 41:d0c`). It must match the machine's.
 - Sections: `cpp-x64`, `cpp-x86`, `cpp-arm64`, `cpp-arm32`, `net-x64`, `net-x86`, `net-arm64`,
   `net-arm32`. Unknown names in a section are skipped (a newer library's).
+- The kernel versions (`k...`) by name (a number loads too). A version the CPU cannot run refuses
+  the profile, as `Set` / `Value` refuse it: with `FULLINT_CPU=baseline` only `auto` and
+  `baseline` load. Where a library has no versions to choose (the .NET managed core, ARMv7, `kmul`
+  on ARM64) the setting is accepted and changes nothing.
 
 | Setting | Decides |
 |---|---|
+| `kmul` | the Mult, Sqr, MulLo kernels: `auto`, `baseline` (mul / adc), `adx` (mulx / adcx / adox; BMI2 + ADX). x64, x86 |
+| `klogic` | And / Or / Xor, Shl / Shr, Compare: `auto`, `baseline`, `avx2` (x64), `sse2` (x86) |
+| `kdiv` | the long divisions (a % b, a / b's quotient alone, two-word and one-word divisors): `auto`, `baseline` (the original kernels), `recip` (by the divisor's reciprocal), `adx` (x64: recip with the pass on mulx from 16 divisor words), `lean` (ARM64: the pass by the corrected quotient word; auto on the wide cores) |
+| `ktodec` | ToString's kernel: `auto`, `baseline`, `recip` (10^19 by its reciprocal). x64, x86 |
 | `kara`, `toom3`, `toom4`, `toom6` | the multiplication algorithm from this many words of the shorter operand |
 | `toom8` | (C++) Toom-8 from this many words (ARM64: narrow cores 384, wide 768; elsewhere off) |
 | `ntt`, `fft` | the number-theoretic transform / Schönhage–Strassen from this many words |
@@ -88,8 +102,14 @@ kara = 64
 
 ## How the tuner measures
 
-For each setting, in the order they depend on each other (Karatsuba before Toom-3, Burnikel–Ziegler
-before Newton, the divisions before ToString):
+First the kernel versions - every threshold is measured on them: each group with two or more
+versions this CPU runs (`kmul`: products, squares and short products at 2-256 words; `klogic`:
+And, Xor, a shift and Compare at 4-1024; `kdiv`: a % b, a / b and the division by a word at 2-64;
+`ktodec`: ToString at 2-64), the versions as the candidates, scored and confirmed as below. A group
+stays `auto` when auto's version wins (or no other wins by 1.5%).
+
+Then each threshold, in the order they depend on each other (Karatsuba before Toom-3,
+Burnikel–Ziegler before Newton, the divisions before ToString):
 
 1. Candidates around the current value: ×1/4 to ×4 in steps of √2 (`--quick`: ×2).
 2. The operation it decides (products, squares, `a % b` with 2n / n and 4n / n words, `a / b`,
@@ -109,7 +129,20 @@ other candidates' paths (a deeper Karatsuba recursion) ran cold, up to 3x slower
 and the tuner moved `kara`, `bz` and `sqr` the wrong way. So before anything is timed, every task
 runs at every candidate and size, twice, with pauses.
 
+A batch is sized from a first measurement that doubles until it lasts 20 us: from one or two
+calls a 16-word And (~10 ns, below the 100 ns tick of Windows' clock) read 0, and the batch came
+out infinite.
+
 ## Results so far
+
+The kernel versions, Zen 3 (2026-12-13, C++): `auto` kept in every group. `kmul` baseline 1.6-2.7x
+the adx kernels' time; `klogic` baseline 1.27-1.44 from 64 words (even below); `kdiv` baseline
+1.3-2.0, recip and adx within 1% (since the long division's new pass, the mulx one gains nothing on
+Zen 3); `ktodec` baseline 1.03-1.13 at 2-8 words, even above.
+ARM64 (C++, twice each): Neoverse-N1 keeps `kdiv` recip (lean 1.01-1.02 of its time, baseline
+1.1-1.3); Cortex-X1 keeps lean (recip 1.02-1.14, more with the size; baseline 1.07-1.53) - the
+cpuid rule's narrow / wide split, confirmed. `ktodec` is x86 / x64 only (on ARM the baseline
+entry is the recip kernel itself).
 
 Zen 3 (Ryzen 7 7730U), 2026-12-03. The built-in values were measured on this machine, so the tuner
 kept most of them:

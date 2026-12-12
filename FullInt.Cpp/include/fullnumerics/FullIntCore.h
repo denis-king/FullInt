@@ -104,7 +104,7 @@ struct FullIntCore
     static void Mult(CSpan a, CSpan b, Span r) noexcept
     {
 #if FULLINT_X86_FAMILY
-        if (Cpu::Has(Cpu::Bmi2 | Cpu::Adx))   // mulx / adcx / adox (MultAdx.asm; x86: in 32-bit digits)
+        if (KernelChoice::MulAdx())   // mulx / adcx / adox (MultAdx.asm; x86: in 32-bit digits)
         {
             Fullint64MultWIN_adx(a.data(), b.data(), r.data(), (int)a.size(), (int)b.size(), (int)r.size());
             return;
@@ -119,7 +119,7 @@ struct FullIntCore
     static void Sqr(CSpan a, Span r) noexcept
     {
 #if FULLINT_X86_FAMILY
-        if (Cpu::Has(Cpu::Bmi2 | Cpu::Adx))
+        if (KernelChoice::MulAdx())
         {
             Fullint64SqrWIN_adx(a.data(), r.data(), (int)a.size(), (int)r.size());
             return;
@@ -132,15 +132,10 @@ struct FullIntCore
 #endif
     }
 
-#if FULLINT_ARM64 && FULLINT_ARM64_ASM
-    // the long divisions' pass by the corrected quotient word (Div.s, lean): the wide cores
-    static inline bool DivLean = !Cpu::ArmNarrow();
-#endif
-
     static void Div(CSpan dividend, CSpan divisor, Span quotient, Span remainder) noexcept
     {
 #if FULLINT_WORD64
-        if (divisor.size() == 2 && dividend.size() > 2 && Cpu::Has(Cpu::Recip))
+        if (divisor.size() == 2 && dividend.size() > 2 && KernelChoice::DivRecip())
         {
             DivBy2(dividend, divisor, quotient, remainder);
             return;
@@ -148,7 +143,7 @@ struct FullIntCore
 #endif
         // DivRecip.asm; equal lengths (a quotient of 0 or 1) stay with the baseline: it decides
         // those by a compare, the reciprocal's own div would not pay off
-        if (Cpu::Has(Cpu::Recip) && divisor.size() >= 2 && dividend.size() > divisor.size())
+        if (divisor.size() >= 2 && dividend.size() > divisor.size() && KernelChoice::DivRecip())
         {
             size_t words = dividend.size() + divisor.size() + 2;
             uint64_t stackWork[96];   // small: no thread_local lookup (a few ns at 3 words)
@@ -156,7 +151,7 @@ struct FullIntCore
 #if FULLINT_X64
             // the multiply-subtract pass on mulx / adcx / adox: 1.06-1.10x from 64-word divisors
             // (the Burnikel–Ziegler leaves), even at 16..32, slower below (its set-up per step)
-            if (divisor.size() >= 16 && Cpu::Has(Cpu::Bmi2 | Cpu::Adx))
+            if (divisor.size() >= 16 && KernelChoice::DivAdx())
             {
                 Fullint64DivWIN_recipadx(dividend.data(), divisor.data(), quotient.data(), remainder.data(),
                                          (int)dividend.size(), (int)divisor.size(), work);
@@ -164,7 +159,7 @@ struct FullIntCore
             }
 #endif
 #if FULLINT_ARM64 && FULLINT_ARM64_ASM
-            if (DivLean)
+            if (KernelChoice::DivLean())
             {
                 Fullint64DivWIN_recipl(dividend.data(), divisor.data(), quotient.data(), remainder.data(),
                                        (int)dividend.size(), (int)divisor.size(), work);
@@ -205,7 +200,7 @@ struct FullIntCore
     FULLINT_FORCEINLINE static void Quotient(CSpan dividend, CSpan divisor, Span quotient, bool guardRoom = false) noexcept
     {
         size_t la = dividend.size(), lb = divisor.size(), lq = quotient.size();
-        if (Cpu::Has(Cpu::Recip) && lb >= QuotientWordsMin && la > lb)
+        if (lb >= QuotientWordsMin && la > lb && KernelChoice::DivRecip())
         {
             size_t words = (guardRoom ? 0 : lq + 1) + (la + 3);
             uint64_t stackWork[96];
@@ -213,11 +208,11 @@ struct FullIntCore
             uint64_t* work = qa + (guardRoom ? 0 : lq + 1);
             if (guardRoom) qa = quotient.data();
 #if FULLINT_X64
-            uint64_t saturated = Cpu::Has(Cpu::Bmi2 | Cpu::Adx)
+            uint64_t saturated = KernelChoice::DivAdx()
                 ? Fullint64DivQWIN_recipadx(dividend.data(), divisor.data(), qa, nullptr, (int)la, (int)lb, work)
                 : Fullint64DivQWIN_recip(dividend.data(), divisor.data(), qa, nullptr, (int)la, (int)lb, work);
 #elif FULLINT_ARM64 && FULLINT_ARM64_ASM
-            uint64_t saturated = DivLean
+            uint64_t saturated = KernelChoice::DivLean()
                 ? Fullint64DivQWIN_recipl(dividend.data(), divisor.data(), qa, nullptr, (int)la, (int)lb, work)
                 : Fullint64DivQWIN_recip(dividend.data(), divisor.data(), qa, nullptr, (int)la, (int)lb, work);
 #else
@@ -363,7 +358,7 @@ struct FullIntCore
     {
         // DivRecip.asm from RecipWordsMin words: below that the reciprocal's own div does not pay
         // off (measured on Zen 3: 1-3 words slower, 4-48 even, 64 words 1.1x, 1024 1.4x)
-        if (Cpu::Has(Cpu::Recip) && dividend.size() >= RecipWordsMin)
+        if (dividend.size() >= RecipWordsMin && KernelChoice::DivRecip())
         {
             Fullint64Div2longWIN_recip(dividend.data(), divisor, quotient.data(), remainder, (int)dividend.size());
             return;
@@ -374,10 +369,10 @@ struct FullIntCore
     static int Compare(CSpan a, CSpan b) noexcept
     {
 #if FULLINT_X64
-        if (Cpu::Has(Cpu::Avx2))   // CompareAvx2.asm (different lengths: the baseline inside)
+        if (KernelChoice::LogicAvx2())   // CompareAvx2.asm (different lengths: the baseline inside)
             return Fullint64CompareWIN_avx2(a.data(), b.data(), (int)a.size(), (int)b.size());
 #elif FULLINT_X86
-        if (Cpu::Has(Cpu::Sse2))   // x86 CompareSse2.asm (different lengths: the baseline inside)
+        if (KernelChoice::LogicSse2())   // x86 CompareSse2.asm (different lengths: the baseline inside)
             return Fullint64CompareWIN_sse2(a.data(), b.data(), (int)a.size(), (int)b.size());
 #endif
         return Fullint64CompareWIN(a.data(), b.data(), (int)a.size(), (int)b.size());
@@ -386,7 +381,7 @@ struct FullIntCore
     // valueBuf: value.size() words of scratch; lenResult in = resultBuf size, out = start index
     static void ToDecString(CSpan value, uint64_t* valueBuf, uint8_t* resultBuf, int* lenResult) noexcept
     {
-        if (Cpu::Has(Cpu::Recip))   // ToDecStringRecip.asm: 10^19 by its reciprocal
+        if (KernelChoice::ToDecRecip())   // ToDecStringRecip.asm: 10^19 by its reciprocal
         {
             Fullint64ToDecStringWIN_recip(value.data(), valueBuf, resultBuf, (int)value.size(), lenResult);
             return;
@@ -403,10 +398,10 @@ struct FullIntCore
     static int And(CSpan a, bool negA, CSpan b, bool negB, Span r) noexcept
     {
 #if FULLINT_X64
-        if (Cpu::Has(Cpu::Avx2))   // LogicAvx2.asm (negative operands: it falls back to the baseline)
+        if (KernelChoice::LogicAvx2())   // LogicAvx2.asm (negative operands: it falls back to the baseline)
             return Fullint64AndWIN_avx2(a.data(), b.data(), r.data(), (int)a.size(), (int)b.size(), (int)r.size(), Signs(negA, negB));
 #elif FULLINT_X86
-        if (Cpu::Has(Cpu::Sse2))   // x86 LogicSse2.asm (negative operands: the baseline inside)
+        if (KernelChoice::LogicSse2())   // x86 LogicSse2.asm (negative operands: the baseline inside)
             return Fullint64AndWIN_sse2(a.data(), b.data(), r.data(), (int)a.size(), (int)b.size(), (int)r.size(), Signs(negA, negB));
 #endif
         return Fullint64AndWIN(a.data(), b.data(), r.data(), (int)a.size(), (int)b.size(), (int)r.size(), Signs(negA, negB));
@@ -415,10 +410,10 @@ struct FullIntCore
     static int Or(CSpan a, bool negA, CSpan b, bool negB, Span r) noexcept
     {
 #if FULLINT_X64
-        if (Cpu::Has(Cpu::Avx2))   // LogicAvx2.asm (negative operands: it falls back to the baseline)
+        if (KernelChoice::LogicAvx2())   // LogicAvx2.asm (negative operands: it falls back to the baseline)
             return Fullint64OrWIN_avx2(a.data(), b.data(), r.data(), (int)a.size(), (int)b.size(), (int)r.size(), Signs(negA, negB));
 #elif FULLINT_X86
-        if (Cpu::Has(Cpu::Sse2))   // x86 LogicSse2.asm (negative operands: the baseline inside)
+        if (KernelChoice::LogicSse2())   // x86 LogicSse2.asm (negative operands: the baseline inside)
             return Fullint64OrWIN_sse2(a.data(), b.data(), r.data(), (int)a.size(), (int)b.size(), (int)r.size(), Signs(negA, negB));
 #endif
         return Fullint64OrWIN(a.data(), b.data(), r.data(), (int)a.size(), (int)b.size(), (int)r.size(), Signs(negA, negB));
@@ -427,10 +422,10 @@ struct FullIntCore
     static int Xor(CSpan a, bool negA, CSpan b, bool negB, Span r) noexcept
     {
 #if FULLINT_X64
-        if (Cpu::Has(Cpu::Avx2))   // LogicAvx2.asm (negative operands: it falls back to the baseline)
+        if (KernelChoice::LogicAvx2())   // LogicAvx2.asm (negative operands: it falls back to the baseline)
             return Fullint64XorWIN_avx2(a.data(), b.data(), r.data(), (int)a.size(), (int)b.size(), (int)r.size(), Signs(negA, negB));
 #elif FULLINT_X86
-        if (Cpu::Has(Cpu::Sse2))   // x86 LogicSse2.asm (negative operands: the baseline inside)
+        if (KernelChoice::LogicSse2())   // x86 LogicSse2.asm (negative operands: the baseline inside)
             return Fullint64XorWIN_sse2(a.data(), b.data(), r.data(), (int)a.size(), (int)b.size(), (int)r.size(), Signs(negA, negB));
 #endif
         return Fullint64XorWIN(a.data(), b.data(), r.data(), (int)a.size(), (int)b.size(), (int)r.size(), Signs(negA, negB));
@@ -439,7 +434,7 @@ struct FullIntCore
     FULLINT_FORCEINLINE static void ShiftLeft(CSpan a, int shift, Span r) noexcept
     {
 #if FULLINT_X64
-        if (Cpu::Has(Cpu::Avx2))   // ShiftAvx2.asm
+        if (KernelChoice::LogicAvx2())   // ShiftAvx2.asm
         {
             Fullint64ShlWIN_avx2(a.data(), r.data(), (int)a.size(), (int)r.size(), shift);
             return;
@@ -451,7 +446,7 @@ struct FullIntCore
     FULLINT_FORCEINLINE static void ShiftRight(CSpan a, int shift, Span r) noexcept
     {
 #if FULLINT_X64
-        if (Cpu::Has(Cpu::Avx2))   // ShiftAvx2.asm
+        if (KernelChoice::LogicAvx2())   // ShiftAvx2.asm
         {
             Fullint64ShrWIN_avx2(a.data(), r.data(), (int)a.size(), (int)r.size(), shift);
             return;

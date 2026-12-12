@@ -5,7 +5,7 @@ using System.Text;
 
 namespace FullNumerics
 {
-    internal sealed class FullIntCoreNative64 : FullIntCoreBase
+    internal sealed class FullIntCoreNative64 : FullIntCoreBase, IKernelChoice
     {
 		const string dll = NativeNames.Lib64;
 		
@@ -53,7 +53,13 @@ namespace FullNumerics
         }
 
         // mulx / adcx / adox (MultAdx.asm): BMI2 + ADX
-        private static readonly bool MultAdx = (CpuFeatures & 3) == 3;
+        private static readonly bool CanAdx = (CpuFeatures & 3) == 3;
+        private static readonly bool CanAvx2 = (CpuFeatures & 4) == 4;
+        private static readonly bool CanRecip = (CpuFeatures & 8) == 8;
+
+        // The versions in use (KernelChoice: the settings kmul, klogic, kdiv, ktodec; auto as here).
+        // Not readonly: a setting switches them - a load and a predicted branch at each call.
+        private static bool MultAdx = CanAdx;
 
         [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
         private static extern void Fullint64SqrWIN_adx(IntPtr a, IntPtr r, int lenA, int lenR);
@@ -92,7 +98,7 @@ namespace FullNumerics
         private static extern void Fullint64MultWIN_adx(IntPtr a, IntPtr b, IntPtr r, int lenA, int lenB, int lenR);
 
         // vpand / vpor / vpxor (LogicAvx2.asm): AVX2; negative operands fall back to the baseline inside
-        private static readonly bool LogicAvx2 = (CpuFeatures & 4) == 4;
+        private static bool LogicAvx2 = CanAvx2;
 
         [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
         private static extern int Fullint64AndWIN_avx2(IntPtr a, IntPtr b, IntPtr r, int lenA, int lenB, int lenR, int signs);
@@ -113,7 +119,8 @@ namespace FullNumerics
         // dividend is longer than the divisor (equal lengths: the baseline decides by a compare);
         // by one word from RecipWordsMin words (below that its own div does not pay off: measured
         // on Zen 3, 1-3 words slower, 4-48 even, 64 words 1.1x, 1024 1.4x)
-        private static readonly bool DivRecip = (CpuFeatures & 8) == 8;
+        private static bool DivRecip = CanRecip;
+        private static bool ToDecRecip = CanRecip;
         private const int RecipWordsMin = 64;
 
         [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
@@ -141,14 +148,56 @@ namespace FullNumerics
         private static extern void Fullint64DivWIN_recipl(IntPtr a, IntPtr b, IntPtr q, IntPtr r, int lenA, int lenB, IntPtr work);
         [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong Fullint64DivQWIN_recipl(IntPtr a, IntPtr b, IntPtr q, IntPtr r, int lenA, int lenB, IntPtr work);
-        private static readonly bool DivLean = ArmCpu.Wide;
+        private static bool DivLean = CanRecip && ArmCpu.Wide;
+        // the multiply-subtract pass on mulx (recipadx) from 16 divisor words, the quotient alone always
+        private static bool DivAdx = CanRecip && CanAdx;
+
+        private static readonly bool Arm64 = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
+        public int[] KernelOptions(int group) => group switch
+        {
+            KernelChoice.Mul => Arm64 ? Array.Empty<int>() : CanAdx ? new[] { KernelChoice.Baseline, KernelChoice.Adx } : new[] { KernelChoice.Baseline },
+            KernelChoice.Logic => Arm64 ? Array.Empty<int>() : CanAvx2 ? new[] { KernelChoice.Baseline, KernelChoice.Avx2 } : new[] { KernelChoice.Baseline },
+            KernelChoice.Div => !CanRecip ? new[] { KernelChoice.Baseline }
+                : Arm64 ? new[] { KernelChoice.Baseline, KernelChoice.Recip, KernelChoice.Lean }
+                : CanAdx ? new[] { KernelChoice.Baseline, KernelChoice.Recip, KernelChoice.Adx }
+                : new[] { KernelChoice.Baseline, KernelChoice.Recip },
+            // (ARM64: the baseline entry is the recip kernel itself)
+            KernelChoice.ToDec => Arm64 ? Array.Empty<int>() : CanRecip ? new[] { KernelChoice.Baseline, KernelChoice.Recip } : new[] { KernelChoice.Baseline },
+            _ => Array.Empty<int>(),
+        };
+
+        public int KernelAuto(int group) => group switch
+        {
+            KernelChoice.Mul => CanAdx ? KernelChoice.Adx : KernelChoice.Baseline,
+            KernelChoice.Logic => CanAvx2 ? KernelChoice.Avx2 : KernelChoice.Baseline,
+            KernelChoice.Div => !CanRecip ? KernelChoice.Baseline : Arm64 ? (ArmCpu.Wide ? KernelChoice.Lean : KernelChoice.Recip)
+                : CanAdx ? KernelChoice.Adx : KernelChoice.Recip,
+            KernelChoice.ToDec => CanRecip ? KernelChoice.Recip : KernelChoice.Baseline,
+            _ => KernelChoice.Baseline,
+        };
+
+        public void SetKernel(int group, int version)
+        {
+            switch (group)
+            {
+                case KernelChoice.Mul: MultAdx = version == KernelChoice.Adx; break;
+                case KernelChoice.Logic: LogicAvx2 = version == KernelChoice.Avx2; break;
+                case KernelChoice.Div:
+                    DivRecip = version != KernelChoice.Baseline;
+                    DivAdx = version == KernelChoice.Adx;
+                    DivLean = version == KernelChoice.Lean;
+                    break;
+                case KernelChoice.ToDec: ToDecRecip = version == KernelChoice.Recip; break;
+            }
+        }
 
         // DivRecip.asm's approximate quotient (0: done; 1: saturated)
         protected override bool QuotientKernel(IntPtr a, IntPtr b, IntPtr qa, int lenA, int lenB, IntPtr work)
         {
             if (!DivRecip) return false;
             ulong saturated = DivLean ? Fullint64DivQWIN_recipl(a, b, qa, IntPtr.Zero, lenA, lenB, work)
-                : MultAdx ? Fullint64DivQWIN_recipadx(a, b, qa, IntPtr.Zero, lenA, lenB, work)
+                : DivAdx ? Fullint64DivQWIN_recipadx(a, b, qa, IntPtr.Zero, lenA, lenB, work)
                 : Fullint64DivQWIN_recip(a, b, qa, IntPtr.Zero, lenA, lenB, work);
             return saturated == 0;
         }
@@ -158,17 +207,16 @@ namespace FullNumerics
             // the multiply-subtract pass on mulx / adcx / adox: 1.06-1.10x from 64-word divisors,
             // even at 16..32, slower below
             if (DivLean) Fullint64DivWIN_recipl(a, b, q, r, lenA, lenB, work);
-            else if (MultAdx && lenB >= 16) Fullint64DivWIN_recipadx(a, b, q, r, lenA, lenB, work);
+            else if (DivAdx && lenB >= 16) Fullint64DivWIN_recipadx(a, b, q, r, lenA, lenB, work);
             else Fullint64DivWIN_recip(a, b, q, r, lenA, lenB, work);
         }
 
         /// <summary>Which kernel versions this process uses, e.g. for a log line.</summary>
         public static string KernelVersions =>
-            !DivRecip ? "all: baseline"
-            : MultAdx && LogicAvx2 ? "Mult: adx; And/Or/Xor, Shl/Shr, Compare: avx2; Div, ToDecString: recip; other: baseline"
-            : MultAdx ? "Mult: adx; Div, ToDecString: recip; other: baseline"
-            : LogicAvx2 ? "And/Or/Xor, Shl/Shr, Compare: avx2; Div, ToDecString: recip; other: baseline"
-            : "Div, ToDecString: recip; other: baseline";
+            !MultAdx && !LogicAvx2 && !DivRecip && !ToDecRecip ? "all: baseline"
+            : "Mult: " + (MultAdx ? "adx" : "baseline") + "; And/Or/Xor, Shl/Shr, Compare: " + (LogicAvx2 ? "avx2" : "baseline")
+              + "; Div: " + (!DivRecip ? "baseline" : DivLean ? "recip (lean)" : DivAdx ? "recip (adx)" : "recip")
+              + "; ToDecString: " + (ToDecRecip ? "recip" : "baseline") + "; other: baseline";
 
 #if NET5_0_OR_GREATER
         // The same entry points without the GC transition: ~10 ns less per call, which is most
@@ -394,7 +442,7 @@ namespace FullNumerics
 
         protected override void ToDecString(IntPtr value, IntPtr valueBuf, IntPtr resultBuf, int lenValue, ref int lenResult)
         {
-            if (DivRecip) Fullint64ToDecStringWIN_recip(value, valueBuf, resultBuf, lenValue, ref lenResult);   // 10^19 by its reciprocal
+            if (ToDecRecip) Fullint64ToDecStringWIN_recip(value, valueBuf, resultBuf, lenValue, ref lenResult);   // 10^19 by its reciprocal
             else Fullint64ToDecStringWin(value, valueBuf, resultBuf, lenValue, ref lenResult);
         }
         

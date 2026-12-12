@@ -1,5 +1,5 @@
-// The tunable settings of the library (the thresholds between algorithms) by name, and the
-// tuning profile: a text file with the values measured on one CPU (fullint_tune writes it).
+// The tunable settings of the library (the kernel versions, the thresholds between algorithms) by
+// name, and the tuning profile: a text file with the values measured on one CPU (fullint_tune writes it).
 //
 // The built-in defaults (Karatsuba.h, BurnikelZiegler.h, NewtonDivision.h, FullInt.h) are chosen
 // by architecture and core type; a profile replaces them only when asked:
@@ -14,6 +14,7 @@
 //   cpu = AMD Ryzen 7 7730U with Radeon Graphics
 //
 //   [cpp-x64]
+//   kmul = auto
 //   kara = 24
 //   toom3 = 192
 //
@@ -22,7 +23,8 @@
 //
 // The cpu line must match this CPU (Tuning::CpuId()): a profile from another CPU is refused, as
 // a whole. Unknown names in the own section (a newer library's) are skipped; a value out of range
-// refuses the profile, as a whole, before anything is changed.
+// (or a kernel version this CPU cannot run) refuses the profile, as a whole, before anything is
+// changed.
 // Changing settings is not thread-safe: do it before the threads that compute start.
 #pragma once
 
@@ -42,15 +44,21 @@ struct Tuning
         int* Value;
         int Min, Max;          // the accepted range
         const char* About;
+        const char* const* Names = nullptr;   // a kernel version's names by value (KernelChoice); nullptr: a threshold
     };
 
-    // every setting of this build, in the profile's order
+    // every setting of this build, in the profile's order (the kernel versions first)
     static std::span<const Setting> Settings();
 
-    // false: no such name, or the value is out of range (nothing changed)
+    // false: no such name, the value is out of range, or a kernel version this CPU cannot run
+    // (nothing changed)
     static bool Set(std::string_view name, int value);
+    // the same from text: a number, or a kernel version's name ("baseline", "adx" ...)
+    static bool SetText(std::string_view name, std::string_view value, std::string* error = nullptr);
     // false: no such name
     static bool Get(std::string_view name, int& value);
+    // a value as the profile writes it: the number, or the kernel version's name
+    static std::string Format(const Setting& s, int value);
 
     // the CPU's model as the profile names it: the brand string on x86 / x64 and macOS,
     // "ARM <implementer>:<part>[,...]" from /proc/cpuinfo on Linux ARM; "unknown" otherwise
@@ -87,8 +95,9 @@ struct Tuning
         std::function<void(const std::string&)> Log;    // the progress and the measurements, line by line
     };
 
-    // Measures this CPU and sets the thresholds to the best values found, one after another in
-    // the order they depend on each other (Karatsuba before Toom-3 ...); a setting keeps its value
+    // Measures this CPU and sets the kernel versions and the thresholds to the best values found,
+    // one after another in the order they depend on each other (the kernels first, Karatsuba before
+    // Toom-3 ...); a kernel group stays auto unless another version wins; a setting keeps its value
     // unless another one is clearly faster (by more than 1.5% over its sizes). Runs on the calling
     // thread for about a minute (Quick: about 15 s); pin it to one core and keep the machine quiet.
     // Each setting is measured at sizes up to a few times its candidates; at the end (LargeCheck)

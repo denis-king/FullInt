@@ -39,7 +39,7 @@ void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r)
     if (std::min(la, lb) < (size_t)MulLoThreshold || n < 8 || whole)
     {
 #if FULLINT_X86_FAMILY
-        if (!whole && Cpu::Has(Cpu::Bmi2 | Cpu::Adx) && n <= la + lb)   // MulLoAdx.asm (x86: in 32-bit digits)
+        if (!whole && KernelChoice::MulAdx() && n <= la + lb)   // MulLoAdx.asm (x86: in 32-bit digits)
         {
             Fullint64MulLoWIN_adx(a.data(), b.data(), r.data(), (int)la, (int)lb, (int)n);
             return;

@@ -20,6 +20,10 @@ for e in "$SRC"/*; do
 done
 find "$WORK" -mindepth 2 -type d \( -name bin -o -name Bin -o -name obj -o -name out -o -name TestResults \
     -o -name BenchmarkDotNet.Artifacts -o -name vcpkg_installed \) -prune -exec rm -rf {} +
+# the C# files gone from the repository: removed (the projects compile every .cs by their globs -
+# a deleted FullInt64.cs left in the copy broke the build)
+(cd "$WORK" && find . -path './build-*' -prune -o -type f \( -name '*.cs' -o -name '*.csproj' \) -print) |
+    while read -r f; do [[ -e "$SRC/$f" ]] || rm -f "$WORK/$f"; done
 BUILD="$WORK/build-$(basename "${CXX:-g++}")"
 
 echo "== $(uname -srm), $(${CXX:-g++} --version | head -1), dotnet $(dotnet --version)"

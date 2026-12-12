@@ -133,6 +133,65 @@ namespace FullNumerics.Tests
             finally { Restore(saved); }
         }
 
+        // every kernel version the CPU runs gives the same results; one it cannot run is refused
+        // (by Value and in a profile), never switched to
+        [TestMethod]
+        public void KernelVersions()
+        {
+            using var settingsLock = TestSettingsLock.Take();   // the settings are global
+            var saved = Snapshot();
+            string sec = FullIntTuning.Section;
+            try
+            {
+                var rnd = new Random(11);
+                var cases = new[] { 1, 2, 3, 5, 8, 17, 40, 130 }.Select(w => (RandomBig(rnd, 2 * w + 3), RandomBig(rnd, w) | 1)).ToArray();
+                foreach (string name in new[] { "kmul", "klogic", "kdiv", "ktodec" })
+                {
+                    var s = FullIntTuning.Find(name)!;
+                    Assert.IsNotNull(s.ValueNames, name);
+                    Assert.AreEqual("auto", s.Format(s.Value), name + ": auto by default");
+                    for (int v = 0; v < s.ValueNames!.Count; v++)
+                    {
+                        string? why = s.Check(v);
+                        if (why != null)
+                        {
+                            Assert.ThrowsException<ArgumentException>(() => s.Value = v, name + " = " + s.Format(v));
+                            Assert.IsFalse(FullIntTuning.TryLoadText("[" + sec + "]\n" + name + " = " + s.Format(v) + "\n", out string? error));
+                            StringAssert.Contains(error, "not available");
+                            continue;
+                        }
+                        Assert.IsTrue(FullIntTuning.TryLoadText("[" + sec + "]\n" + name + " = " + s.Format(v) + "\n", out string? e2), e2);
+                        Assert.AreEqual(v, s.Value);
+                        TestContext.WriteLine($"{name} = {s.Format(v)}");
+                        foreach (var (a, b) in cases)
+                        {
+                            FullInt fa = (FullInt)a, fb = (FullInt)b;
+                            string at = $"{name} = {s.Format(v)}, {b.ToByteArray().Length} bytes";
+                            Assert.AreEqual(a * b, (BigInteger)(fa * fb), "a * b, " + at);
+                            Assert.AreEqual(b * b, (BigInteger)(fb * fb), "b * b, " + at);
+                            Assert.AreEqual(a / b, (BigInteger)(fa / fb), "a / b, " + at);
+                            Assert.AreEqual(a % b, (BigInteger)(fa % fb), "a % b, " + at);
+                            Assert.AreEqual(a % 1000000007, (BigInteger)(fa % 1000000007), "a % word, " + at);
+                            Assert.AreEqual(a & b, (BigInteger)(fa & fb), "a & b, " + at);
+                            Assert.AreEqual(a ^ b, (BigInteger)(fa ^ fb), "a ^ b, " + at);
+                            Assert.AreEqual(a << 77, (BigInteger)(fa << 77), "a << 77, " + at);
+                            Assert.AreEqual(a.CompareTo(b), FullInt.Compare(fa, fb), "compare, " + at);
+                            Assert.AreEqual(a.ToString(), fa.ToString(), "ToString, " + at);
+                        }
+                    }
+                    s.Value = 0;
+                }
+                Assert.IsFalse(FullIntTuning.TryLoadText("[" + sec + "]\nkmul = fast\n", out string? e3), "not a version's name");
+                StringAssert.Contains(e3, "fast");
+
+                // the tuner on the kernel groups (the ones with a choice here)
+                var options = new FullIntTuneOptions { Quick = true, LargeCheck = false, Only = new[] { "kmul", "kdiv" }, Log = l => TestContext.WriteLine(l) };
+                Assert.IsTrue(FullIntTuning.TryTune(options, out string? error4), error4);
+                Assert.IsNull(FullIntTuning.Find("kmul")!.Check(FullIntTuning.Find("kmul")!.Value));
+            }
+            finally { Restore(saved); }
+        }
+
         private static BigInteger RandomBig(Random rnd, int words)
         {
             var bytes = new byte[words * 8 + 1];

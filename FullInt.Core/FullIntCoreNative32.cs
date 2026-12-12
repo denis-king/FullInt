@@ -8,7 +8,7 @@ namespace FullNumerics
     /// kernels to 32-bit registers), cdecl. Every operation has an x86 kernel; small sizes and
     /// Compare go to the managed core, where the native call would cost more than the work.
     /// </summary>
-    internal sealed class FullIntCoreNative32 : FullIntCoreBase, IFullIntCore   // re-implements a few members, see below
+    internal sealed class FullIntCoreNative32 : FullIntCoreBase, IFullIntCore, IKernelChoice   // re-implements a few members, see below
     {
         const string dll = NativeNames.Lib32;
 
@@ -41,7 +41,7 @@ namespace FullNumerics
         // Division by a precomputed reciprocal (DivRecip.asm, ToDecStringRecip.asm): plain i386,
         // any CPU; FULLINT_CPU=baseline keeps the original kernels above. The long division works
         // on a copy of the dividend and the divisor: lenA + lenB + 2 words of scratch.
-        private static readonly bool DivRecip = Environment.GetEnvironmentVariable("FULLINT_CPU") != "baseline";
+        private static readonly bool CanRecip = Environment.GetEnvironmentVariable("FULLINT_CPU") != "baseline";
 
         // And / Or / Xor with SSE2 (LogicSse2.asm), checked by cpuid once (x86/Cpu.asm, bit 4);
         // negative operands go on to the baseline inside the kernel
@@ -49,10 +49,44 @@ namespace FullNumerics
         private static extern int Fullint64CpuFeatures();
 
         private static readonly int CpuFeatures = DetectCpuFeatures();
-        private static readonly bool LogicSse2 = (CpuFeatures & 16) != 0;
+        private static readonly bool CanSse2 = (CpuFeatures & 16) != 0;
 
         // Mult with mulx / adcx / adox in 32-bit digits (x86/MultAdx.asm): BMI2 + ADX
-        private static readonly bool MultAdx = (CpuFeatures & 3) == 3;
+        private static readonly bool CanAdx = (CpuFeatures & 3) == 3;
+
+        // The versions in use (KernelChoice: kmul, klogic, kdiv, ktodec; auto as here). Not
+        // readonly: a setting switches them.
+        private static bool LogicSse2 = CanSse2;
+        private static bool MultAdx = CanAdx;
+        private static bool DivRecip = CanRecip;
+        private static bool ToDecRecip = CanRecip;
+
+        public int[] KernelOptions(int group) => group switch
+        {
+            KernelChoice.Mul => CanAdx ? new[] { KernelChoice.Baseline, KernelChoice.Adx } : new[] { KernelChoice.Baseline },
+            KernelChoice.Logic => CanSse2 ? new[] { KernelChoice.Baseline, KernelChoice.Sse2 } : new[] { KernelChoice.Baseline },
+            KernelChoice.Div or KernelChoice.ToDec => CanRecip ? new[] { KernelChoice.Baseline, KernelChoice.Recip } : new[] { KernelChoice.Baseline },
+            _ => Array.Empty<int>(),
+        };
+
+        public int KernelAuto(int group) => group switch
+        {
+            KernelChoice.Mul => CanAdx ? KernelChoice.Adx : KernelChoice.Baseline,
+            KernelChoice.Logic => CanSse2 ? KernelChoice.Sse2 : KernelChoice.Baseline,
+            KernelChoice.Div or KernelChoice.ToDec => CanRecip ? KernelChoice.Recip : KernelChoice.Baseline,
+            _ => KernelChoice.Baseline,
+        };
+
+        public void SetKernel(int group, int version)
+        {
+            switch (group)
+            {
+                case KernelChoice.Mul: MultAdx = version == KernelChoice.Adx; break;
+                case KernelChoice.Logic: LogicSse2 = version == KernelChoice.Sse2; break;
+                case KernelChoice.Div: DivRecip = version == KernelChoice.Recip; break;
+                case KernelChoice.ToDec: ToDecRecip = version == KernelChoice.Recip; break;
+            }
+        }
 
         // the number-theoretic transforms (x86/NttAvx2.asm): AVX2
         private static readonly bool NttKernels = (CpuFeatures & 4) == 4;
@@ -87,7 +121,7 @@ namespace FullNumerics
 
         private static int DetectCpuFeatures()
         {
-            if (!DivRecip) return 0;   // FULLINT_CPU=baseline
+            if (!CanRecip) return 0;   // FULLINT_CPU=baseline
             try { return Fullint64CpuFeatures(); }
             catch (EntryPointNotFoundException) { return 0; }   // an older native DLL
         }
@@ -282,7 +316,7 @@ namespace FullNumerics
 
         protected override void ToDecString(IntPtr value, IntPtr valueBuf, IntPtr resultBuf, int lenValue, ref int lenResult)
         {
-            if (DivRecip) Fullint64ToDecStringWIN_recip(value, valueBuf, resultBuf, lenValue, ref lenResult);
+            if (ToDecRecip) Fullint64ToDecStringWIN_recip(value, valueBuf, resultBuf, lenValue, ref lenResult);
             else Fullint64ToDecStringWin(value, valueBuf, resultBuf, lenValue, ref lenResult);
         }
 

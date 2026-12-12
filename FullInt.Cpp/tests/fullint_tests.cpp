@@ -1294,6 +1294,37 @@ void ApiChecks()
     CHECK((FullInt(12) ^ FullInt(10)) == FullInt(6) && (FullInt(-1) ^ FullInt(5)) == FullInt(-6), "^ is XOR");
 }
 
+// The kernel versions (kmul, klogic, kdiv, ktodec): every one this CPU runs gives GMP's results;
+// one it cannot run is refused by Set, SetText and the profile, and never switched to
+void KernelVersionsCheck()
+{
+    using fullnumerics::Tuning;
+    std::string sec = Tuning::Section();
+    for (const auto& s : Tuning::Settings())
+    {
+        if (s.Names == nullptr) continue;
+        CHECK(*s.Value == fullnumerics::KernelChoice::Auto, std::string("auto by default: ") + s.Name);
+        for (int v = s.Min; v <= s.Max; v++)
+        {
+            std::string name = Tuning::Format(s, v), error;
+            bool ok = Tuning::SetText(s.Name, name, &error);
+            bool loads = Tuning::LoadText("[" + sec + "]\n" + s.Name + " = " + name + "\n");
+            CHECK(ok == loads, std::string(s.Name) + " = " + name + ": SetText and LoadText agree");
+            if (!ok)
+            {
+                CHECK(error.find("not available") != std::string::npos, std::string(s.Name) + " = " + name + ": " + error);
+                continue;
+            }
+            CHECK(*s.Value == v, std::string(s.Name) + " = " + name);
+            for (int n : { 1, 2, 3, 5, 8, 17, 40, 130 })
+                CheckPair(RandomValue(2 * n + 3), RandomValue(n));
+        }
+        *s.Value = fullnumerics::KernelChoice::Auto;
+    }
+    std::string error;
+    CHECK(!Tuning::SetText("kmul", "fast", &error) && error.find("fast") != std::string::npos, "kmul = fast: " + error);
+}
+
 // Tuning: the settings by name, the profile text, Save keeping the other sections, refusals
 void TuningCheck()
 {
@@ -1399,6 +1430,7 @@ int main()
     DecimalByHalves();
     ApiChecks();
     TuningCheck();
+    KernelVersionsCheck();
 
     for (int sa : sizes)
         for (int sb : sizes)

@@ -56,23 +56,24 @@ uint64_t Next()   // splitmix64 (the .NET side has the same)
     return z ^ (z >> 31);
 }
 
-// --set name=value: a setting changed before the run (A/B of the thresholds without a
-// rebuild; the names: fullnumerics::Tuning); false on an unknown name or a value out of range
+// --set name=value: a setting changed before the run (A/B of the thresholds or the kernel
+// versions without a rebuild, e.g. kdiv=baseline; the names: fullnumerics::Tuning); false on an
+// unknown name, a value out of range or a kernel version this CPU cannot run
 bool SetThreshold(const std::string& kv)
 {
     using fullnumerics::Tuning;
     size_t eq = kv.find('=');
-    std::string name = kv.substr(0, eq);
-    if (eq == std::string::npos || !Tuning::Set(name, std::atoi(kv.c_str() + eq + 1)))
+    std::string name = kv.substr(0, eq), error;
+    if (eq == std::string::npos || !Tuning::SetText(name, kv.substr(eq + 1), &error))
     {
-        std::printf("--set: unknown setting or value out of range '%s'; known:", kv.c_str());
-        for (auto& s : Tuning::Settings()) std::printf(" %s (%d..%d)", s.Name, s.Min, s.Max);
+        std::printf("--set '%s': %s; known:", kv.c_str(), error.empty() ? "no '='" : error.c_str());
+        for (auto& s : Tuning::Settings())
+            std::printf(" %s (%s..%s)", s.Name, Tuning::Format(s, s.Min).c_str(), Tuning::Format(s, s.Max).c_str());
         std::printf("\n");
         return false;
     }
-    int v = 0;
-    Tuning::Get(name, v);
-    std::printf("# %s = %d\n", name.c_str(), v);
+    for (auto& s : Tuning::Settings())
+        if (name == s.Name) std::printf("# %s = %s\n", s.Name, Tuning::Format(s, *s.Value).c_str());
     return true;
 }
 
@@ -205,7 +206,7 @@ int main(int argc, char** argv)
     else if (const char* profile = std::getenv("FULLINT_PROFILE"); profile != nullptr && *profile != '\0')
     {
         std::printf("FULLINT_PROFILE: %s;", profile);
-        for (auto& s : fullnumerics::Tuning::Settings()) std::printf(" %s=%d", s.Name, *s.Value);
+        for (auto& s : fullnumerics::Tuning::Settings()) std::printf(" %s=%s", s.Name, fullnumerics::Tuning::Format(s, *s.Value).c_str());
         std::printf("\n");
     }
     std::printf("GMP %s; time per operation (min over rounds); x = time / GMP time (< 1: faster than GMP)\n", gmp_version);

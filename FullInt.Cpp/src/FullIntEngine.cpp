@@ -812,7 +812,7 @@ void FullIntEngine::divRemT(const FullInt& value1, const FullInt& value2, FullIn
     }
 
 #if FULLINT_WORD64
-    if (lb == 2 && Cpu::Has(Cpu::Recip))   // two words: the 3-by-2 steps directly (FullIntCore::DivBy2)
+    if (lb == 2 && KernelChoice::DivRecip())   // two words: the 3-by-2 steps directly (FullIntCore::DivBy2)
     {
         uint64_t local[32], rw[4];
         uint64_t* pq = quotient ? quotient->Prepare(la - 1) : la - 1 <= std::size(local) ? local : Scratch(la - 1);

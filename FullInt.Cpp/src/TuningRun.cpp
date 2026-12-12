@@ -1,5 +1,9 @@
-// Tuning::Tune: the thresholds measured on this CPU (C#: FullIntTuning.Tune, the same method).
+// Tuning::Tune: the kernel versions and the thresholds measured on this CPU (C#: FullIntTuning.Tune,
+// the same method).
 //
+// The kernel versions first (kmul, klogic, kdiv, ktodec: every threshold is measured on them): the
+// versions this CPU runs are the candidates, at fixed sizes; a group stays auto when auto's version
+// wins.
 // For each setting, in the order they depend on each other: candidates around its current value
 // (x 1/4 .. 4, a step of sqrt 2), the operation it decides timed at sizes around them - every
 // candidate at every size, interleaved, each a batch of >= 2 ms, the minimum over the rounds.
@@ -36,9 +40,16 @@ double BatchNs(const Op& f, long long iters)
 long long ItersFor(const Op& f, double targetNs)
 {
     f();   // warm: caches, the first allocation
-    double per = std::max(BatchNs(f, 1), 1.0);
-    per = std::min(per, BatchNs(f, 2));
-    return std::max(1LL, (long long)(targetNs / per));
+    // a batch long enough for the clock (Windows: 100 ns ticks; a 16-word And is ~10 ns - one or two
+    // calls read 0 and the batch size came out infinite)
+    long long n = 1;
+    double per = BatchNs(f, n);
+    while (per * (double)n < 20000 && n < (1LL << 30))
+    {
+        n *= 2;
+        per = BatchNs(f, n);
+    }
+    return std::max(1LL, (long long)(targetNs / std::max(per, 0.1)));
 }
 
 struct Rng
@@ -116,7 +127,7 @@ std::vector<int> Candidates(int x, int min, bool quick)
     return c;
 }
 
-std::string Format(const char* fmt, double a, double b = 0)
+std::string Fmt(const char* fmt, double a, double b = 0)
 {
     char buf[128];
     std::snprintf(buf, sizeof buf, fmt, a, b);
@@ -221,7 +232,34 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         };
     };
 
+    auto fixed = [](std::vector<int> s) { return [s = std::move(s)](const std::vector<int>&) { return s; }; };
+    auto products = [&](int n) -> Op {   // kmul: products, squares, short products
+        Op m = mul(n), s = sqr(n), l = mullo(n);
+        return [m, s, l] { m(); s(); l(); };
+    };
+    auto logic = [&](int n) -> Op {      // klogic; Compare of equal values: the whole length
+        auto a = std::make_shared<FullInt>(RandomWords(rng, n)), b = std::make_shared<FullInt>(RandomWords(rng, n));
+        auto c = std::make_shared<FullInt>(*a), r = std::make_shared<FullInt>();
+        return [a, b, c, r] {
+            And(*r, *a, *b);
+            Xor(*r, *a, *b);
+            ShiftLeft(*r, *a, 7);
+            volatile bool k = *a < *c;
+            (void)k;
+        };
+    };
+    auto divisions = [&](int n) -> Op {  // kdiv: a % b and a / b (2n / n), the division by a word of 16n
+        Op r1 = rem(n, 2), q = quo(n);
+        auto w = std::make_shared<FullInt>(RandomWords(rng, (size_t)n * 16)), d = std::make_shared<FullInt>(RandomWords(rng, 1));
+        auto r = std::make_shared<FullInt>();
+        return [r1, q, w, d, r] { r1(); q(); Remainder(*r, *w, *d); };
+    };
+
     std::vector<Task> tasks = {
+        { "kmul", products, fixed({ 2, 4, 8, 16, 32, 64, 256 }) },
+        { "klogic", logic, fixed({ 4, 16, 64, 256, 1024 }) },
+        { "kdiv", divisions, fixed({ 2, 3, 4, 8, 16, 32, 64 }) },
+        { "ktodec", toString, fixed({ 2, 4, 8, 16, 32, 64 }) },
         { "kara", mul, nullptr },
         { "sqr", sqr, nullptr },
         { "toom3", mul, nullptr },
@@ -245,8 +283,9 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
     // with the NTT the FFT serves only beyond its lengths; without it (x86 without AVX2) its sizes
     // take minutes (from 131072 words): only when named
     bool fftNamed = std::find(options.Only.begin(), options.Only.end(), "fft") != options.Only.end();
-    if (ntt) tasks.insert(tasks.begin() + 5, Task{ "ntt", mul, nullptr });
-    else if (fftNamed) tasks.insert(tasks.begin() + 5, Task{ "fft", mul, nullptr });
+    auto atToom8 = std::find_if(tasks.begin(), tasks.end(), [](const Task& t) { return std::string_view(t.name) == "toom8"; });   // (before it, as it was)
+    if (ntt) tasks.insert(atToom8, Task{ "ntt", mul, nullptr });
+    else if (fftNamed) tasks.insert(atToom8, Task{ "fft", mul, nullptr });
     // the balanced products' and the squares' own NTT rules (ARM64: nttbalanced > 0), after the
     // NTT's threshold; the wrap on products just above a power of two (n x n, 2n = 1.125·m)
     if (ntt && Karatsuba::NttBalancedFrom > 0)
@@ -298,8 +337,20 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         const Setting* s = nullptr;
         for (const auto& x : Settings())
             if (std::string_view(x.Name) == task.name) s = &x;
-        const int current = *s->Value;
-        std::vector<int> cands = Candidates(current, s->Min, quick);
+        // a kernel group: the versions this CPU runs (the current one: auto resolved); nothing to
+        // choose with fewer than two. A threshold: candidates around its value
+        const bool kernel = s->Names != nullptr;
+        const int was = *s->Value;
+        const int current = kernel ? KernelChoice::Resolved(s->Value) : was;
+        std::vector<int> cands;
+        if (kernel)
+        {
+            int options[4];
+            int n = KernelChoice::Options(s->Value, options);
+            if (n < 2) continue;
+            cands.assign(options, options + n);
+        }
+        else cands = Candidates(current, s->Min, quick);
         std::vector<int> sizes;
         if (task.sizes) sizes = task.sizes(cands);
         else
@@ -345,25 +396,27 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
             confirmed = std::exp(sum / (double)sizes.size());
             if (confirmed * Margin > 1) chosen = current;
         }
-        *s->Value = chosen;
+        *s->Value = kernel && chosen == current ? was : chosen;   // auto stays auto when its version wins
 
         std::string line;
         for (size_t c = 0; c < cands.size(); c++)
         {
-            line = Format("  %7.0f  %6.3f ", cands[c], score[c]);
+            char head[64];
+            std::snprintf(head, sizeof head, "  %8s  %6.3f ", Tuning::Format(*s, cands[c]).c_str(), score[c]);
+            line = head;
             for (size_t k = 0; k < sizes.size(); k++)
             {
                 double best = 1e300;
                 for (size_t x = 0; x < cands.size(); x++) best = std::min(best, time[x][k]);
-                line += Format(" %5.2f", time[c][k] / best);
+                line += Fmt(" %5.2f", time[c][k] / best);
             }
             if (cands[c] == current) line += "  (was)";
             if (cands[c] == chosen) line += "  <-";
             log(line);
         }
-        std::string verdict = chosen == current ? " kept" : " -> " + std::to_string(chosen);
-        if (confirmed != 1) verdict += Format(" (confirmed: %.3f of its time)", confirmed) + (chosen == current ? " - not enough" : "");
-        log(std::string(task.name) + ": " + std::to_string(current) + verdict);
+        std::string verdict = chosen == current ? " kept" : " -> " + Tuning::Format(*s, chosen);
+        if (confirmed != 1) verdict += Fmt(" (confirmed: %.3f of its time)", confirmed) + (chosen == current ? " - not enough" : "");
+        log(std::string(task.name) + ": " + Tuning::Format(*s, current) + (kernel && was == KernelChoice::Auto ? " (auto)" : "") + verdict);
     }
 
     // the large sizes, beyond the windows above: the old values against the new
@@ -405,7 +458,7 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
             for (size_t k = 0; k < all.size(); k++)
             {
                 double r = t[1][k] / t[0][k];
-                line += " " + cells[k].name + Format(" %.3f;", r);
+                line += " " + cells[k].name + Fmt(" %.3f;", r);
                 if (r > 1.03) lost.push_back(k);
             }
             log(line);
@@ -426,7 +479,7 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
                 for (size_t k = 0; k < lost.size(); k++) sum += std::log(p[1][k] / p[0][k]);
                 double g = std::exp(sum / (double)lost.size());
                 bool keep = g * Margin < 1;
-                log(std::string(tasks[i].name) + Format(" put back to %.0f: %.3f of the time there", saved[idx], g) + (keep ? " - kept back" : ""));
+                log(std::string(tasks[i].name) + " put back to " + Tuning::Format(Settings()[idx], saved[idx]) + Fmt(": %.3f of the time there", g) + (keep ? " - kept back" : ""));
                 if (keep)
                 {
                     tuned = back;

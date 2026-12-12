@@ -31,7 +31,14 @@ namespace {
 // products of it stay in range (size_t on x86: QuotientByKernel's from·5; C#: 2·threshold in an int)
 constexpr int Never = 1 << 24;
 
+constexpr int KernelMax = (int)std::size(KernelChoice::Names) - 2;   // the names end with nullptr
+
 const Tuning::Setting settings[] = {
+    // the kernel versions first: the thresholds below are measured on them
+    { "kmul", &KernelChoice::Mul, 0, KernelMax, "Mult, Sqr, MulLo kernels: auto, baseline, adx (BMI2 + ADX)", KernelChoice::Names },
+    { "klogic", &KernelChoice::Logic, 0, KernelMax, "And / Or / Xor, Shl / Shr, Compare kernels: auto, baseline, avx2 (x64), sse2 (x86)", KernelChoice::Names },
+    { "kdiv", &KernelChoice::Div, 0, KernelMax, "the long divisions' kernels: auto, baseline, recip, adx (x64: recip on mulx from 16 words), lean (ARM64)", KernelChoice::Names },
+    { "ktodec", &KernelChoice::ToDec, 0, KernelMax, "ToString's kernel: auto, baseline, recip", KernelChoice::Names },
     { "kara", &Karatsuba::Threshold, 2, Never, "Karatsuba from this many words (the shorter operand)" },
     { "toom3", &Karatsuba::Toom3Threshold, 3, Never, "Toom-3 from this many words" },
     { "toom4", &Karatsuba::Toom4Threshold, 4, Never, "Toom-4 from this many words" },
@@ -81,6 +88,38 @@ const Tuning::Setting* Find(std::string_view name)
     for (const auto& s : settings)
         if (name == s.Name) return &s;
     return nullptr;
+}
+
+// "" when the value can be set, else why not: out of range, or a kernel version this CPU cannot run
+std::string Check(const Tuning::Setting& s, int v)
+{
+    if (v < s.Min || v > s.Max)
+        return "out of range " + Tuning::Format(s, s.Min) + ".." + Tuning::Format(s, s.Max);
+    if (s.Names == nullptr || v == KernelChoice::Auto) return "";
+    int options[4];
+    int n = KernelChoice::Options(s.Value, options);
+    if (n == 0) return "";   // no versions here (the setting changes nothing)
+    std::string here;
+    for (int i = 0; i < n; i++)
+    {
+        if (options[i] == v) return "";
+        here += std::string(", ") + s.Names[options[i]];
+    }
+    return std::string("'") + s.Names[v] + "' is not available on this CPU (here: auto" + here + ")";
+}
+
+// a number, or a kernel version's name
+bool ParseValue(const Tuning::Setting& s, std::string_view text, int& v)
+{
+    if (s.Names != nullptr)
+        for (int i = 0; s.Names[i] != nullptr; i++)
+            if (text == s.Names[i])
+            {
+                v = i;
+                return true;
+            }
+    auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), v);
+    return ec == std::errc() && end == text.data() + text.size();
 }
 
 std::string_view Trim(std::string_view s)
@@ -219,7 +258,7 @@ bool SameCpu(const std::string& profileCpu, std::string* error)
 std::string SectionText()
 {
     std::string s = std::string("[") + Tuning::Section() + "]\n";
-    for (const auto& st : settings) s += std::string(st.Name) + " = " + std::to_string(*st.Value) + "\n";
+    for (const auto& st : settings) s += std::string(st.Name) + " = " + Tuning::Format(st, *st.Value) + "\n";
     return s;
 }
 
@@ -308,9 +347,27 @@ std::span<const Tuning::Setting> Tuning::Settings() { return settings; }
 bool Tuning::Set(std::string_view name, int value)
 {
     const Setting* s = Find(name);
-    if (s == nullptr || value < s->Min || value > s->Max) return false;
+    if (s == nullptr || !Check(*s, value).empty()) return false;
     *s->Value = value;
     return true;
+}
+
+bool Tuning::SetText(std::string_view name, std::string_view value, std::string* error)
+{
+    const Setting* s = Find(name);
+    if (s == nullptr) return Fail(error, "no such setting: '" + std::string(name) + "'");
+    int v = 0;
+    if (!ParseValue(*s, Trim(value), v)) return Fail(error, std::string(name) + ": not a number or a version's name: '" + std::string(value) + "'");
+    std::string why = Check(*s, v);
+    if (!why.empty()) return Fail(error, std::string(name) + " = " + std::string(value) + ": " + why);
+    *s->Value = v;
+    return true;
+}
+
+std::string Tuning::Format(const Setting& s, int value)
+{
+    if (s.Names != nullptr && value >= 0 && value <= KernelMax) return s.Names[value];
+    return std::to_string(value);
 }
 
 bool Tuning::Get(std::string_view name, int& value)
@@ -363,11 +420,10 @@ bool Tuning::LoadText(std::string_view text, std::string* error)
             const Setting* s = Find(key);
             if (s == nullptr) continue;   // a newer library's setting
             int v = 0;
-            auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), v);
-            if (ec != std::errc() || end != value.data() + value.size())
-                return Fail(error, "[" + name + "] " + key + ": not a number: '" + value + "'");
-            if (v < s->Min || v > s->Max)
-                return Fail(error, "[" + name + "] " + key + " = " + value + ": out of range " + std::to_string(s->Min) + ".." + std::to_string(s->Max));
+            if (!ParseValue(*s, value, v))
+                return Fail(error, "[" + name + "] " + key + ": " + (s->Names ? "not a version's name: '" : "not a number: '") + value + "'");
+            std::string why = Check(*s, v);
+            if (!why.empty()) return Fail(error, "[" + name + "] " + key + " = " + value + ": " + why);
             apply.push_back({ s, v });
         }
     }

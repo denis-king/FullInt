@@ -45,14 +45,16 @@ namespace FullNumerics
 
         private sealed class TuneTask
         {
-            public TuneTask(string name, Func<int, Action> make, Func<int[], int[]>? sizes = null)
+            public TuneTask(string name, Func<int, Action> make, Func<int[], int[]>? sizes = null, int group = -1)
             {
                 Name = name;
                 Make = make;
                 Sizes = sizes;
+                Group = group;
             }
 
             public string Name { get; }
+            public int Group { get; }                             // a kernel version's group (KernelChoice), -1: a threshold
             public Func<int, Action> Make { get; }                // the operation at size n
             public Func<int[], int[]>? Sizes { get; }             // from the candidates (null: them and 2·the largest)
         }
@@ -124,9 +126,38 @@ namespace FullNumerics
                 return () => r = FullInt.Parse(t);
             }
             Func<int[], int[]> Scaled(int from, params double[] f) => _ => f.Select(x => (int)Math.Round(from * x)).ToArray();
+            Func<int[], int[]> Fixed(params int[] sizes) => _ => sizes;
+            Action Products(int n)   // the kmul group: products, squares, short products
+            {
+                Action m = Mul(n), s = Sqr(n), l = MulLo(n);
+                return () => { m(); s(); l(); };
+            }
+            Action Logic(int n)      // the klogic group; Compare of equal values: the whole length
+            {
+                FullInt a = RandomWords(rng, n), b = RandomWords(rng, n), c = new FullInt(), r = new FullInt();
+                FullInt.Or(c, a, a);
+                return () =>
+                {
+                    FullInt.And(r, a, b);
+                    FullInt.Xor(r, a, b);
+                    FullInt.ShiftLeft(r, a, 7);
+                    FullInt.Compare(a, c);
+                };
+            }
+            Action Divisions(int n)  // the kdiv group: a % b and a / b (2n / n), the division by a word of 16n
+            {
+                Action rem = Rem(n, 2), quo = Quo(n);
+                FullInt w = RandomWords(rng, 16 * n), d = RandomWords(rng, 1), r = new FullInt();
+                return () => { rem(); quo(); FullInt.Remainder(r, w, d); };
+            }
 
+            // the kernel versions first: every threshold is measured on them
             var tasks = new List<TuneTask>
             {
+                new("kmul", Products, Fixed(2, 4, 8, 16, 32, 64, 256), KernelChoice.Mul),
+                new("klogic", Logic, Fixed(4, 16, 64, 256, 1024), KernelChoice.Logic),
+                new("kdiv", Divisions, Fixed(2, 3, 4, 8, 16, 32, 64), KernelChoice.Div),
+                new("ktodec", ToText, Fixed(2, 4, 8, 16, 32, 64), KernelChoice.ToDec),
                 new("kara", Mul),
                 new("sqr", Sqr),
                 new("toom3", Mul),
@@ -155,23 +186,29 @@ namespace FullNumerics
             tasks.Add(new("parse", Parse));
 
             log($"CPU: {CpuId}, family '{CpuFamily}', {Section}{(quick ? ", quick" : "")}");
-            // off (shortwords on x64 / x86 / ARMv7): the kernel's own path is faster there
-            tasks.RemoveAll(t => (only != null && !only.Contains(t.Name)) || Find(t.Name)!.RawValue == 0);
+            // off (shortwords on x64 / x86 / ARMv7): the kernel's own path is faster there; a kernel
+            // group with one version on this CPU: nothing to choose
+            tasks.RemoveAll(t => (only != null && !only.Contains(t.Name))
+                || (t.Group < 0 ? Find(t.Name)!.RawValue == 0 : KernelChoice.Options(t.Group).Length < 2));
             int[] SizesOf(TuneTask task, int[] cands) =>
                 (task.Sizes?.Invoke(cands) ?? cands.Append(2 * cands.Max()).ToArray()).Where(n => n >= 1).Distinct().OrderBy(n => n).ToArray();
+            // a kernel group: the versions this CPU runs (the current one: auto resolved); a threshold: around its value
+            int CurrentOf(TuneTask t) => t.Group >= 0 ? KernelChoice.Resolved(t.Group) : Find(t.Name)!.RawValue;
+            int[] CandidatesOf(TuneTask t) => t.Group >= 0 ? KernelChoice.Options(t.Group) : Candidates(CurrentOf(t), Find(t.Name)!.Min, quick);
             log("warm-up (the JIT): every task at every candidate and size, twice");
             Exercise(tasks.Select(t =>
             {
                 var s = Find(t.Name)!;
-                int[] cands = Candidates(s.RawValue, s.Min, quick);
+                int[] cands = CandidatesOf(t);
                 return (s, cands, SizesOf(t, cands).Select(t.Make).ToArray());
             }).ToList());
 
             foreach (var task in tasks)
             {
                 var s = Find(task.Name)!;
-                int current = s.RawValue;
-                int[] cands = Candidates(current, s.Min, quick);
+                int was = s.RawValue;   // a kernel group: auto stays auto when its version wins
+                int current = CurrentOf(task);
+                int[] cands = CandidatesOf(task);
                 int[] sizes = SizesOf(task, cands);
                 Action[] ops = sizes.Select(task.Make).ToArray();
                 log($"{task.Name}: sizes {string.Join(" ", sizes)}");   // before the measuring: where it is
@@ -204,12 +241,12 @@ namespace FullNumerics
                     confirmed = Math.Exp(sum / sizes.Length);
                     if (confirmed * Margin > 1) chosen = current;
                 }
-                s.RawValue = chosen;
+                s.RawValue = task.Group >= 0 && chosen == current ? was : chosen;
 
                 for (int c = 0; c < cands.Length; c++)
                 {
                     var line = new System.Text.StringBuilder();
-                    line.Append(string.Format(CultureInfo.InvariantCulture, "  {0,7}  {1,6:F3} ", cands[c], score[c]));
+                    line.Append(string.Format(CultureInfo.InvariantCulture, "  {0,8}  {1,6:F3} ", s.Format(cands[c]), score[c]));
                     for (int k = 0; k < sizes.Length; k++)
                     {
                         double best = double.MaxValue;
@@ -220,10 +257,10 @@ namespace FullNumerics
                     if (cands[c] == chosen) line.Append("  <-");
                     log(line.ToString());
                 }
-                string verdict = chosen == current ? " kept" : " -> " + chosen;
+                string verdict = chosen == current ? " kept" : " -> " + s.Format(chosen);
                 if (confirmed != 1)
                     verdict += string.Format(CultureInfo.InvariantCulture, " (confirmed: {0:F3} of its time)", confirmed) + (chosen == current ? " - not enough" : "");
-                log($"{task.Name}: {current}{verdict}");
+                log($"{task.Name}: {s.Format(current)}{(task.Group >= 0 && was == KernelChoice.Auto ? " (auto)" : "")}{verdict}");
             }
 
             if (options.LargeCheck) LargeSizes(tasks.Select(t => t.Name).ToList(), saved, quick, rounds, batchNs, log, Mul, n => Rem(n, 2), Quo, ToText, Parse);
@@ -331,7 +368,7 @@ namespace FullNumerics
                 for (int k = 0; k < lost.Count; k++) sum += Math.Log(p[1, k] / p[0, k]);
                 double g = Math.Exp(sum / lost.Count);
                 bool keep = g * Margin < 1;
-                log(string.Format(CultureInfo.InvariantCulture, "{0} put back to {1}: {2:F3} of the time there{3}", order[i], saved[idx], g, keep ? " - kept back" : ""));
+                log(string.Format(CultureInfo.InvariantCulture, "{0} put back to {1}: {2:F3} of the time there{3}", order[i], _settings[idx].Format(saved[idx]), g, keep ? " - kept back" : ""));
                 if (!keep) continue;
                 tuned = back;
                 var again = TimeOf(new[] { saved, tuned }, lost);
@@ -378,9 +415,16 @@ namespace FullNumerics
         private static long ItersFor(Action f, double targetNs)
         {
             f();
-            double per = Math.Max(BatchNs(f, 1), 1.0);
-            per = Math.Min(per, BatchNs(f, 2));
-            return Math.Max(1L, (long)(targetNs / per));
+            // a batch long enough for the clock (100 ns ticks on Windows; a 16-word And is ~10 ns -
+            // one or two calls read 0 and the batch size came out infinite)
+            long n = 1;
+            double per = BatchNs(f, n);
+            while (per * n < 20000 && n < (1L << 30))
+            {
+                n *= 2;
+                per = BatchNs(f, n);
+            }
+            return Math.Max(1L, (long)(targetNs / Math.Max(per, 0.1)));
         }
 
         private static int[] Candidates(int x, int min, bool quick)

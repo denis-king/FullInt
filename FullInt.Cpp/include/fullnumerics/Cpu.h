@@ -99,7 +99,7 @@ struct Cpu
 #endif
     }
 
-    // which kernel versions this process uses (FullIntCore picks by the same rules)
+    // which kernel versions this CPU picks by itself (KernelChoice auto; the settings may differ)
     static const char* Describe() noexcept
     {
         bool adx = Has(Bmi2 | Adx), avx2 = Has(Avx2);
@@ -121,6 +121,77 @@ struct Cpu
              : adx         ? "Mult: adx; Div, ToDecString: recip; other: baseline"
              : avx2        ? "And/Or/Xor, Shl/Shr, Compare: avx2; Div, ToDecString: recip; other: baseline"
                            : "Div, ToDecString: recip; other: baseline";
+    }
+};
+
+// The kernel version at each dispatch point, as tuning settings (Tuning.cpp; C#: KernelChoice.cs):
+// kmul (Mult, Sqr, MulLo), klogic (And / Or / Xor, Shl / Shr, Compare), kdiv (the long divisions,
+// the quotient alone, two-word and one-word divisors), ktodec (ToString's kernel). Auto: the rule
+// by cpuid as before. A version is used only where the CPU has it (the test below goes with each
+// one): a value written directly into the setting cannot reach an illegal instruction; Tuning::Set
+// and the profile refuse what the CPU cannot run.
+struct KernelChoice
+{
+    enum : int { Auto = 0, Baseline = 1, Adx = 2, Avx2 = 3, Sse2 = 4, Recip = 5, Lean = 6 };
+    static constexpr const char* Names[] = { "auto", "baseline", "adx", "avx2", "sse2", "recip", "lean", nullptr };
+
+    static inline int Mul = Auto, Logic = Auto, Div = Auto, ToDec = Auto;
+
+    static bool MulAdx() noexcept { return (Mul == Auto || Mul == Adx) && Cpu::Has(Cpu::Bmi2 | Cpu::Adx); }
+    static bool LogicAvx2() noexcept { return (Logic == Auto || Logic == Avx2) && Cpu::Has(Cpu::Avx2); }
+    static bool LogicSse2() noexcept { return (Logic == Auto || Logic == Sse2) && Cpu::Has(Cpu::Sse2); }
+    static bool DivRecip() noexcept { return Div != Baseline && Cpu::Has(Cpu::Recip); }
+    // x64: the multiply-subtract pass on mulx (recipadx) from 16 divisor words, the quotient alone always
+    static bool DivAdx() noexcept { return (Div == Auto || Div == Adx) && Cpu::Has(Cpu::Bmi2 | Cpu::Adx); }
+    // AArch64: the pass by the corrected quotient word (Div.s, lean): auto on the wide cores
+    static inline const bool WideArm = !Cpu::ArmNarrow();
+    static bool DivLean() noexcept { return Div == Lean || (Div == Auto && WideArm); }
+    static bool ToDecRecip() noexcept { return ToDec != Baseline && Cpu::Has(Cpu::Recip); }
+
+    // the versions this build and CPU can run in the group (auto aside), at most four; nothing
+    // to choose with fewer than two
+    static int Options(const int* group, int out[4]) noexcept
+    {
+        int n = 0;
+        auto add = [&](int v) { out[n++] = v; };
+        bool x86 = FULLINT_X64 || FULLINT_X86;
+        if (group == &Mul)
+        {
+            if (x86) { add(Baseline); if (Cpu::Has(Cpu::Bmi2 | Cpu::Adx)) add(Adx); }
+        }
+        else if (group == &Logic)
+        {
+            if (x86) add(Baseline);
+            if (FULLINT_X64 && Cpu::Has(Cpu::Avx2)) add(Avx2);
+            if (FULLINT_X86 && Cpu::Has(Cpu::Sse2)) add(Sse2);
+        }
+        else if (group == &Div)
+        {
+            add(Baseline);
+            if (Cpu::Has(Cpu::Recip))
+            {
+                add(Recip);
+                if (FULLINT_X64 && Cpu::Has(Cpu::Bmi2 | Cpu::Adx)) add(Adx);
+                if (FULLINT_ARM64 && FULLINT_ARM64_ASM) add(Lean);
+            }
+        }
+        else if (group == &ToDec && x86)   // (ARM: the baseline entry is the recip kernel itself)
+        {
+            add(Baseline);
+            if (Cpu::Has(Cpu::Recip)) add(Recip);
+        }
+        return n;
+    }
+
+    // what auto stands for here
+    static int Resolved(const int* group) noexcept
+    {
+        if (*group != Auto) return *group;
+        if (group == &Mul) return MulAdx() ? Adx : Baseline;
+        if (group == &Logic) return LogicAvx2() ? Avx2 : LogicSse2() ? Sse2 : Baseline;
+        if (group == &Div)
+            return !DivRecip() ? Baseline : (FULLINT_X64 && DivAdx()) ? Adx : (FULLINT_ARM64 && FULLINT_ARM64_ASM && DivLean()) ? Lean : Recip;
+        return ToDecRecip() ? Recip : Baseline;
     }
 };
 

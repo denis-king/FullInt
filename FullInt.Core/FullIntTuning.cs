@@ -7,13 +7,16 @@ using System.Text;
 
 namespace FullNumerics
 {
-    /// <summary>One tunable setting: a threshold between algorithms, by name.</summary>
+    /// <summary>One tunable setting by name: a threshold between algorithms, or a kernel version.</summary>
     public sealed class FullIntSetting
     {
         private readonly Func<int> _get;
         private readonly Action<int> _set;
+        private readonly Func<int, string?>? _check;
+        private readonly string[]? _names;
 
-        internal FullIntSetting(string name, Func<int> get, Action<int> set, int min, int max, string about)
+        internal FullIntSetting(string name, Func<int> get, Action<int> set, int min, int max, string about,
+            string[]? names = null, Func<int, string?>? check = null)
         {
             Name = name;
             _get = get;
@@ -21,6 +24,39 @@ namespace FullNumerics
             Min = min;
             Max = max;
             About = about;
+            _names = names;
+            _check = check;
+        }
+
+        /// <summary>A kernel version's names by value (index): "auto", "baseline", "adx" ...;
+        /// null for a threshold. The profile writes the name; the name or the number loads.</summary>
+        public IReadOnlyList<string>? ValueNames => _names;
+
+        /// <summary>The value as the profile writes it: the number, or the version's name.</summary>
+        public string Format(int value) =>
+            _names != null && value >= 0 && value < _names.Length ? _names[value] : value.ToString(CultureInfo.InvariantCulture);
+
+        /// <summary>The value from the profile's text (a number or a version's name); false if neither.</summary>
+        public bool TryParseValue(string text, out int value)
+        {
+            if (_names != null)
+            {
+                int i = Array.IndexOf(_names, text.Trim());
+                if (i >= 0)
+                {
+                    value = i;
+                    return true;
+                }
+            }
+            return int.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
+        }
+
+        /// <summary>Null when the value can be set (in range and, for a kernel version, available on
+        /// this CPU), else why not.</summary>
+        public string? Check(int value)
+        {
+            if (value < Min || value > Max) return $"out of range {Format(Min)}..{Format(Max)}";
+            return _check?.Invoke(value);
         }
 
         /// <summary>The name, as in the profile.</summary>
@@ -53,8 +89,10 @@ namespace FullNumerics
             set
             {
                 if (value < Min || value > Max)
-                    throw new ArgumentOutOfRangeException(nameof(value), value, $"{Name}: {Min}..{Max}");
+                    throw new ArgumentOutOfRangeException(nameof(value), value, $"{Name}: {Format(Min)}..{Format(Max)}");
                 FullIntTuning.ApplyStartup();
+                string? why = _check?.Invoke(value);
+                if (why != null) throw new ArgumentException($"{Name}: {why}", nameof(value));
                 _set(value);
             }
         }
@@ -92,8 +130,17 @@ namespace FullNumerics
         // and twice it plus a scratch margin still fits an int (Burnikel-Ziegler sizes 2·threshold)
         private const int Never = 1 << 24;
 
+        private static FullIntSetting Kernel(string name, int group, string about) =>
+            new(name, () => KernelChoice.Get(group), v => KernelChoice.Set(group, v), 0, KernelChoice.Names.Length - 1, about,
+                KernelChoice.Names, v => KernelChoice.Check(group, v));
+
         private static readonly FullIntSetting[] _settings =
         {
+            // the kernel versions first: the thresholds below are measured on them
+            Kernel("kmul", KernelChoice.Mul, "Mult, Sqr, MulLo kernels: auto, baseline, adx (BMI2 + ADX)"),
+            Kernel("klogic", KernelChoice.Logic, "And / Or / Xor, Shl / Shr, Compare kernels: auto, baseline, avx2 (x64), sse2 (x86)"),
+            Kernel("kdiv", KernelChoice.Div, "the long divisions' kernels: auto, baseline, recip, adx (x64: recip on mulx from 16 words), lean (ARM64)"),
+            Kernel("ktodec", KernelChoice.ToDec, "ToString's kernel: auto, baseline, recip"),
             new("kara", () => Karatsuba.Threshold, v => Karatsuba.Threshold = v, 2, Never, "Karatsuba from this many words (the shorter operand)"),
             new("toom3", () => Karatsuba.Toom3Threshold, v => Karatsuba.Toom3Threshold = v, 3, Never, "Toom-3 from this many words"),
             new("toom4", () => Karatsuba.Toom4Threshold, v => Karatsuba.Toom4Threshold = v, 4, Never, "Toom-4 from this many words"),
@@ -243,14 +290,15 @@ namespace FullNumerics
                 {
                     var s = Find(key);
                     if (s == null) continue;   // a newer library's setting
-                    if (!int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int v))
+                    if (!s.TryParseValue(value, out int v))
                     {
-                        error = $"[{name}] {key}: not a number: '{value}'";
+                        error = $"[{name}] {key}: " + (s.ValueNames != null ? $"not a version's name: '{value}'" : $"not a number: '{value}'");
                         return false;
                     }
-                    if (v < s.Min || v > s.Max)
+                    string? why = s.Check(v);
+                    if (why != null)
                     {
-                        error = $"[{name}] {key} = {value}: out of range {s.Min}..{s.Max}";
+                        error = $"[{name}] {key} = {value}: {why}";
                         return false;
                     }
                     apply.Add((s, v));
@@ -376,7 +424,7 @@ namespace FullNumerics
             var sb = new StringBuilder();
             sb.Append('[').Append(Section).Append("]\n");
             foreach (var s in _settings)
-                sb.Append(s.Name).Append(" = ").Append(s.Value.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                sb.Append(s.Name).Append(" = ").Append(s.Format(s.Value)).Append('\n');
             return sb.ToString();
         }
 

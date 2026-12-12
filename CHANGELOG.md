@@ -15,6 +15,16 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   `FullIntSetting`, `FullIntTuneOptions`; `FullInt.Benchmarks tune`.
 - **C++:** `fullnumerics::Tuning` (`<fullnumerics/Tuning.h>`: `Settings`, `Get`, `Set`, `CpuId`,
   `Load`, `Save`, `Tune`); the tool `fullint_tune`.
+- **Added - kernel versions as tuning settings:** `kmul`, `klogic`, `kdiv`, `ktodec` choose the
+  kernel at each dispatch point (`auto` - the rule by cpuid as before, `baseline`, `adx`, `avx2`,
+  `sse2`, `recip`, `lean`); the profile writes the name. A version this CPU cannot run is refused
+  (`Value`, `Set` / `SetText`, the profile). The tuner times them first, before the thresholds, and
+  keeps `auto` unless another version wins. C++: `Tuning::SetText`, `Tuning::Format`,
+  `Setting::Names`; `fullint_bench_api --set kdiv=baseline`. .NET: `FullIntSetting.ValueNames`,
+  `Format`, `TryParseValue`, `Check`.
+- **Fixed - the tuner on fast operations:** a batch's length was estimated from one or two calls;
+  below the clock's tick (100 ns on Windows) that read 0 and the batch came out infinite. Now the
+  batch doubles until it lasts 20 us.
 - **Changed - built-in thresholds from the tuner's profiles** (docs/TUNING.md): on ARM64
   (Neoverse-N1) .NET ToString 0.89-0.92 of the time, products 0.95; C++ ToString 0.93-0.96; the
   .NET managed core (macOS, Windows ARM64, iOS, Android) gets its own set: a / b 0.70-0.73, a % b
