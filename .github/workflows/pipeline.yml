@@ -372,15 +372,18 @@ jobs:
         with:
           name: nuget-package
           path: out/nuget
-      # codesign refused the app's dylibs, "timestamps differ by 182 seconds" (December 2026, the
-      # runner's clock; --timestamp=none did not reach the dylibs' signing): the simulator build is
-      # not signed at all - the simulator needs no signature beyond the linker's ad-hoc one, and the
-      # pack's dylibs come signed
+      # the SDK's codesign refused the app's dylibs, "timestamps differ by 182 seconds" (December
+      # 2026; the runner's clock agrees with apple.com's, --timestamp=none did not reach the dylibs'
+      # signing), and an unsigned app does not launch: built unsigned, then signed here, ad hoc
+      # without a secure timestamp - the dylibs first, then the bundle
       - name: Build the app for the simulator
         run: |
-          echo "runner clock: $(date -u '+%a, %d %b %Y %H:%M:%S GMT'), apple.com: $(curl -sI https://www.apple.com | grep -i '^date:' | cut -d' ' -f2- || true)"
           dotnet build pack/test-ios -c Debug -f net10.0-ios -p:RuntimeIdentifier=iossimulator-arm64             -p:FullIntVersion=${{ needs.pack.outputs.version }} -p:ValidateXcodeVersion=false             -p:EnableCodeSigning=false
-          echo "APP=$(ls -d pack/test-ios/bin/Debug/net10.0-ios/iossimulator-arm64/*.app)" >> "$GITHUB_ENV"
+          app=$(ls -d pack/test-ios/bin/Debug/net10.0-ios/iossimulator-arm64/*.app)
+          find "$app" -name '*.dylib' -print0 | xargs -0 -n1 codesign --force --sign - --timestamp=none
+          codesign --force --sign - --timestamp=none "$app"
+          codesign --verify --verbose "$app"
+          echo "APP=$app" >> "$GITHUB_ENV"
       - name: Run it on an iPhone simulator
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c '
@@ -400,5 +403,9 @@ jobs:
             grep -q "process Arm64" run.log && break
             echo "::warning::launch $attempt: no output from the app"
           done
+          if ! grep -q "process Arm64" run.log; then   # the crash report, if there is one
+            r=$(ls -t ~/Library/Logs/DiagnosticReports/PackageTestIos* 2>/dev/null | head -1)
+            [ -n "$r" ] && head -60 "$r"
+          fi
           grep -q "core FullIntCoreManaged" run.log || { echo "::error::not the managed core"; exit 1; }
           grep -qE '(^|\] )OK\s*$' run.log || { echo "::error::the checks failed"; exit 1; }
