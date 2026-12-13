@@ -143,6 +143,52 @@ namespace FullNumerics.Tests
             finally { Restore(saved); }
         }
 
+        // TryEnsureProfile: tunes and saves when there is no profile of this CPU with this section,
+        // loads one that is there, replaces another CPU's, keeps another library's section, refuses a broken one
+        [TestMethod]
+        public void EnsureProfile()
+        {
+            using var settingsLock = TestSettingsLock.Take();
+            var saved = Snapshot();
+            string path = Path.Combine(Path.GetTempPath(), $"fullint-ensure-{Guid.NewGuid():N}.profile");
+            string own = "[" + FullIntTuning.Section + "]";
+            var quick = new FullIntTuneOptions { Quick = true, LargeCheck = false, Only = new[] { "kara" } };
+            var kara = FullIntTuning.Find("kara")!;
+            try
+            {
+                Assert.IsTrue(FullIntTuning.TryEnsureProfile(path, quick, out bool tuned, out string? error), error);
+                Assert.IsTrue(tuned, "no file: tuned");
+                StringAssert.Contains(File.ReadAllText(path), own);
+                kara.Value = 7;
+                Assert.IsTrue(FullIntTuning.TryEnsureProfile(path, quick, out tuned, out error), error);
+                Assert.IsFalse(tuned, "a profile: loaded");
+                Assert.AreNotEqual(7, kara.Value);
+                if (FullIntTuning.CpuId != "unknown")
+                {
+                    File.WriteAllText(path, "cpu = Some Other CPU\n" + own + "\nkara = 40\n");
+                    Assert.IsTrue(FullIntTuning.TryEnsureProfile(path, quick, out tuned, out error), error);
+                    Assert.IsTrue(tuned, "another CPU: tuned");
+                    string text = File.ReadAllText(path);
+                    Assert.IsFalse(text.Contains("Some Other CPU"), text);
+                    StringAssert.Contains(text, own);
+                }
+                File.WriteAllText(path, "cpu = " + FullIntTuning.CpuId + "\n[cpp-other]\nkara = 24\n");
+                Assert.IsTrue(FullIntTuning.TryEnsureProfile(path, quick, out tuned, out error), error);
+                Assert.IsTrue(tuned, "no own section: tuned");
+                StringAssert.Contains(File.ReadAllText(path), "[cpp-other]");
+                StringAssert.Contains(File.ReadAllText(path), own);
+                File.WriteAllText(path, "[broken\n");
+                Assert.IsFalse(FullIntTuning.TryEnsureProfile(path, quick, out tuned, out _));
+                Assert.IsFalse(tuned, "broken: not tuned");
+                Assert.AreEqual("[broken\n", File.ReadAllText(path));
+            }
+            finally
+            {
+                Restore(saved);
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+
         // every kernel version the CPU runs gives the same results; one it cannot run is refused
         // (by Value and in a profile), never switched to
         [TestMethod]

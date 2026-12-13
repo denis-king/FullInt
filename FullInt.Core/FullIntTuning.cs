@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace FullNumerics
 {
@@ -217,6 +218,130 @@ namespace FullNumerics
                 else if (r == best && pick != 2) pick = i;   // among equals core 2, otherwise the last
             }
             return pick;
+        }
+
+        /// <summary>
+        /// First-run tuning, synchronous. A profile of this CPU with this library's section at
+        /// <paramref name="path"/> is loaded. Otherwise (no file, a profile of another CPU, or one
+        /// without this section) <see cref="TryTune"/> runs on the calling thread - pinned to
+        /// <see cref="StrongCore"/> at high priority meanwhile, the thread's affinity and priority
+        /// restored after - and the values are saved there (a profile of another CPU is replaced,
+        /// another library's section of this CPU kept). About a minute (Quick: about 20 s). Call it
+        /// before the threads that compute start: the tuner changes the settings as it measures
+        /// (C++: Tuning::EnsureProfile).
+        /// </summary>
+        /// <param name="path">The profile.</param>
+        /// <param name="options">The tuner's options (null: the defaults).</param>
+        /// <param name="tuned">Whether it tuned.</param>
+        /// <param name="error">Why it failed, or null.</param>
+        /// <returns>False (and the reason): a broken profile or a refused value (nothing changed,
+        /// nothing tuned), the tuner failing (the old values restored), or the file unwritable (the
+        /// tuned values stay applied).</returns>
+        public static bool TryEnsureProfile(string path, FullIntTuneOptions? options, out bool tuned, out string? error)
+        {
+            tuned = false;
+            string? old = null;
+            try { if (File.Exists(path)) old = File.ReadAllText(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                error = path + ": cannot read the file: " + e.Message;
+                return false;
+            }
+            bool replace = false;   // a profile of another CPU: written anew
+            if (!string.IsNullOrEmpty(old))
+            {
+                if (!TryParse(old!, out var parsed, out string? why))
+                {
+                    error = path + ": " + why;
+                    return false;
+                }
+                if (SameCpu(parsed.Cpu, out _))
+                {
+                    foreach (var (name, _) in parsed.Sections)
+                        if (name == Section)
+                        {
+                            if (TryLoadText(old!, out why)) { error = null; return true; }
+                            error = path + ": " + why;
+                            return false;
+                        }
+                }
+                else replace = true;
+            }
+            using (PinCurrentThread(StrongCore()))
+                if (!TryTune(options, out error)) return false;
+            tuned = true;
+            if (!replace) return TrySave(path, out error);
+            try { File.WriteAllText(path, ToText()); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                error = path + ": cannot write the file: " + e.Message;
+                return false;
+            }
+            error = null;
+            return true;
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetCurrentThread();
+
+        [DllImport("kernel32.dll")]
+        private static extern UIntPtr SetThreadAffinityMask(IntPtr thread, UIntPtr mask);
+
+        [DllImport("libc", EntryPoint = "sched_getaffinity", SetLastError = true)]
+        private static extern int SchedGetAffinity(int pid, IntPtr size, ulong[] mask);
+
+        [DllImport("libc", EntryPoint = "sched_setaffinity", SetLastError = true)]
+        private static extern int SchedSetAffinity(int pid, IntPtr size, ulong[] mask);
+
+        // the calling thread on one core at high priority until disposed; the affinity and priority
+        // back then (Windows: SetThreadAffinityMask; Linux / Android: sched_setaffinity of this thread)
+        private static IDisposable PinCurrentThread(int core)
+        {
+            var thread = Thread.CurrentThread;
+            var oldPriority = thread.Priority;
+            try { thread.Priority = ThreadPriority.Highest; } catch { /* best effort */ }
+            Thread.BeginThreadAffinity();
+            Action restore = () => { };
+            try
+            {
+                if (core >= 0 && core < 64)
+                {
+                    if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+                    {
+                        UIntPtr old = SetThreadAffinityMask(GetCurrentThread(), (UIntPtr)(1UL << core));
+                        if (old != UIntPtr.Zero) restore = () => SetThreadAffinityMask(GetCurrentThread(), old);
+                    }
+                    else if (!RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+                    {
+                        var old = new ulong[16];   // 1024 cores
+                        var size = (IntPtr)(old.Length * 8);
+                        if (SchedGetAffinity(0, size, old) == 0)
+                        {
+                            var one = new ulong[16];
+                            one[0] = 1UL << core;
+                            if (SchedSetAffinity(0, size, one) == 0) restore = () => SchedSetAffinity(0, size, old);
+                        }
+                    }
+                }
+            }
+            catch { /* no affinity here: unpinned */ }
+            return new Restore(() =>
+            {
+                try { restore(); } catch { }
+                Thread.EndThreadAffinity();
+                try { thread.Priority = oldPriority; } catch { }
+            });
+        }
+
+        private sealed class Restore : IDisposable
+        {
+            private Action? _action;
+            public Restore(Action action) => _action = action;
+            public void Dispose()
+            {
+                _action?.Invoke();
+                _action = null;
+            }
         }
 
         private static long SysCpuNumber(int cpu, string file)

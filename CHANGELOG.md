@@ -22,6 +22,10 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   keeps `auto` unless another version wins. C++: `Tuning::SetText`, `Tuning::Format`,
   `Setting::Names`; `fullint_bench_api --set kdiv=baseline`. .NET: `FullIntSetting.ValueNames`,
   `Format`, `TryParseValue`, `Check`.
+- **Added - first-run tuning:** `Tuning::EnsureProfile(path[, options], &tuned, &error)` /
+  `FullIntTuning.TryEnsureProfile(path, options, out tuned, out error)` - loads the profile of this
+  CPU at path, or (no file, another CPU's, no own section) tunes on the calling thread pinned to the
+  strong core and saves it; synchronous, before the computing threads start (docs/TUNING.md).
 - **Added - the strong core:** `Tuning::StrongCore()` / `FullIntTuning.StrongCore()` - the core
   to pin a measurement to, the strongest the OS reports among those the process may run on
   (Windows: the efficiency class; Linux / Android: `cpu_capacity`, else `cpuinfo_max_freq`). The

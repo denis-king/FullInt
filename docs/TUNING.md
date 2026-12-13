@@ -51,6 +51,31 @@ nothing changes then. Every setting can also be read and set by name (`Tuning::G
 `FullIntTuning.Find(name).Value`), within its range. Thresholds decide speed only: every value in
 range gives the same results.
 
+### Tuning on the first run
+
+An application can tune itself where it runs, once, at start-up:
+
+```cpp
+bool tuned;
+std::string error;
+if (!fullnumerics::Tuning::EnsureProfile("fullint.profile", &tuned, &error))
+    std::fprintf(stderr, "FullInt profile: %s\n", error.c_str());   // the defaults stay
+```
+
+```csharp
+if (!FullIntTuning.TryEnsureProfile("fullint.profile", null, out bool tuned, out string? error))
+    Console.Error.WriteLine("FullInt profile: " + error);
+```
+
+A profile of this CPU with this library's section is loaded. Otherwise (no file, a profile of
+another CPU, or one without this section) the tuner runs on the calling thread - pinned to the
+strong core at high priority meanwhile, then put back - and saves the values there: about a minute
+on the first run (`Quick`: about 15 s), nothing after. A profile of another CPU is replaced (a
+machine changed under the same file); another library's section of this CPU is kept; a broken file
+is refused and left as it is. It is synchronous: call it before the threads that compute start,
+since the tuner changes the settings as it measures. (Tuning in the background is not offered yet:
+for that the measurements would have to stay off the settings the other threads read.)
+
 ## The file
 
 ```

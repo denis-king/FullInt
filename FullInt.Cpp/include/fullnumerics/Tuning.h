@@ -113,6 +113,21 @@ struct Tuning
     // Then Save writes the profile. Returns false (and the reason) only when the results with the
     // new values differ from the old ones (then the old values are restored).
     static bool Tune(const TuneOptions& options, std::string* error = nullptr);
+
+    // First-run tuning, synchronous. A profile of this CPU with this build's section at path is
+    // loaded. Otherwise (no file, a profile of another CPU, or one without this section) Tune runs
+    // on the calling thread - pinned to StrongCore at high priority meanwhile, the thread's affinity
+    // and priority restored after - and the values are saved there (a profile of another CPU is
+    // replaced, another library's section of this CPU kept). About a minute (Quick: about 15 s).
+    // Call it before the threads that compute start: the tuner changes the settings as it measures.
+    // tuned (if given): whether it tuned. False (and error): a broken profile or a refused value
+    // (nothing changed, nothing tuned), the tuner failing (the old values restored), or the file
+    // unwritable (the tuned values stay applied).
+    static bool EnsureProfile(const std::string& path, const TuneOptions& options, bool* tuned = nullptr,
+                              std::string* error = nullptr);
+    // the same with the tuner's defaults (a default argument {} is refused by GCC / Clang here:
+    // TuneOptions is not complete inside Tuning)
+    static bool EnsureProfile(const std::string& path, bool* tuned = nullptr, std::string* error = nullptr);
 };
 
 }  // namespace fullnumerics

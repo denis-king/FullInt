@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -1406,6 +1407,44 @@ void TuningCheck()
     CHECK(lines > 2, "Tune logs");
     CHECK(fullnumerics::Karatsuba::Threshold >= 2, "Tune: kara in range");
     fullnumerics::Karatsuba::Threshold = kara;
+
+    // EnsureProfile: tunes and saves when there is no profile of this CPU with this section, loads
+    // one that is there, replaces another CPU's, keeps another library's section, refuses a broken one
+    {
+        std::vector<int> values;
+        for (const auto& s : Tuning::Settings()) values.push_back(*s.Value);
+        auto read = [&] {
+            std::ifstream f(path, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+        };
+        auto write = [&](const std::string& text) { std::ofstream(path, std::ios::binary | std::ios::trunc) << text; };
+        Tuning::TuneOptions quick;
+        quick.Quick = true;
+        quick.LargeCheck = false;
+        quick.Only = { "kara" };
+        std::string own = std::string("[") + sec + "]";
+        bool tuned = false;
+        std::remove(path);
+        CHECK(Tuning::EnsureProfile(path, quick, &tuned, &error) && tuned, "EnsureProfile, no file: " + error);
+        CHECK(read().find(own) != std::string::npos, "EnsureProfile saved the section");
+        fullnumerics::Karatsuba::Threshold = 7;
+        CHECK(Tuning::EnsureProfile(path, quick, &tuned, &error) && !tuned, "EnsureProfile, a profile: " + error);
+        CHECK(fullnumerics::Karatsuba::Threshold != 7, "EnsureProfile loaded it");
+        if (Tuning::CpuId() != "unknown")
+        {
+            write("cpu = Some Other CPU\n" + own + "\nkara = 40\n");
+            CHECK(Tuning::EnsureProfile(path, quick, &tuned, &error) && tuned, "EnsureProfile, another CPU: " + error);
+            CHECK(read().find("Some Other CPU") == std::string::npos && read().find(own) != std::string::npos, "another CPU's replaced");
+        }
+        write("cpu = " + Tuning::CpuId() + "\n[net-other]\nkara = 24\n");
+        CHECK(Tuning::EnsureProfile(path, quick, &tuned, &error) && tuned, "EnsureProfile, no own section: " + error);
+        CHECK(read().find("[net-other]") != std::string::npos && read().find(own) != std::string::npos, "the other section kept");
+        write("[broken\n");
+        CHECK(!Tuning::EnsureProfile(path, quick, &tuned, &error) && !tuned && read() == "[broken\n", "EnsureProfile, broken: refused");
+        std::remove(path);
+        size_t i = 0;
+        for (const auto& s : Tuning::Settings()) *s.Value = values[i++];
+    }
 }
 
 int main()

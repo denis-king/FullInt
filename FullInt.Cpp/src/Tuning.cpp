@@ -456,6 +456,96 @@ int Tuning::StrongCore()
     return pick;
 }
 
+namespace {
+
+// the calling thread on one core at high priority while it lives; the affinity and priority back after
+struct PinnedThread
+{
+#if defined(_WIN32)
+    DWORD_PTR oldMask = 0;
+    int oldPriority = THREAD_PRIORITY_NORMAL;
+    explicit PinnedThread(int core)
+    {
+        oldPriority = GetThreadPriority(GetCurrentThread());
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        if (core >= 0 && core < 64) oldMask = SetThreadAffinityMask(GetCurrentThread(), DWORD_PTR(1) << core);
+    }
+    ~PinnedThread()
+    {
+        if (oldMask != 0) SetThreadAffinityMask(GetCurrentThread(), oldMask);
+        SetThreadPriority(GetCurrentThread(), oldPriority);
+    }
+#elif defined(__linux__)
+    cpu_set_t old;
+    bool pinned = false;
+    explicit PinnedThread(int core)   // (the priority: raising it needs privileges - left as it is)
+    {
+        if (core < 0 || core >= CPU_SETSIZE || sched_getaffinity(0, sizeof old, &old) != 0) return;
+        cpu_set_t one;
+        CPU_ZERO(&one);
+        CPU_SET(core, &one);
+        pinned = sched_setaffinity(0, sizeof one, &one) == 0;
+    }
+    ~PinnedThread()
+    {
+        if (pinned) sched_setaffinity(0, sizeof old, &old);
+    }
+#else
+    explicit PinnedThread(int) {}
+#endif
+};
+
+}  // namespace
+
+bool Tuning::EnsureProfile(const std::string& path, bool* tuned, std::string* error)
+{
+    return EnsureProfile(path, TuneOptions(), tuned, error);
+}
+
+bool Tuning::EnsureProfile(const std::string& path, const TuneOptions& options, bool* tuned, std::string* error)
+{
+    if (tuned) *tuned = false;
+    std::string old;
+    bool exists = false;
+    {
+        std::ifstream f(path, std::ios::binary);
+        if (f)
+        {
+            std::stringstream ss;
+            ss << f.rdbuf();
+            old = ss.str();
+            exists = true;
+        }
+    }
+    bool replace = false;   // a profile of another CPU: written anew
+    if (exists && !old.empty())
+    {
+        Parsed p;
+        std::string why;
+        if (!Parse(old, p, &why)) return Fail(error, path + ": " + why);
+        if (SameCpu(p.cpu, nullptr))
+        {
+            for (const auto& section : p.sections)
+                if (section.first == Section())
+                {
+                    if (LoadText(old, &why)) return true;
+                    return Fail(error, path + ": " + why);
+                }
+        }
+        else replace = true;
+    }
+    {
+        PinnedThread pin(StrongCore());
+        if (!Tune(options, error)) return false;
+    }
+    if (tuned) *tuned = true;
+    if (!replace) return Save(path, error);
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (f) f << ToText();
+    if (!f) return Fail(error, path + ": cannot write the file");
+    return true;
+}
+
 const std::string& Tuning::CpuId()
 {
     static const std::string id = DetectCpuId();
