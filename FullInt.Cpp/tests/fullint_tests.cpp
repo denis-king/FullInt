@@ -1332,6 +1332,12 @@ void TuningCheck()
     CHECK(Tuning::EnvironmentError().empty(), "FULLINT_PROFILE refused: " + Tuning::EnvironmentError());
     CHECK(!Tuning::CpuId().empty(), "CpuId");
     std::printf("CPU: %s, family '%s', section %s\n", Tuning::CpuId().c_str(), Tuning::Family(), Tuning::Section());
+    int strong = Tuning::StrongCore();
+    std::printf("strong core: %d\n", strong);
+    CHECK(strong >= -1 && strong < 4096, "StrongCore");
+#if defined(_WIN32) || defined(__linux__)
+    CHECK(strong >= 0, "StrongCore: an answer where there is affinity");
+#endif
 
     // every setting: Get matches the variable, Set checks the range
     for (const auto& s : Tuning::Settings())

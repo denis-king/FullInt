@@ -4,7 +4,8 @@
 // usage: fullint_tune [--quick] [--only kara,toom3,...] [--cpu K] [--out file] [--no-save]
 //   --quick:  fewer candidates and rounds (about 15 s, noisier)
 //   --only:   these settings only (the others keep their values; fft: only when named)
-//   --cpu K:  the core to pin to (default 2; Linux / Windows)
+//   --cpu K:  the core to pin to (default: Tuning::StrongCore - the big core, the P-core;
+//             Linux / Windows)
 //   --out:    the profile (default fullint.profile); its other sections (C#'s) are kept
 // Keep the machine quiet meanwhile: the measurements are minimums over rounds, but a busy core
 // still moves them.
@@ -30,7 +31,7 @@ int main(int argc, char** argv)
     Tuning::TuneOptions options;
     std::string out = "fullint.profile";
     bool save = true;
-    int cpu = 2;
+    int cpu = -1;
     for (int i = 1; i < argc; i++)
     {
         std::string a = argv[i];
@@ -65,15 +66,17 @@ int main(int argc, char** argv)
         }
     }
 
+    if (cpu < 0) cpu = Tuning::StrongCore();
 #if defined(_WIN32)
     SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
-    SetThreadAffinityMask(GetCurrentThread(), 1ull << cpu);
+    if (cpu >= 0) SetThreadAffinityMask(GetCurrentThread(), 1ull << cpu);
 #elif defined(__linux__)
     cpu_set_t cpus;
     CPU_ZERO(&cpus);
-    CPU_SET(cpu, &cpus);
-    sched_setaffinity(0, sizeof cpus, &cpus);
+    if (cpu >= 0) CPU_SET(cpu, &cpus);
+    if (cpu >= 0) sched_setaffinity(0, sizeof cpus, &cpus);
 #endif
+    if (cpu >= 0) std::printf("pinned to core %d\n", cpu);
 
     options.Log = [](const std::string& line) {
         std::printf("%s\n", line.c_str());

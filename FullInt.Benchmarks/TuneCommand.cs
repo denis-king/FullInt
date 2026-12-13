@@ -4,7 +4,8 @@ namespace FullNumerics.Benchmarks
 {
     /// <summary>
     /// tune [--quick] [--only kara,toom3,...] [--cpu K] [--out file] [--no-save]: FullIntTuning.TryTune
-    /// on this machine, pinned to one core at high priority, then the profile written (its other
+    /// on this machine, pinned to one core (default: FullIntTuning.StrongCore - the big core, the
+    /// P-core) at high priority, then the profile written (its other
     /// sections, C++'s, kept). The library takes it through FullIntTuning.TryLoad or FULLINT_PROFILE.
     /// </summary>
     public static class TuneCommand
@@ -14,7 +15,7 @@ namespace FullNumerics.Benchmarks
             var options = new FullIntTuneOptions { Log = Console.WriteLine };
             string output = "fullint.profile";
             bool save = true;
-            int cpu = 2;
+            int cpu = -1;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--quick") options.Quick = true;
@@ -38,11 +39,16 @@ namespace FullNumerics.Benchmarks
                     return 2;
                 }
             }
+            if (cpu < 0) cpu = FullIntTuning.StrongCore();
             try
             {
                 var proc = Process.GetCurrentProcess();
                 proc.PriorityClass = ProcessPriorityClass.High;
-                if (Environment.ProcessorCount > cpu) proc.ProcessorAffinity = (nint)(1L << cpu);
+                if (cpu >= 0 && cpu < 64)
+                {
+                    proc.ProcessorAffinity = (nint)(1L << cpu);
+                    Console.WriteLine($"pinned to core {cpu}");
+                }
                 Thread.CurrentThread.Priority = ThreadPriority.Highest;
             }
             catch { /* best effort (macOS: no affinity) */ }

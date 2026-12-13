@@ -69,6 +69,12 @@ struct Tuning
     // gets them at start-up, over the architecture's defaults and under FULLINT_PROFILE.
     static const char* Family();
 
+    // The core to pin a measurement to: the strongest the OS reports among the cores this thread
+    // may run on (Windows: the efficiency class - P-cores; Linux / Android: cpu_capacity, or else
+    // cpuinfo_max_freq - the big core, the P-core, the preferred core); among equals core 2, if
+    // allowed, otherwise the last of them. -1 where there is no affinity (macOS) or no answer.
+    static int StrongCore();
+
     // this build's section name: cpp-x64, cpp-x86, cpp-arm64, cpp-arm32 (cpp-generic otherwise)
     static const char* Section();
 

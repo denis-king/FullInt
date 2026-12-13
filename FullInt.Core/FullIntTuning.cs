@@ -191,6 +191,86 @@ namespace FullNumerics
         /// </summary>
         public static string CpuId => _cpuId.Value;
 
+        /// <summary>
+        /// The core to pin a measurement to: the strongest the OS reports among the cores this process
+        /// may run on (Windows: the efficiency class - P-cores; Linux / Android: cpu_capacity, or else
+        /// cpuinfo_max_freq - the big core, the P-core, the preferred core); among equals core 2, if
+        /// allowed, otherwise the last of them. -1 where there is no affinity (macOS) or no answer
+        /// (C++: Tuning::StrongCore).
+        /// </summary>
+        public static int StrongCore()
+        {
+            long mask;
+            try { mask = (long)System.Diagnostics.Process.GetCurrentProcess().ProcessorAffinity; }
+            catch { return -1; }   // (macOS: not supported)
+            if (mask == 0) return -1;
+            bool windows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+            long[] efficiency = windows ? WindowsEfficiency() : new long[64];
+            int pick = -1;
+            long best = long.MinValue;
+            for (int i = 0; i < 64; i++)
+            {
+                if (((mask >> i) & 1) == 0) continue;
+                long r = windows ? efficiency[i] : SysCpuNumber(i, "cpu_capacity");   // ARM's big.LITTLE: the scheduler's own rank
+                if (!windows && r < 0) r = SysCpuNumber(i, "cpufreq/cpuinfo_max_freq");   // elsewhere: the top clock
+                if (r > best) { best = r; pick = i; }
+                else if (r == best && pick != 2) pick = i;   // among equals core 2, otherwise the last
+            }
+            return pick;
+        }
+
+        private static long SysCpuNumber(int cpu, string file)
+        {
+            try
+            {
+                string text = File.ReadAllText($"/sys/devices/system/cpu/cpu{cpu}/{file}").Trim();
+                return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long v) ? v : -1;
+            }
+            catch { return -1; }
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetLogicalProcessorInformationEx(int relationship, IntPtr buffer, ref int bytes);
+
+        // the efficiency class of each logical processor of group 0 (RelationProcessorCore records:
+        // Relationship, Size, then PROCESSOR_RELATIONSHIP - Flags, EfficiencyClass, 20 reserved bytes,
+        // GroupCount, and from offset 32 the GROUP_AFFINITY array: a pointer-sized mask, the group, 3 reserved)
+        private static long[] WindowsEfficiency()
+        {
+            var classes = new long[64];
+            try
+            {
+                int bytes = 0;
+                GetLogicalProcessorInformationEx(0, IntPtr.Zero, ref bytes);
+                if (bytes <= 0) return classes;
+                IntPtr buffer = Marshal.AllocHGlobal(bytes);
+                try
+                {
+                    if (!GetLogicalProcessorInformationEx(0, buffer, ref bytes)) return classes;
+                    int groupSize = IntPtr.Size == 8 ? 16 : 12;
+                    for (int at = 0; at + 32 <= bytes;)
+                    {
+                        int size = Marshal.ReadInt32(buffer, at + 4);
+                        if (size <= 0) break;
+                        int efficiency = Marshal.ReadByte(buffer, at + 9);
+                        int groups = Marshal.ReadInt16(buffer, at + 30);
+                        for (int g = 0; g < groups; g++)
+                        {
+                            int ga = at + 32 + g * groupSize;
+                            long m = IntPtr.Size == 8 ? Marshal.ReadInt64(buffer, ga) : (uint)Marshal.ReadInt32(buffer, ga);
+                            if (Marshal.ReadInt16(buffer, ga + IntPtr.Size) != 0) continue;
+                            for (int i = 0; i < 64; i++)
+                                if (((m >> i) & 1) != 0) classes[i] = efficiency;
+                        }
+                        at += size;
+                    }
+                }
+                finally { Marshal.FreeHGlobal(buffer); }
+            }
+            catch { /* no answer: all alike */ }
+            return classes;
+        }
+
         private static readonly Lazy<string> _family = new(DetectFamily);
 
         /// <summary>

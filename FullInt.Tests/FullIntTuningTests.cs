@@ -29,6 +29,16 @@ namespace FullNumerics.Tests
         }
 
         [TestMethod]
+        public void StrongCore()
+        {
+            int core = FullIntTuning.StrongCore();
+            TestContext.WriteLine($"strong core: {core}");
+            if (System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX)) { Assert.AreEqual(-1, core); return; }
+            long mask = (long)System.Diagnostics.Process.GetCurrentProcess().ProcessorAffinity;
+            Assert.IsTrue(core >= 0 && core < 64 && ((mask >> core) & 1) != 0, $"core {core}, mask {mask:x}");
+        }
+
+        [TestMethod]
         public void SettingsByName()
         {
             Assert.IsNull(FullIntTuning.EnvironmentError, FullIntTuning.EnvironmentError);

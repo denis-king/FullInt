@@ -11,7 +11,7 @@
 //
 // Each cell: a batch of >= 3 ms, the minimum over rounds, the two sides interleaved.
 //
-// usage: fullint_bench_api [--ops add,mul,...] [--max N] [--cpu K (the core to pin to; default 2)] [--set name=value ...] [--quick] [--net file.csv] [--csv file]
+// usage: fullint_bench_api [--ops add,mul,...] [--max N] [--cpu K (the core to pin to; default: Tuning::StrongCore)] [--set name=value ...] [--quick] [--net file.csv] [--csv file]
 //   --quick: 1 ms batches and 3 rounds - a fast "did it help" check, noisier than the full run
 #include <fullnumerics/BurnikelZiegler.h>
 #include <fullnumerics/FullInt.h>
@@ -171,7 +171,7 @@ std::string ops;   // ",add,mul," or empty for all
 int main(int argc, char** argv)
 {
     int maxN = 4096;
-    int benchCpu = 2;
+    int benchCpu = -1;
     for (int i = 1; i < argc; i++)
     {
         std::string a = argv[i];
@@ -184,23 +184,25 @@ int main(int argc, char** argv)
         else if (a == "--csv" && i + 1 < argc) csv = std::fopen(argv[++i], "w");
         else { std::printf("usage: %s [--max N] [--cpu K] [--set name=value] [--net file.csv] [--csv file]\n", argv[0]); return 2; }
     }
+    if (benchCpu < 0) benchCpu = fullnumerics::Tuning::StrongCore();
     if (csv) std::fprintf(csv, "op,n,fullint_cpp_ns,gmp_ns\n");
     bool withNet = !netRows.empty();
 
 #if defined(_WIN32)
     SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
-    SetThreadAffinityMask(GetCurrentThread(), 1ull << benchCpu);
+    if (benchCpu >= 0) SetThreadAffinityMask(GetCurrentThread(), 1ull << benchCpu);
 #elif defined(__linux__)   // (macOS: no affinity API - the scheduler decides)
     cpu_set_t cpus;   // one core, as on Windows (the priority: the default)
     CPU_ZERO(&cpus);
-    CPU_SET(benchCpu, &cpus);
-    sched_setaffinity(0, sizeof cpus, &cpus);   // (0: this thread; Android's libc has no pthread_setaffinity_np)
+    if (benchCpu >= 0) CPU_SET(benchCpu, &cpus);
+    if (benchCpu >= 0) sched_setaffinity(0, sizeof cpus, &cpus);   // (0: this thread; Android's libc has no pthread_setaffinity_np)
 #endif
 
     const int sizes[] = { 1, 2, 4, 8, 16, 32, 64, 128, 256, 1024, 4096, 16384, 65536 };
 
     std::printf("FullInt kernels: %s\n", fullnumerics::Cpu::Describe());
     std::printf("CPU: %s\n", fullnumerics::Tuning::CpuId().c_str());
+    if (benchCpu >= 0) std::printf("pinned to core %d\n", benchCpu);
     if (!fullnumerics::Tuning::EnvironmentError().empty())
         std::printf("FULLINT_PROFILE refused: %s\n", fullnumerics::Tuning::EnvironmentError().c_str());
     else if (const char* profile = std::getenv("FULLINT_PROFILE"); profile != nullptr && *profile != '\0')

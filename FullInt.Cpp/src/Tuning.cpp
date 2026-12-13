@@ -4,6 +4,7 @@
 #include <fullnumerics/NewtonDivision.h>
 #include <fullnumerics/Tuning.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -21,6 +22,17 @@
 #endif
 #if defined(__APPLE__)
 #include <sys/sysctl.h>
+#endif
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <sched.h>
 #endif
 
 namespace fullnumerics {
@@ -376,6 +388,72 @@ bool Tuning::Get(std::string_view name, int& value)
     if (s == nullptr) return false;
     value = *s->Value;
     return true;
+}
+
+int Tuning::StrongCore()
+{
+    // the cores this thread may run on, each with the OS's rank of its class (higher: stronger)
+    std::vector<int> cores;
+    std::vector<long long> rank;
+#if defined(_WIN32)
+    GROUP_AFFINITY group{};
+    if (!GetThreadGroupAffinity(GetCurrentThread(), &group) || group.Mask == 0) return -1;
+    long long efficiency[64] = {};
+    DWORD bytes = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bytes);
+    std::vector<char> buffer(bytes);
+    if (bytes != 0 && GetLogicalProcessorInformationEx(RelationProcessorCore,
+            reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data()), &bytes))
+        for (DWORD at = 0; at < bytes;)
+        {
+            auto* info = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buffer.data() + at);
+            for (WORD g = 0; g < info->Processor.GroupCount; g++)
+                if (info->Processor.GroupMask[g].Group == group.Group)
+                    for (int i = 0; i < 64; i++)
+                        if ((info->Processor.GroupMask[g].Mask >> i) & 1) efficiency[i] = info->Processor.EfficiencyClass;
+            at += info->Size;
+        }
+    for (int i = 0; i < 64; i++)
+        if ((group.Mask >> i) & 1)
+        {
+            cores.push_back(i);
+            rank.push_back(efficiency[i]);
+        }
+#elif defined(__linux__)
+    cpu_set_t set;
+    if (sched_getaffinity(0, sizeof set, &set) != 0) return -1;
+    auto read = [](int cpu, const char* file) -> long long {
+        char path[96];
+        std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/%s", cpu, file);
+        std::FILE* f = std::fopen(path, "r");
+        if (f == nullptr) return -1;
+        long long v = -1;
+        if (std::fscanf(f, "%lld", &v) != 1) v = -1;
+        std::fclose(f);
+        return v;
+    };
+    for (int i = 0; i < CPU_SETSIZE; i++)
+        if (CPU_ISSET(i, &set))
+        {
+            long long r = read(i, "cpu_capacity");   // ARM's big.LITTLE: the scheduler's own rank
+            if (r < 0) r = read(i, "cpufreq/cpuinfo_max_freq");   // elsewhere: the top clock
+            cores.push_back(i);
+            rank.push_back(r);
+        }
+#else
+    return -1;   // (macOS: no affinity API - the scheduler puts a busy thread on a performance core)
+#endif
+    if (cores.empty()) return -1;
+    long long best = rank[0];
+    for (long long r : rank) best = std::max(best, r);
+    int pick = -1;
+    for (size_t i = 0; i < cores.size(); i++)
+        if (rank[i] == best)
+        {
+            if (cores[i] == 2) return 2;   // the strongest class all alike: core 2, as before
+            pick = cores[i];               // otherwise the last of them (core 0 takes the interrupts)
+        }
+    return pick;
 }
 
 const std::string& Tuning::CpuId()

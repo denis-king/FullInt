@@ -22,6 +22,12 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   keeps `auto` unless another version wins. C++: `Tuning::SetText`, `Tuning::Format`,
   `Setting::Names`; `fullint_bench_api --set kdiv=baseline`. .NET: `FullIntSetting.ValueNames`,
   `Format`, `TryParseValue`, `Check`.
+- **Added - the strong core:** `Tuning::StrongCore()` / `FullIntTuning.StrongCore()` - the core
+  to pin a measurement to, the strongest the OS reports among those the process may run on
+  (Windows: the efficiency class; Linux / Android: `cpu_capacity`, else `cpuinfo_max_freq`). The
+  tuners and `fullint_bench_api` pin to it by default (was core 2): the big core on a phone, a
+  P-core on a hybrid Intel, the allowed core in a container limited to one (where core 2 was
+  refused and the run went unpinned). `--cpu K` still overrides.
 - **Fixed - the tuner on fast operations:** a batch's length was estimated from one or two calls;
   below the clock's tick (100 ns on Windows) that read 0 and the batch came out infinite. Now the
   batch doubles until it lasts 20 us.

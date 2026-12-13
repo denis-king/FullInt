@@ -31,7 +31,12 @@ and puts them side by side in the run's summary. Shared virtual machines: their 
 direction; the built-in defaults come from quiet machines.
 
 Both write into one file, each its own section; a save keeps the other library's section. The tools
-pin themselves to one core (`--cpu K`, default 2) at high priority; keep the machine quiet meanwhile.
+pin themselves to one core at high priority; keep the machine quiet meanwhile. The core by default
+is the strongest one the OS reports among those the process may run on (`Tuning::StrongCore()`,
+`FullIntTuning.StrongCore()`): Windows' efficiency class (a P-core on a hybrid Intel), Linux and
+Android's `cpu_capacity` (the big core of big.LITTLE), else the highest `cpuinfo_max_freq`; among
+equals core 2, if allowed, else the last of them. `--cpu K` picks another; macOS has no affinity
+(the scheduler puts a busy thread on a performance core).
 `--only kara,toom3` tunes those settings alone.
 
 ## Using it
