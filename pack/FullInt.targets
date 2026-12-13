@@ -15,4 +15,13 @@
           Include="$(MSBuildThisFileDirectory)..\runtimes\win-x86\native\FullIntOperations_win_x86.dll"
           Link="FullIntOperations_win_x86.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
+  <!--
+    <FullIntProfile> in the app's project: FULLINT_PROFILE's value written to the app's
+    runtimeconfig.json (FullInt.Profile) - "auto" (first-run tuning, the profile in the user's cache),
+    "auto:<path>", or the path of a profile to load. The environment's FULLINT_PROFILE wins. .NET
+    Framework has no runtimeconfig: the environment only.
+  -->
+  <ItemGroup Condition="'$(FullIntProfile)' != ''">
+    <RuntimeHostConfigurationOption Include="FullInt.Profile" Value="$(FullIntProfile)" />
+  </ItemGroup>
 </Project>

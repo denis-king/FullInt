@@ -207,7 +207,7 @@ int main(int argc, char** argv)
         std::printf("FULLINT_PROFILE refused: %s\n", fullnumerics::Tuning::EnvironmentError().c_str());
     else if (const char* profile = std::getenv("FULLINT_PROFILE"); profile != nullptr && *profile != '\0')
     {
-        std::printf("FULLINT_PROFILE: %s;", profile);
+        std::printf("FULLINT_PROFILE: %s%s;", profile, fullnumerics::Tuning::EnvironmentTuned() ? " (tuned at start-up)" : "");
         for (auto& s : fullnumerics::Tuning::Settings()) std::printf(" %s=%s", s.Name, fullnumerics::Tuning::Format(s, *s.Value).c_str());
         std::printf("\n");
     }

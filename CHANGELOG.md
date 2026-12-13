@@ -26,6 +26,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   `FullIntTuning.TryEnsureProfile(path, options, out tuned, out error)` - loads the profile of this
   CPU at path, or (no file, another CPU's, no own section) tunes on the calling thread pinned to the
   strong core and saves it; synchronous, before the computing threads start (docs/TUNING.md).
+  By configuration, without code: `FULLINT_PROFILE=auto` (or `auto:<path>`) does it at start-up,
+  the profile in the user's cache (`DefaultProfilePath()`; `EnvironmentTuned`); .NET also
+  `<FullIntProfile>auto</FullIntProfile>` in the app's project (runtimeconfig `FullInt.Profile`).
 - **Added - the strong core:** `Tuning::StrongCore()` / `FullIntTuning.StrongCore()` - the core
   to pin a measurement to, the strongest the OS reports among those the process may run on
   (Windows: the efficiency class; Linux / Android: `cpu_capacity`, else `cpuinfo_max_freq`). The
@@ -35,6 +38,13 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 - **Fixed - the tuner on fast operations:** a batch's length was estimated from one or two calls;
   below the clock's tick (100 ns on Windows) that read 0 and the batch came out infinite. Now the
   batch doubles until it lasts 20 us.
+- **Fixed - C++, a FullInt before `main`:** the NTT's CRT constants were computed by a static
+  initializer; a product on the NTT made before it ran (from another static initializer) used
+  zeros - wrong results, and ToString's Newton loop never ended. They are compile-time constants
+  now, and the library's other globals `constinit`.
+- **Fixed - C++ `fullint_tune` on x64 / x86 took hours:** Toom-8, off there, was tuned around "never"
+  - products of 4-134 million words. A setting that is off is skipped unless named in `--only`
+  (Zen 3: 22 s again).
 - **Changed - built-in thresholds from the tuner's profiles** (docs/TUNING.md): on ARM64
   (Neoverse-N1) .NET ToString 0.89-0.92 of the time, products 0.95; C++ ToString 0.93-0.96; the
   .NET managed core (macOS, Windows ARM64, iOS, Android) gets its own set: a / b 0.70-0.73, a % b

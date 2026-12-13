@@ -1333,6 +1333,10 @@ void TuningCheck()
     CHECK(Tuning::EnvironmentError().empty(), "FULLINT_PROFILE refused: " + Tuning::EnvironmentError());
     CHECK(!Tuning::CpuId().empty(), "CpuId");
     std::printf("CPU: %s, family '%s', section %s\n", Tuning::CpuId().c_str(), Tuning::Family(), Tuning::Section());
+    std::string defaultPath = Tuning::DefaultProfilePath();   // FULLINT_PROFILE=auto's file
+    std::printf("default profile path: %s\n", defaultPath.empty() ? "(none)" : defaultPath.c_str());
+    CHECK(!defaultPath.empty() && defaultPath.ends_with("fullint.profile")
+          && (defaultPath[0] == '/' || (defaultPath.size() > 2 && defaultPath[1] == ':')), "DefaultProfilePath: " + defaultPath);
     int strong = Tuning::StrongCore();
     std::printf("strong core: %d\n", strong);
     CHECK(strong >= -1 && strong < 4096, "StrongCore");

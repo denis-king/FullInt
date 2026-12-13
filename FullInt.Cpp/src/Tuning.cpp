@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <vector>
@@ -45,7 +46,7 @@ constexpr int Never = 1 << 24;
 
 constexpr int KernelMax = (int)std::size(KernelChoice::Names) - 2;   // the names end with nullptr
 
-const Tuning::Setting settings[] = {
+constinit const Tuning::Setting settings[] = {
     // the kernel versions first: the thresholds below are measured on them
     { "kmul", &KernelChoice::Mul, 0, KernelMax, "Mult, Sqr, MulLo kernels: auto, baseline, adx (BMI2 + ADX)", KernelChoice::Names },
     { "klogic", &KernelChoice::Logic, 0, KernelMax, "And / Or / Xor, Shl / Shr, Compare kernels: auto, baseline, avx2 (x64), sse2 (x86)", KernelChoice::Names },
@@ -319,7 +320,7 @@ struct FamilyValues
     const char* section;
     const char* text;   // "name = value" lines
 };
-const FamilyValues familyValues[] = {
+constinit const FamilyValues familyValues[] = {
     { "", "", "" },   // (the table's end; no family has values of its own yet)
 };
 
@@ -333,20 +334,42 @@ bool ApplyFamilyValues()
     return false;
 }
 
-std::string environmentError;
+constinit std::string environmentError;
+constinit bool environmentTuned = false;
 
 // FULLINT_PROFILE at start-up. Defined after the headers above: their inline thresholds (some
 // with dynamic initializers, Cpu::ArmNarrow()) are defined before this variable in this
 // translation unit, so they are initialized before it, and the profile is not overwritten.
+// auto[:path]: the tuner runs here, before main - no other thread computes yet. Everything it uses
+// is ready by now: the thresholds (above), the settings table (constant), the CPU's detection and
+// the kernels' tables (function statics / built on demand); TuningRun.cpp has no dynamic globals.
 bool ApplyEnvironmentProfile()
 {
     ApplyFamilyValues();   // first: the profile wins over them
 #pragma warning(suppress : 4996)   // getenv: once
-    const char* path = std::getenv("FULLINT_PROFILE");
-    if (path == nullptr || *path == '\0') return false;
+    const char* value = std::getenv("FULLINT_PROFILE");
+    if (value == nullptr || *value == '\0') return false;
+    std::string_view v = value;
     std::string error;
-    if (Tuning::Load(path, &error)) return true;
-    environmentError = std::string(path) + ": " + error;
+    if (v == "auto" || v.starts_with("auto:"))
+    {
+        std::string path = v.size() > 5 ? std::string(v.substr(5)) : Tuning::DefaultProfilePath();
+        if (path.empty())
+        {
+            environmentError = "auto: no place for the profile (no LOCALAPPDATA / HOME): give auto:<path>";
+            return false;
+        }
+        std::error_code ec;
+        std::filesystem::path dir = std::filesystem::path(path).parent_path();
+        if (!dir.empty()) std::filesystem::create_directories(dir, ec);   // (a failure shows as the save's)
+        Tuning::TuneOptions options;
+        options.LargeCheck = false;   // the before / after report: nobody reads it here
+        if (Tuning::EnsureProfile(path, options, &environmentTuned, &error)) return true;
+        environmentError = path + ": " + error;
+        return false;
+    }
+    if (Tuning::Load(value, &error)) return true;
+    environmentError = std::string(value) + ": " + error;
     return false;
 }
 
@@ -682,6 +705,33 @@ const std::string& Tuning::EnvironmentError()
 {
     (void)environmentApplied;
     return environmentError;
+}
+
+bool Tuning::EnvironmentTuned()
+{
+    (void)environmentApplied;
+    return environmentTuned;
+}
+
+std::string Tuning::DefaultProfilePath()
+{
+    auto env = [](const char* name) -> std::string {
+#pragma warning(suppress : 4996)   // getenv
+        const char* v = std::getenv(name);
+        return v != nullptr ? v : "";
+    };
+#ifdef _WIN32
+    std::string local = env("LOCALAPPDATA");
+    return local.empty() ? "" : local + "\\FullInt\\fullint.profile";
+#elif defined(__APPLE__)
+    std::string home = env("HOME");
+    return home.empty() ? "" : home + "/Library/Caches/FullInt/fullint.profile";
+#else
+    std::string cache = env("XDG_CACHE_HOME");
+    if (!cache.empty()) return cache + "/fullint/fullint.profile";
+    std::string home = env("HOME");
+    return home.empty() ? "" : home + "/.cache/fullint/fullint.profile";
+#endif
 }
 
 }  // namespace fullnumerics

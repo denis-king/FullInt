@@ -350,7 +350,17 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
             if (n < 2) continue;
             cands.assign(options, options + n);
         }
-        else cands = Candidates(current, s->Min, quick);
+        else
+        {
+            // off on this CPU (at "never", 1 << 24: Toom-8 on x64 / x86): its candidates would be
+            // products of millions of words - hours; tuned only when named
+            if (s->Max >= (1 << 24) && was >= s->Max && options.Only.empty())
+            {
+                log(std::string(task.name) + ": off, not tuned");
+                continue;
+            }
+            cands = Candidates(current, s->Min, quick);
+        }
         std::vector<int> sizes;
         if (task.sizes) sizes = task.sizes(cands);
         else

@@ -23,8 +23,9 @@ constexpr double BitsPerPower0 = 63.11663380285988;   // 19·log2(10): bits of P
 // words of P_k, estimated without computing it
 int DecimalPowerWords(int k) { return (int)std::ceil(BitsPerPower0 * (double)(1LL << k) / 64) + 1; }
 
-std::mutex powersLock;
-std::vector<std::unique_ptr<FullInt>> powers;   // [k] = P_k; the objects never move
+// constinit: ready before any dynamic initializer (a FullInt may be used before main)
+constinit std::mutex powersLock;
+constinit std::vector<std::unique_ptr<FullInt>> powers;   // [k] = P_k; the objects never move
 
 // P_k = 10^(19·2^k) = 2^(19·2^k)·5^(19·2^k): its low 19·2^k bits are zero, about 30% of its words.
 // The divisions divide by P_k without its zero low words (P'), the dividend's low words go to the
@@ -37,8 +38,8 @@ struct ShiftedPower
     uint32_t zeros;   // those words
     std::unique_ptr<NewtonDivision::Prepared> prepared;
 };
-std::mutex shiftedLock;
-std::vector<std::unique_ptr<ShiftedPower>> shifted;
+constinit std::mutex shiftedLock;
+constinit std::vector<std::unique_ptr<ShiftedPower>> shifted;
 
 const ShiftedPower& ShiftedDecimalPower(int k, const FullInt& pk)
 {
@@ -67,8 +68,8 @@ struct FractionReciprocal
     uint32_t m;
     std::vector<uint64_t> r;   // top first
 };
-std::atomic<const FractionReciprocal*> fractionReciprocals[DecimalConversion::FractionMaxWords + 1];
-std::mutex fractionLock;
+constinit std::atomic<const FractionReciprocal*> fractionReciprocals[DecimalConversion::FractionMaxWords + 1];
+constinit std::mutex fractionLock;
 
 const FractionReciprocal& FractionReciprocalFor(uint32_t n)
 {

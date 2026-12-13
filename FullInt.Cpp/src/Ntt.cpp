@@ -69,7 +69,7 @@ constexpr size_t Block = size_t(1) << 12;
 constexpr uint32_t Primes[3] = { 943718401u, 918552577u, 880803841u };
 constexpr uint32_t Generators[3] = { 7u, 5u, 26u };
 
-uint64_t PowMod(uint64_t a, uint64_t e, uint64_t p)
+constexpr uint64_t PowMod(uint64_t a, uint64_t e, uint64_t p)
 {
     uint64_t r = 1;
     a %= p;
@@ -134,9 +134,11 @@ struct Tables
 };
 
 // the published tables; the replaced ones stay alive (a transform may still read them)
-std::atomic<const Tables*> current[3];
-std::mutex gate;
-std::vector<std::unique_ptr<Tables>> built;
+// constinit (here and in the other files): ready before any dynamic initializer - a FullInt may be
+// used before main
+constinit std::atomic<const Tables*> current[3];
+constinit std::mutex gate;
+constinit std::vector<std::unique_ptr<Tables>> built;
 
 const Tables& Get(int k, size_t size)
 {
@@ -159,8 +161,8 @@ const Tables& Get(int k, size_t size)
 // factor, (p1·p2)^-1 mod p3 and its Shoup factor, p1·p2
 struct Crt
 {
-    uint64_t k[10];
-    Crt()
+    uint64_t k[10] = {};
+    constexpr Crt()
     {
         uint64_t p1 = Primes[0], p2 = Primes[1], p3 = Primes[2];
         uint64_t inv12 = PowMod(p1 % p2, p2 - 2, p2);
@@ -170,7 +172,9 @@ struct Crt
         std::copy(v, v + 10, k);
     }
 };
-const Crt crt;
+// made by the compiler: computed at start-up, a FullInt used before main (a static initializer;
+// FULLINT_PROFILE=auto's tuner) multiplied by zero constants - garbage, and ToString's Newton never ended
+constexpr Crt crt;
 
 #if FULLINT_ARM64 && FULLINT_ARM64_ASM
 // Garner in passes (in place of NttNeon.s's digit at a time, a long chain of products a digit):

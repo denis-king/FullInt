@@ -1,7 +1,6 @@
 using System;
 #if NET5_0_OR_GREATER
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 #endif
 
@@ -34,9 +33,7 @@ namespace FullNumerics
 #if NET5_0_OR_GREATER
     internal static class NativeLibraryResolver
     {
-        // registered when the assembly loads, before any DllImport of it can bind
-#pragma warning disable CA2255   // a library on purpose: the resolver must be in place before any DllImport binds
-        [ModuleInitializer]
+        // registered when the assembly loads (ModuleStartup), before any DllImport of it can bind
         internal static void Register()
         {
             NativeLibrary.SetDllImportResolver(typeof(NativeLibraryResolver).Assembly, Resolve);

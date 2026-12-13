@@ -39,6 +39,26 @@ namespace FullNumerics.Tests
         }
 
         [TestMethod]
+        public void AutoProfileSetting()
+        {
+            // FULLINT_PROFILE / FullInt.Profile: auto, auto:<path>, or a path to load
+            Assert.IsTrue(FullIntTuning.IsAuto("auto", out string? path)); Assert.IsNull(path);
+            Assert.IsTrue(FullIntTuning.IsAuto("auto:", out path)); Assert.IsNull(path);
+            Assert.IsTrue(FullIntTuning.IsAuto(@"auto:C:\p\fullint.profile", out path)); Assert.AreEqual(@"C:\p\fullint.profile", path);
+            Assert.IsTrue(FullIntTuning.IsAuto("auto:/var/x.profile", out path)); Assert.AreEqual("/var/x.profile", path);
+            Assert.IsFalse(FullIntTuning.IsAuto(null, out _));
+            Assert.IsFalse(FullIntTuning.IsAuto("fullint.profile", out _));
+            Assert.IsFalse(FullIntTuning.IsAuto("Auto", out _));
+            Assert.IsFalse(FullIntTuning.IsAuto("autotune.profile", out _));
+
+            string? def = FullIntTuning.DefaultProfilePath();
+            TestContext.WriteLine($"default profile path: {def ?? "(none)"}");
+            Assert.IsNotNull(def);   // the test machines have LOCALAPPDATA / HOME
+            Assert.AreEqual("fullint.profile", System.IO.Path.GetFileName(def));
+            Assert.IsTrue(System.IO.Path.IsPathRooted(def), def);
+        }
+
+        [TestMethod]
         public void SettingsByName()
         {
             Assert.IsNull(FullIntTuning.EnvironmentError, FullIntTuning.EnvironmentError);

@@ -76,6 +76,41 @@ is refused and left as it is. It is synchronous: call it before the threads that
 since the tuner changes the settings as it measures. (Tuning in the background is not offered yet:
 for that the measurements would have to stay off the settings the other threads read.)
 
+Without a line of code, by configuration: `FULLINT_PROFILE=auto` does the same when the library
+starts, the profile in the user's cache.
+
+| `FULLINT_PROFILE` | At start-up |
+|---|---|
+| `<path>` | loads that profile (as before) |
+| `auto` | loads the profile of this CPU from the default path; none there: tunes and saves it |
+| `auto:<path>` | the same with that path |
+
+The default path (`Tuning::DefaultProfilePath()` / `FullIntTuning.DefaultProfilePath()`, one file
+for both libraries, each its own section):
+
+| OS | Path |
+|---|---|
+| Windows | `%LOCALAPPDATA%\FullInt\fullint.profile` |
+| macOS | `~/Library/Caches/FullInt/fullint.profile` |
+| Linux | `$XDG_CACHE_HOME/fullint/fullint.profile`, else `~/.cache/fullint/fullint.profile` |
+| iOS, Android (.NET) | the app's local data folder, `FullInt/fullint.profile` |
+
+The folder is made if missing. The first start on a machine takes the tuner's time (Zen 3: C++
+about 20 s, .NET about 30 s); later starts load the file. `EnvironmentTuned` says the start-up
+tuned, `EnvironmentError` why it failed (the defaults stay then).
+
+- **C++:** the tuner runs during static initialization, before `main` - no thread of the
+  application computes yet. The library's own globals are constant-initialized (`constinit`), so a
+  FullInt may be used before `main`, from any static initializer.
+- **.NET:** the tuner runs in the assembly's initializer, at the first use of anything of FullInt;
+  threads that touch the library meanwhile wait for it. Instead of the environment the app's
+  project can set it, `<FullIntProfile>auto</FullIntProfile>` (the package writes it to the app's
+  `runtimeconfig.json` as `FullInt.Profile`, where it can also be changed after deployment); the
+  environment wins. .NET Framework has no runtimeconfig: the environment only.
+
+A NuGet package or a vcpkg port cannot do this at install time: they install on the machine that
+builds the application, not on the one it runs on.
+
 ## The file
 
 ```

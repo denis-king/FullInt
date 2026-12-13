@@ -106,7 +106,14 @@ namespace FullNumerics
     /// <remarks>
     /// The built-in defaults are chosen by architecture and core type; a profile replaces them only
     /// when asked: <see cref="TryLoad"/>, or <c>FULLINT_PROFILE=&lt;path&gt;</c> in the environment,
-    /// applied before the first operation. The library never reads a file on its own.
+    /// applied before the first operation. <c>FULLINT_PROFILE=auto</c> (or <c>auto:&lt;path&gt;</c>):
+    /// the profile of this CPU is loaded from <see cref="DefaultProfilePath"/> (or the path) when
+    /// the assembly is first used; when there is none, this CPU is tuned then and there (about
+    /// 20 s, once per machine; the other threads that use the library meanwhile wait) and the
+    /// profile saved (<see cref="TryEnsureProfile"/>). Instead of the environment, the app's
+    /// project can set it: <c>&lt;FullIntProfile&gt;auto&lt;/FullIntProfile&gt;</c> goes to the
+    /// app's runtimeconfig.json (FullInt.Profile), where it can also be changed after deployment;
+    /// the environment wins. The library never reads a file on its own.
     ///
     /// The format, shared with the C++ library (fullnumerics::Tuning; each library takes its own
     /// section, a save keeps the others):
@@ -173,6 +180,7 @@ namespace FullNumerics
         private static readonly Lazy<string> _cpuId = new(DetectCpuId);
         private static string? _environmentError;
         private static bool _environmentApplied;
+        private static bool _environmentTuned;
         private static readonly object _environmentLock = new();
 
         /// <summary>Every setting, in the profile's order.</summary>
@@ -454,6 +462,95 @@ namespace FullNumerics
             _ => "net-other",
         };
 
+        /// <summary>FULLINT_PROFILE=auto[:path]: true when this start-up tuned the CPU and saved the profile.</summary>
+        public static bool EnvironmentTuned
+        {
+            get
+            {
+                ApplyStartup();
+                return _environmentTuned;
+            }
+        }
+
+        /// <summary>
+        /// Where FULLINT_PROFILE=auto keeps the profile: Windows %LOCALAPPDATA%\FullInt\fullint.profile,
+        /// macOS ~/Library/Caches/FullInt/fullint.profile, Linux $XDG_CACHE_HOME/fullint/fullint.profile
+        /// or ~/.cache/fullint/fullint.profile - the C++ library's file too, each library its own
+        /// section; iOS, Android: the app's local data folder. Null when there is no such place.
+        /// </summary>
+        public static string? DefaultProfilePath()
+        {
+            static string? Env(string name)
+            {
+                string? v = Environment.GetEnvironmentVariable(name);
+                return string.IsNullOrEmpty(v) ? null : v;
+            }
+            string? dir;
+#if NET5_0_OR_GREATER
+            if (OperatingSystem.IsIOS() || OperatingSystem.IsTvOS() || OperatingSystem.IsMacCatalyst()
+                || OperatingSystem.IsAndroid() || OperatingSystem.IsBrowser())
+            {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                dir = local.Length == 0 ? null : Path.Combine(local, "FullInt");
+            }
+            else
+#endif
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            {
+                string? local = Env("LOCALAPPDATA");
+                dir = local == null ? null : Path.Combine(local, "FullInt");
+            }
+            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                string? home = Env("HOME");
+                dir = home == null ? null : Path.Combine(home, "Library", "Caches", "FullInt");
+            }
+            else
+            {
+                string? cache = Env("XDG_CACHE_HOME"), home = Env("HOME");
+                dir = cache != null ? Path.Combine(cache, "fullint") : home != null ? Path.Combine(home, ".cache", "fullint") : null;
+            }
+            return dir == null ? null : Path.Combine(dir, "fullint.profile");
+        }
+
+        /// <summary>FULLINT_PROFILE from the environment, else FullInt.Profile from the runtimeconfig; null if neither.</summary>
+        internal static string? ProfileSetting()
+        {
+            string? v = Environment.GetEnvironmentVariable("FULLINT_PROFILE");
+            if (string.IsNullOrEmpty(v)) v = AppContext.GetData("FullInt.Profile") as string;
+            return string.IsNullOrEmpty(v) ? null : v;
+        }
+
+        /// <summary>auto or auto:&lt;path&gt;: true, and the path given (null for the default).</summary>
+        internal static bool IsAuto(string? setting, out string? path)
+        {
+            path = null;
+            if (setting == "auto") return true;
+            if (setting == null || !setting.StartsWith("auto:", StringComparison.Ordinal)) return false;
+            path = setting.Substring(5);
+            if (path.Length == 0) path = null;
+            return true;
+        }
+
+        /// <summary>
+        /// The module initializer (ModuleStartup): with auto the start-up runs here, before anything
+        /// of the assembly is used - the threads that touch it meanwhile wait for the initializer,
+        /// so none computes while the tuner changes the settings. Otherwise nothing: the start-up
+        /// stays lazy (FullIntEngine). Never throws (an initializer's exception would break the
+        /// whole assembly): a failure goes to EnvironmentError.
+        /// </summary>
+        internal static void ApplyStartupIfAuto()
+        {
+            try
+            {
+                if (IsAuto(ProfileSetting(), out _)) ApplyStartup();
+            }
+            catch (Exception e)
+            {
+                _environmentError = "auto: " + e.Message;
+            }
+        }
+
         /// <summary>FULLINT_PROFILE: why it was refused (the path and the reason), or null when applied or not set.</summary>
         public static string? EnvironmentError
         {
@@ -591,9 +688,27 @@ namespace FullNumerics
                 _environmentApplied = true;   // first: TryLoad below comes back here
                 if (FullIntEngine.Core is FullIntCoreManaged && Environment.Is64BitProcess) ApplyManagedDefaults();
                 else ApplyFamilyValues();   // (the native core's: the managed one's values are its own)
-                string? path = Environment.GetEnvironmentVariable("FULLINT_PROFILE");
-                if (!string.IsNullOrEmpty(path) && !TryLoad(path!, out string? error))
-                    _environmentError = path + ": " + error;
+                string? setting = ProfileSetting();
+                if (setting == null) return;
+                if (IsAuto(setting, out string? path))
+                {
+                    path ??= DefaultProfilePath();
+                    if (path == null)
+                    {
+                        _environmentError = "auto: no place for the profile (no LOCALAPPDATA / HOME): give auto:<path>";
+                        return;
+                    }
+                    string? dir = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(dir))
+                    {
+                        try { Directory.CreateDirectory(dir!); } catch { }   // (a failure shows as the save's)
+                    }
+                    var options = new FullIntTuneOptions { LargeCheck = false };   // the before / after report: nobody reads it here
+                    if (!TryEnsureProfile(path, options, out _environmentTuned, out string? why))
+                        _environmentError = path + ": " + why;
+                }
+                else if (!TryLoad(setting, out string? error))
+                    _environmentError = setting + ": " + error;
             }
         }
 

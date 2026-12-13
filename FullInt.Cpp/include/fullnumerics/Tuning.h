@@ -4,7 +4,10 @@
 // The built-in defaults (Karatsuba.h, BurnikelZiegler.h, NewtonDivision.h, FullInt.h) are chosen
 // by architecture and core type; a profile replaces them only when asked:
 //   - fullnumerics::Tuning::Load(path), or
-//   - FULLINT_PROFILE=<path> in the environment, applied at start-up.
+//   - FULLINT_PROFILE=<path> in the environment, applied at start-up, or
+//   - FULLINT_PROFILE=auto (or auto:<path>): at start-up, before main, the profile of this CPU is
+//     loaded from DefaultProfilePath() (or <path>); when there is none, this CPU is tuned then and
+//     there (about 20 s, once per machine) and the profile saved (EnsureProfile).
 // The library never reads a file on its own.
 //
 // The profile format (C# FullIntTuning reads and writes the same file; each library takes its own
@@ -92,6 +95,13 @@ struct Tuning
     // FULLINT_PROFILE at start-up: the path, and the error if it was refused ("" when applied
     // or not set)
     static const std::string& EnvironmentError();
+    // FULLINT_PROFILE=auto[:path]: true when this start-up tuned the CPU and saved the profile
+    static bool EnvironmentTuned();
+    // Where FULLINT_PROFILE=auto keeps the profile: Windows %LOCALAPPDATA%\FullInt\fullint.profile,
+    // macOS ~/Library/Caches/FullInt/fullint.profile, else $XDG_CACHE_HOME/fullint/fullint.profile
+    // or ~/.cache/fullint/fullint.profile; "" when the environment names no such place. The C#
+    // library uses the same file (each library its own section).
+    static std::string DefaultProfilePath();
 
     struct TuneOptions
     {
