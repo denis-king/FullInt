@@ -373,14 +373,26 @@ jobs:
           name: nuget-package
           path: out/nuget
       # the SDK's codesign refused the app's dylibs, "timestamps differ by 182 seconds" (December
-      # 2026; the runner's clock agrees with apple.com's, --timestamp=none did not reach the dylibs'
-      # signing), and an unsigned app does not launch: built unsigned, then signed here, ad hoc
-      # without a secure timestamp - the dylibs first, then the bundle
+      # 2026; the runner's clock agrees with apple.com's), and an unsigned app does not launch:
+      # built unsigned, then signed here, ad hoc without a secure timestamp - the dylibs first, then
+      # the bundle. Only libmono-component-hot_reload.dylib is refused, even with --timestamp=none:
+      # its old signature is removed first; if it is still refused, it leaves the app (the test needs
+      # no hot reload; mono loads its components on demand, a missing one is a stub)
       - name: Build the app for the simulator
         run: |
           dotnet build pack/test-ios -c Debug -f net10.0-ios -p:RuntimeIdentifier=iossimulator-arm64             -p:FullIntVersion=${{ needs.pack.outputs.version }} -p:ValidateXcodeVersion=false             -p:EnableCodeSigning=false
           app=$(ls -d pack/test-ios/bin/Debug/net10.0-ios/iossimulator-arm64/*.app)
-          find "$app" -name '*.dylib' -print0 | xargs -0 -n1 codesign --force --sign - --timestamp=none
+          ls -l "$app"/libmono-component-hot_reload.dylib; date
+          otool -L "$app"/PackageTestIos "$app"/libmonosgen-2.0.dylib | grep -i component || true
+          find "$app" -name '*.dylib' | while read -r f; do
+            codesign --remove-signature "$f"
+            if ! codesign --force --sign - --timestamp=none "$f"; then
+              case "$f" in
+                *hot_reload*) echo "::warning::$f refused by codesign, left out"; rm "$f" ;;
+                *) exit 1 ;;
+              esac
+            fi
+          done
           codesign --force --sign - --timestamp=none "$app"
           codesign --verify --verbose "$app"
           echo "APP=$app" >> "$GITHUB_ENV"
