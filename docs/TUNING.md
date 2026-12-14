@@ -73,8 +73,8 @@ strong core at high priority meanwhile, then put back - and saves the values the
 on the first run (`Quick`: about 15 s), nothing after. A profile of another CPU is replaced (a
 machine changed under the same file); another library's section of this CPU is kept; a broken file
 is refused and left as it is. It is synchronous: call it before the threads that compute start,
-since the tuner changes the settings as it measures. (Tuning in the background is not offered yet:
-for that the measurements would have to stay off the settings the other threads read.)
+since the tuner changes the kernel versions as it measures. To tune while the application
+computes, see [in the background](#tuning-in-the-background) below.
 
 Without a line of code, by configuration: `FULLINT_PROFILE=auto` does the same when the library
 starts, the profile in the user's cache.
@@ -84,6 +84,8 @@ starts, the profile in the user's cache.
 | `<path>` | loads that profile (as before) |
 | `auto` | loads the profile of this CPU from the default path; none there: tunes and saves it |
 | `auto:<path>` | the same with that path |
+| `background` | .NET: loads the profile of this CPU from the default path; none there: the defaults stay while the tuner runs in the background, then the tuned values replace them and are saved |
+| `background:<path>` | the same with that path |
 
 The default path (`Tuning::DefaultProfilePath()` / `FullIntTuning.DefaultProfilePath()`, one file
 for both libraries, each its own section):
@@ -110,6 +112,33 @@ tuned, `EnvironmentError` why it failed (the defaults stay then).
 
 A NuGet package or a vcpkg port cannot do this at install time: they install on the machine that
 builds the application, not on the one it runs on.
+
+### Tuning in the background
+
+(.NET; C++ to follow.) The settings are one immutable snapshot: an operation takes it once at its
+start and runs on it to the end, a change publishes a new one at once. So the tuner can time its
+operations on its own copy - the application's threads never see a value being tried - and when it
+is done the tuned values replace the current ones in one step: an operation already running
+finishes on the old settings, the next one starts on the new.
+
+```csharp
+Task<bool> tuning = FullIntTuning.EnsureProfileInBackground("fullint.profile");   // returns at once
+// ... the application computes on the defaults meanwhile ...
+```
+
+`EnsureProfileInBackground(path[, options])` loads a profile of this CPU with this library's section
+at once (the task: false, nothing tuned); otherwise `TuneInBackground(options, path)` tunes on its own
+thread, applies and saves (the task: whether it did). `FULLINT_PROFILE=background` (or
+`background:<path>`, or `<FullIntProfile>background</FullIntProfile>`) does it at start-up;
+`EnvironmentTuning` is the task. Zen 3: four threads computing from the first moment, the tuning done
+in the background after 26 s, the next start loading the profile at once.
+
+- The thresholds only: the kernel versions switch the core's dispatch for every thread, so only the
+  synchronous tuner tries them (they stayed `auto` on every machine measured).
+- The tuner's thread is pinned to the strong core at normal priority: the application's work on that
+  core makes the timings noisier than those of the synchronous tuner, on a quiet machine they agree.
+- The cost: none measured - an operation reads one reference where it read the static thresholds
+  (net8 x64, 1-1024 words: 0.98 of before, within the noise).
 
 ## The file
 

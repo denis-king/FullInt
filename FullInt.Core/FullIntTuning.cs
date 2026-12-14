@@ -5,6 +5,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace FullNumerics
 {
@@ -15,6 +16,17 @@ namespace FullNumerics
         private readonly Action<int> _set;
         private readonly Func<int, string?>? _check;
         private readonly string[]? _names;
+
+        // a threshold: its field in a snapshot (the tuner's own, or the published one for get / set)
+        internal readonly Func<SettingsSnapshot, int>? SnapGet;
+        internal readonly Action<SettingsSnapshot, int>? SnapSet;
+
+        internal FullIntSetting(string name, Func<SettingsSnapshot, int> get, Action<SettingsSnapshot, int> set, int min, int max, string about)
+            : this(name, () => get(SettingsSnapshot.Current), v => SettingsSnapshot.Set(s => set(s, v)), min, max, about)
+        {
+            SnapGet = get;
+            SnapSet = set;
+        }
 
         internal FullIntSetting(string name, Func<int> get, Action<int> set, int min, int max, string about,
             string[]? names = null, Func<int, string?>? check = null)
@@ -138,6 +150,9 @@ namespace FullNumerics
         // and twice it plus a scratch margin still fits an int (Burnikel-Ziegler sizes 2·threshold)
         private const int Never = 1 << 24;
 
+        private static FullIntSetting Snap(string name, Func<SettingsSnapshot, int> get, Action<SettingsSnapshot, int> set, int min, int max, string about) =>
+            new(name, get, set, min, max, about);
+
         private static FullIntSetting Kernel(string name, int group, string about) =>
             new(name, () => KernelChoice.Get(group), v => KernelChoice.Set(group, v), 0, KernelChoice.Names.Length - 1, about,
                 KernelChoice.Names, v => KernelChoice.Check(group, v));
@@ -149,32 +164,32 @@ namespace FullNumerics
             Kernel("klogic", KernelChoice.Logic, "And / Or / Xor, Shl / Shr, Compare kernels: auto, baseline, avx2 (x64), sse2 (x86)"),
             Kernel("kdiv", KernelChoice.Div, "the long divisions' kernels: auto, baseline, recip, adx (x64: recip on mulx from 16 words), lean (ARM64)"),
             Kernel("ktodec", KernelChoice.ToDec, "ToString's kernel: auto, baseline, recip"),
-            new("kara", () => Karatsuba.Threshold, v => Karatsuba.Threshold = v, 2, Never, "Karatsuba from this many words (the shorter operand)"),
-            new("toom3", () => Karatsuba.Toom3Threshold, v => Karatsuba.Toom3Threshold = v, 3, Never, "Toom-3 from this many words"),
-            new("toom4", () => Karatsuba.Toom4Threshold, v => Karatsuba.Toom4Threshold = v, 4, Never, "Toom-4 from this many words"),
-            new("toom6", () => Karatsuba.Toom6Threshold, v => Karatsuba.Toom6Threshold = v, 6, Never, "Toom-6 from this many words"),
-            new("ntt", () => Karatsuba.NttThreshold, v => Karatsuba.NttThreshold = v, 8, Never, "the NTT product from this many words"),
-            new("fft", () => Karatsuba.FftThreshold, v => Karatsuba.FftThreshold = v, 8, Never, "the FFT product from this many words"),
-            new("sqr", () => Karatsuba.SqrThreshold, v => Karatsuba.SqrThreshold = v, 4, Never, "a Karatsuba square level from this many words (below: the square kernel)"),
-            new("mullo", () => Karatsuba.MulLoThreshold, v => Karatsuba.MulLoThreshold = v, 4, Never, "the short (low half) product splits from this many words"),
-            new("mullofull", () => Karatsuba.MulLoFullFrom, v => Karatsuba.MulLoFullFrom = v, 0, Never, "the short (low half) product is the full one from this many words, with the NTT kernels (0: never)"),
-            new("bz", () => BurnikelZiegler.Threshold, v => BurnikelZiegler.Threshold = v, 2, Never, "Burnikel-Ziegler blocks below this many words go to the kernel division"),
-            new("bzquotient", () => BurnikelZiegler.QuotientFrom, v => BurnikelZiegler.QuotientFrom = v, 4, Never, "a / b by the Burnikel-Ziegler quotient from this many divisor words"),
-            new("bzsplit", () => BurnikelZiegler.QuotientSplitFrom, v => BurnikelZiegler.QuotientSplitFrom = v, 2, Never, "the Burnikel-Ziegler quotient splits from this many quotient words"),
-            new("newton", () => NewtonDivision.Threshold, v => NewtonDivision.Threshold = v, 8, Never, "Newton division from this many words of divisor and quotient"),
-            new("newtonlong", () => NewtonDivision.LongQuotientThreshold, v => NewtonDivision.LongQuotientThreshold = v, 8, Never, "Newton division from this many divisor words for a long quotient"),
-            new("cyclic", () => NewtonDivision.CyclicFrom, v => NewtonDivision.CyclicFrom = v, 8, Never, "products modulo b^m - 1 through the cyclic transforms from this many words"),
-            new("inversebase", () => NewtonDivision.InverseBase, v => NewtonDivision.InverseBase = v, 2, Never, "Newton reciprocals of at most this many words are one division"),
-            new("split", () => NewtonDivision.Split, v => NewtonDivision.Split = v, 0, 3, "Newton quotient blocks per divisor length (0: automatic)"),
-            new("split3below", () => NewtonDivision.Split3Below, v => NewtonDivision.Split3Below = v, 0, Never, "the automatic split: three blocks below this many divisor words (0: never)"),
-            new("split3above", () => NewtonDivision.Split3Above, v => NewtonDivision.Split3Above = v, 0, Never, "the automatic split: three blocks where the divisor is above a power of two by at most this percent of it (0: never)"),
-            new("splitfrom", () => NewtonDivision.SplitFrom, v => NewtonDivision.SplitFrom = v, 0, Never, "the automatic split halves the blocks from this many divisor words"),
-            new("share", () => NewtonDivision.ShareFrom, v => NewtonDivision.ShareFrom = v, 0, Never, "from this many full quotient blocks the shared factors' transforms made once (0: never)"),
-            new("tostring", () => DecimalConversion.ToStringThreshold, v => DecimalConversion.ToStringThreshold = v, 2, Never, "ToString: below this many words the kernel"),
-            new("parse", () => DecimalConversion.ParseThreshold, v => DecimalConversion.ParseThreshold = v, 20, Never, "Parse: below this many digits the kernel"),
-            new("prepared", () => DecimalConversion.PreparedFrom, v => DecimalConversion.PreparedFrom = v, 2, Never, "ToString divides by prepared reciprocals of the powers from this many words"),
-            new("fraction", () => DecimalConversion.FractionFrom, v => DecimalConversion.FractionFrom = v, 1, Never, "ToString leaves by the fraction method from this many words"),
-            new("shortwords", () => DecimalConversion.ShortWords, v => DecimalConversion.ShortWords = v, 0, Never, "ToString up to this many words in C#, without a native call"),
+            Snap("kara", s => s.Kara, (s, v) => s.Kara = v, 2, Never, "Karatsuba from this many words (the shorter operand)"),
+            Snap("toom3", s => s.Toom3, (s, v) => s.Toom3 = v, 3, Never, "Toom-3 from this many words"),
+            Snap("toom4", s => s.Toom4, (s, v) => s.Toom4 = v, 4, Never, "Toom-4 from this many words"),
+            Snap("toom6", s => s.Toom6, (s, v) => s.Toom6 = v, 6, Never, "Toom-6 from this many words"),
+            Snap("ntt", s => s.Ntt, (s, v) => s.Ntt = v, 8, Never, "the NTT product from this many words"),
+            Snap("fft", s => s.Fft, (s, v) => s.Fft = v, 8, Never, "the FFT product from this many words"),
+            Snap("sqr", s => s.Sqr, (s, v) => s.Sqr = v, 4, Never, "a Karatsuba square level from this many words (below: the square kernel)"),
+            Snap("mullo", s => s.MulLo, (s, v) => s.MulLo = v, 4, Never, "the short (low half) product splits from this many words"),
+            Snap("mullofull", s => s.MulLoFull, (s, v) => s.MulLoFull = v, 0, Never, "the short (low half) product is the full one from this many words, with the NTT kernels (0: never)"),
+            Snap("bz", s => s.Bz, (s, v) => s.Bz = v, 2, Never, "Burnikel-Ziegler blocks below this many words go to the kernel division"),
+            Snap("bzquotient", s => s.BzQuotient, (s, v) => s.BzQuotient = v, 4, Never, "a / b by the Burnikel-Ziegler quotient from this many divisor words"),
+            Snap("bzsplit", s => s.BzSplit, (s, v) => s.BzSplit = v, 2, Never, "the Burnikel-Ziegler quotient splits from this many quotient words"),
+            Snap("newton", s => s.Newton, (s, v) => s.Newton = v, 8, Never, "Newton division from this many words of divisor and quotient"),
+            Snap("newtonlong", s => s.NewtonLong, (s, v) => s.NewtonLong = v, 8, Never, "Newton division from this many divisor words for a long quotient"),
+            Snap("cyclic", s => s.Cyclic, (s, v) => s.Cyclic = v, 8, Never, "products modulo b^m - 1 through the cyclic transforms from this many words"),
+            Snap("inversebase", s => s.InverseBase, (s, v) => s.InverseBase = v, 2, Never, "Newton reciprocals of at most this many words are one division"),
+            Snap("split", s => s.Split, (s, v) => s.Split = v, 0, 3, "Newton quotient blocks per divisor length (0: automatic)"),
+            Snap("split3below", s => s.Split3Below, (s, v) => s.Split3Below = v, 0, Never, "the automatic split: three blocks below this many divisor words (0: never)"),
+            Snap("split3above", s => s.Split3Above, (s, v) => s.Split3Above = v, 0, Never, "the automatic split: three blocks where the divisor is above a power of two by at most this percent of it (0: never)"),
+            Snap("splitfrom", s => s.SplitFrom, (s, v) => s.SplitFrom = v, 0, Never, "the automatic split halves the blocks from this many divisor words"),
+            Snap("share", s => s.Share, (s, v) => s.Share = v, 0, Never, "from this many full quotient blocks the shared factors' transforms made once (0: never)"),
+            Snap("tostring", s => s.ToStr, (s, v) => s.ToStr = v, 2, Never, "ToString: below this many words the kernel"),
+            Snap("parse", s => s.Parse, (s, v) => s.Parse = v, 20, Never, "Parse: below this many digits the kernel"),
+            Snap("prepared", s => s.Prepared, (s, v) => s.Prepared = v, 2, Never, "ToString divides by prepared reciprocals of the powers from this many words"),
+            Snap("fraction", s => s.Fraction, (s, v) => s.Fraction = v, 1, Never, "ToString leaves by the fraction method from this many words"),
+            Snap("shortwords", s => s.ShortWords, (s, v) => s.ShortWords = v, 0, Never, "ToString up to this many words in C#, without a native call"),
         };
 
         private static readonly Lazy<string> _cpuId = new(DetectCpuId);
@@ -226,6 +241,108 @@ namespace FullNumerics
                 else if (r == best && pick != 2) pick = i;   // among equals core 2, otherwise the last
             }
             return pick;
+        }
+
+        /// <summary>
+        /// Tunes the thresholds on a background thread while the application goes on computing:
+        /// the tuner times its operations on its own copy of the settings, so the other threads
+        /// never see a value being tried, and when it is done the tuned values replace the current
+        /// ones at once - an operation already running finishes on the old settings, the next one
+        /// starts on the new. The thread is pinned to <see cref="StrongCore"/> at normal priority;
+        /// the application's own work on that core makes the timings noisier than
+        /// <see cref="TryTune"/>'s. The kernel versions are left as they are (they switch the
+        /// dispatch of every thread: only <see cref="TryTune"/> tries them). About a minute (Quick:
+        /// about 20 s). With <paramref name="savePath"/>, the profile is saved there afterwards.
+        /// </summary>
+        /// <returns>True when the tuned values were applied (and saved); false on a failure, the
+        /// settings then unchanged (<see cref="FullIntTuneOptions.Log"/> gets the reason).</returns>
+        public static Task<bool> TuneInBackground(FullIntTuneOptions? options = null, string? savePath = null)
+        {
+            options ??= new FullIntTuneOptions();
+            var done = new TaskCompletionSource<bool>();
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    bool ok;
+                    string? error;
+                    using (PinCurrentThread(StrongCore(), highPriority: false))
+                        ok = Tune(options, background: true, out error);
+                    if (ok && savePath != null) ok = TrySave(savePath, out error);
+                    if (!ok) options.Log?.Invoke("tuning in the background failed: " + error);
+                    done.SetResult(ok);
+                }
+                catch (Exception e)
+                {
+                    done.SetException(e);
+                }
+            })
+            { IsBackground = true, Name = "FullInt tuning" };
+            thread.Start();
+            return done.Task;
+        }
+
+        /// <summary>
+        /// First-run tuning in the background: a profile of this CPU with this library's section at
+        /// <paramref name="path"/> is loaded at once (the task completes with false: nothing tuned);
+        /// otherwise the defaults stay in force while <see cref="TuneInBackground"/> tunes, applies
+        /// and saves there (a profile of another CPU replaced, another library's section of this
+        /// CPU kept). The task: whether it tuned.
+        /// </summary>
+        public static Task<bool> EnsureProfileInBackground(string path, FullIntTuneOptions? options = null)
+        {
+            if (TryLoadIfThisCpu(path, out bool replace, out string? error)) return Task.FromResult(false);
+            if (error != null)
+            {
+                options?.Log?.Invoke(error);
+                return Task.FromResult(false);
+            }
+            if (!replace) return TuneInBackground(options, path);
+            return TuneInBackground(options).ContinueWith(t =>
+            {
+                if (!t.Result) return false;
+                try { File.WriteAllText(path, ToText()); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    options?.Log?.Invoke(path + ": cannot write the file: " + e.Message);
+                    return false;
+                }
+                return true;
+            }, TaskScheduler.Default);
+        }
+
+        // the profile at path loaded when it is this CPU's with this library's section (true);
+        // otherwise replace: it is another CPU's (to be written anew), error: unreadable or broken
+        private static bool TryLoadIfThisCpu(string path, out bool replace, out string? error)
+        {
+            replace = false;
+            error = null;
+            string? old = null;
+            try { if (File.Exists(path)) old = File.ReadAllText(path); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                error = path + ": cannot read the file: " + e.Message;
+                return false;
+            }
+            if (string.IsNullOrEmpty(old)) return false;
+            if (!TryParse(old!, out var parsed, out string? why))
+            {
+                error = path + ": " + why;
+                return false;
+            }
+            if (!SameCpu(parsed.Cpu, out _))
+            {
+                replace = true;
+                return false;
+            }
+            foreach (var (name, _) in parsed.Sections)
+                if (name == Section)
+                {
+                    if (TryLoadText(old!, out why)) return true;
+                    error = path + ": " + why;
+                    return false;
+                }
+            return false;
         }
 
         /// <summary>
@@ -303,11 +420,12 @@ namespace FullNumerics
 
         // the calling thread on one core at high priority until disposed; the affinity and priority
         // back then (Windows: SetThreadAffinityMask; Linux / Android: sched_setaffinity of this thread)
-        private static IDisposable PinCurrentThread(int core)
+        private static IDisposable PinCurrentThread(int core, bool highPriority = true)
         {
             var thread = Thread.CurrentThread;
             var oldPriority = thread.Priority;
-            try { thread.Priority = ThreadPriority.Highest; } catch { /* best effort */ }
+            if (highPriority)
+                try { thread.Priority = ThreadPriority.Highest; } catch { /* best effort */ }
             Thread.BeginThreadAffinity();
             Action restore = () => { };
             try
@@ -522,15 +640,36 @@ namespace FullNumerics
         }
 
         /// <summary>auto or auto:&lt;path&gt;: true, and the path given (null for the default).</summary>
-        internal static bool IsAuto(string? setting, out string? path)
+        internal static bool IsAuto(string? setting, out string? path) => IsMode(setting, "auto", out path);
+
+        // background (or background:<path>): EnsureProfileInBackground at start-up
+        internal static bool IsBackground(string? setting, out string? path) => IsMode(setting, "background", out path);
+
+        private static bool IsMode(string? setting, string mode, out string? path)
         {
             path = null;
-            if (setting == "auto") return true;
-            if (setting == null || !setting.StartsWith("auto:", StringComparison.Ordinal)) return false;
-            path = setting.Substring(5);
+            if (setting == mode) return true;
+            if (setting == null || !setting.StartsWith(mode + ":", StringComparison.Ordinal)) return false;
+            path = setting.Substring(mode.Length + 1);
             if (path.Length == 0) path = null;
             return true;
         }
+
+        /// <summary>
+        /// FULLINT_PROFILE=background: the tuning running in the background (completes with whether
+        /// it tuned: false when the profile was there and loaded, or on a failure - see
+        /// <see cref="EnvironmentError"/>); null in the other modes.
+        /// </summary>
+        public static Task<bool>? EnvironmentTuning
+        {
+            get
+            {
+                ApplyStartup();
+                return _environmentTuning;
+            }
+        }
+
+        private static Task<bool>? _environmentTuning;
 
         /// <summary>
         /// The module initializer (ModuleStartup): with auto the start-up runs here, before anything
@@ -543,7 +682,8 @@ namespace FullNumerics
         {
             try
             {
-                if (IsAuto(ProfileSetting(), out _)) ApplyStartup();
+                string? setting = ProfileSetting();
+                if (IsAuto(setting, out _) || IsBackground(setting, out _)) ApplyStartup();
             }
             catch (Exception e)
             {
@@ -606,7 +746,14 @@ namespace FullNumerics
                     apply.Add((s, v));
                 }
             }
-            foreach (var (s, v) in apply) s.Value = v;
+            // the thresholds as one new snapshot (a reader sees the whole profile or none of it); the kernel versions after
+            SettingsSnapshot.Set(c =>
+            {
+                foreach (var (s, v) in apply)
+                    if (s.SnapSet != null) s.SnapSet(c, v);
+            });
+            foreach (var (s, v) in apply)
+                if (s.SnapSet == null) s.Value = v;
             error = null;
             return true;
         }
@@ -690,12 +837,14 @@ namespace FullNumerics
                 else ApplyFamilyValues();   // (the native core's: the managed one's values are its own)
                 string? setting = ProfileSetting();
                 if (setting == null) return;
-                if (IsAuto(setting, out string? path))
+                bool background = IsBackground(setting, out string? path);
+                if (background || IsAuto(setting, out path))
                 {
+                    string mode = background ? "background" : "auto";
                     path ??= DefaultProfilePath();
                     if (path == null)
                     {
-                        _environmentError = "auto: no place for the profile (no LOCALAPPDATA / HOME): give auto:<path>";
+                        _environmentError = mode + ": no place for the profile (no LOCALAPPDATA / HOME): give " + mode + ":<path>";
                         return;
                     }
                     string? dir = Path.GetDirectoryName(path);
@@ -704,7 +853,14 @@ namespace FullNumerics
                         try { Directory.CreateDirectory(dir!); } catch { }   // (a failure shows as the save's)
                     }
                     var options = new FullIntTuneOptions { LargeCheck = false };   // the before / after report: nobody reads it here
-                    if (!TryEnsureProfile(path, options, out _environmentTuned, out string? why))
+                    if (background)
+                    {
+                        string where = path;
+                        options.Log = line => { if (line.StartsWith("tuning in the background failed", StringComparison.Ordinal) || line.StartsWith(where, StringComparison.Ordinal)) _environmentError = line; };
+                        _environmentTuning = EnsureProfileInBackground(path, options);
+                        _environmentTuning.ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion && t.Result) _environmentTuned = true; }, TaskScheduler.Default);
+                    }
+                    else if (!TryEnsureProfile(path, options, out _environmentTuned, out string? why))
                         _environmentError = path + ": " + why;
                 }
                 else if (!TryLoad(setting, out string? error))

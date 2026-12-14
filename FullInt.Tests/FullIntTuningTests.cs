@@ -209,6 +209,51 @@ namespace FullNumerics.Tests
             }
         }
 
+        // EnsureProfileInBackground: the tuner on its own thread and its own snapshot while this
+        // thread computes (the results checked against BigInteger throughout); the tuned values
+        // applied and saved at the end, a second call loads them at once
+        [TestMethod]
+        public void TuneInBackground()
+        {
+            using var settingsLock = TestSettingsLock.Take();
+            var saved = Snapshot();
+            string path = Path.Combine(Path.GetTempPath(), $"fullint-background-{Guid.NewGuid():N}.profile");
+            var options = new FullIntTuneOptions { Quick = true, LargeCheck = false, Only = new[] { "kara", "toom3", "bz" } };
+            var rng = new Random(20261214);
+            try
+            {
+                var task = FullIntTuning.EnsureProfileInBackground(path, options);
+                int checks = 0;
+                while (!task.IsCompleted || checks < 20)
+                {
+                    int n = rng.Next(1, 400), m = rng.Next(1, 300);
+                    var bytesA = new byte[8 * n + 1];
+                    var bytesB = new byte[8 * m + 1];
+                    rng.NextBytes(bytesA);
+                    rng.NextBytes(bytesB);
+                    bytesA[bytesA.Length - 1] = 0;
+                    bytesB[bytesB.Length - 1] = 0;
+                    var ba = new BigInteger(bytesA) + 1;
+                    var bb = new BigInteger(bytesB) + 1;
+                    var a = FullInt.Parse(ba.ToString());
+                    var b = FullInt.Parse(bb.ToString());
+                    Assert.AreEqual((ba * bb).ToString(), (a * b).ToString());
+                    Assert.AreEqual((ba / bb).ToString(), (a / b).ToString());
+                    Assert.AreEqual((ba % bb).ToString(), (a % b).ToString());
+                    checks++;
+                }
+                Assert.IsTrue(task.Result, "tuned in the background");
+                StringAssert.Contains(File.ReadAllText(path), "[" + FullIntTuning.Section + "]");
+                var again = FullIntTuning.EnsureProfileInBackground(path, options);
+                Assert.IsTrue(again.IsCompleted && !again.Result, "a profile: loaded at once");
+            }
+            finally
+            {
+                Restore(saved);
+                if (File.Exists(path)) File.Delete(path);
+            }
+        }
+
         // every kernel version the CPU runs gives the same results; one it cannot run is refused
         // (by Value and in a profile), never switched to
         [TestMethod]

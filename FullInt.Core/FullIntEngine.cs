@@ -189,7 +189,10 @@ namespace FullNumerics
             }
         }
 
-        public void multInto(FullInt result, FullInt value1, FullInt value2)
+        public void multInto(FullInt result, FullInt value1, FullInt value2) => multInto(result, value1, value2, null);
+
+        // cfg: the operation's settings (the tuner), null: the current ones
+        internal void multInto(FullInt result, FullInt value1, FullInt value2, SettingsSnapshot? cfg)
         {
             bool negative = value1.IsNegative != value2.IsNegative;
             Span<ulong> a = FullHelper.DeleteZeros(value1.value), b = FullHelper.DeleteZeros(value2.value);
@@ -211,7 +214,7 @@ namespace FullNumerics
             }
             else
             {
-                var s = SettingsSnapshot.Current;   // the operation's settings, read once
+                var s = cfg ?? SettingsSnapshot.Current;   // the operation's settings, read once
                 if (a == b && a.Length < s.Sqr)
                     _core.Sqr(a, low);                                   // x·x: the square kernel
                 else if (Math.Min(a.Length, b.Length) >= s.Kara || a == b)
@@ -496,23 +499,29 @@ namespace FullNumerics
         #region div methods
 
         // a / b: the remainder is not materialized (no allocation for it)
-        public FullInt div(FullInt value1, FullInt value2)
+        public FullInt div(FullInt value1, FullInt value2) => div(value1, value2, null);
+
+        // cfg: the operation's settings (the tuner), null: the current ones
+        internal FullInt div(FullInt value1, FullInt value2, SettingsSnapshot? cfg)
         {
             if (FullHelper.IsZero(value2.value))   // not "value2 == 0": that allocates a FullInt for the 0
             {
                 throw new System.DivideByZeroException();
             }
-            return divRem(value1, value2, wantQuotient: true, wantRemainder: false, out _)!;
+            return divRem(value1, value2, wantQuotient: true, wantRemainder: false, out _, cfg)!;
         }
 
         // a % b: the quotient is not materialized (no allocation for it)
-        public FullInt mod(FullInt value1, FullInt value2)
+        public FullInt mod(FullInt value1, FullInt value2) => mod(value1, value2, null);
+
+        // cfg: the operation's settings (the tuner), null: the current ones
+        internal FullInt mod(FullInt value1, FullInt value2, SettingsSnapshot? cfg)
         {
             if (FullHelper.IsZero(value2.value))
             {
                 throw new System.DivideByZeroException();
             }
-            divRem(value1, value2, wantQuotient: false, wantRemainder: true, out var remainder);
+            divRem(value1, value2, wantQuotient: false, wantRemainder: true, out var remainder, cfg);
             return remainder!;
         }
 
@@ -830,7 +839,10 @@ namespace FullNumerics
 		#region Convertations
 		
 		//maybe better to use only buffer in the param? and add abylity to suppor internal operation only with the buffers
-		public FullInt ToFullInt(String value)
+		public FullInt ToFullInt(String value) => ToFullInt(value, null);
+
+        // cfg: the operation's settings (the tuner), null: the current ones
+        internal FullInt ToFullInt(String value, SettingsSnapshot? cfg)
         {
             
 
@@ -852,9 +864,10 @@ namespace FullNumerics
                 Base = 16;
                 valueSpan = valueSpan.Slice(2);
             }
-            if (Base == 10 && valueSpan.Length > SettingsSnapshot.Current.Parse)   // long text: by halves
+            cfg ??= SettingsSnapshot.Current;
+            if (Base == 10 && valueSpan.Length > cfg.Parse)   // long text: by halves
             {
-                var magnitude = ParseDecimal(valueSpan, SettingsSnapshot.Current);
+                var magnitude = ParseDecimal(valueSpan, cfg);
                 return new FullInt(s, magnitude.value);
             }
             if (Base == 10)
@@ -949,14 +962,17 @@ namespace FullNumerics
         }
 #endif
 
-		private string ToDecString(FullInt value)
+		private string ToDecString(FullInt value) => ToDecString(value, null);
+
+        // cfg: the operation's settings (the tuner), null: the current ones
+        internal string ToDecString(FullInt value, SettingsSnapshot? cfg)
         {
             if (value.value.Length == 1)   // one word: the BCL formats a ulong without the buffers and the native call
             {
                 var text1 = value.value[0].ToString(System.Globalization.CultureInfo.InvariantCulture);
                 return value.IsNegative ? "-" + text1 : text1;   // the sign exactly as the general path writes it
             }
-            var cfg = SettingsSnapshot.Current;   // the operation's settings, read once
+            cfg ??= SettingsSnapshot.Current;   // the operation's settings, read once
 #if !NETSTANDARD2_0
             if (value.value.Length <= cfg.ShortWords)   // short: in C#, no native call
             {
