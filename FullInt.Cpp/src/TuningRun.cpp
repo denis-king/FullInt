@@ -18,6 +18,7 @@
 #include <fullnumerics/Tuning.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +30,20 @@ namespace fullnumerics {
 namespace {
 
 using Op = std::function<void()>;
+
+// the tuner's snapshot: the operations it times read it (thresholds tried here, never published
+// until the end); one thread writes and reads it
+struct Box
+{
+    SettingsSnapshot cfg;
+};
+
+// set at exit while a tuning runs in the background (Tuning.cpp): the tuner stops at the next batch
+struct Stopped {};
+void CheckStop()
+{
+    if (Tuning::StopRequested()) throw Stopped{};
+}
 
 double BatchNs(const Op& f, long long iters)
 {
@@ -86,28 +101,37 @@ constexpr double Margin = 1.015;
 
 // time[c][k]: the setting at values[c], ops[k]; each a batch of >= batchNs, the minimum over the
 // rounds, the values interleaved in a different order each round
-std::vector<std::vector<double>> Measure(const Tuning::Setting& s, const std::vector<int>& values,
+// a threshold in the tuner's snapshot, a kernel version in the dispatch (every thread's)
+std::vector<std::vector<double>> Measure(Box& box, const Tuning::Setting& s, const std::vector<int>& values,
                                          const std::vector<Op>& ops, int rounds, double batchNs)
 {
     std::vector<std::vector<double>> time(values.size(), std::vector<double>(ops.size(), 1e300));
-    const int keep = *s.Value;
+    const int keep = s.Field ? 0 : s.Value();
+    const SettingsSnapshot base = box.cfg;
+    std::vector<SettingsSnapshot> cfgs(values.size(), base);
+    if (s.Field)
+        for (size_t c = 0; c < values.size(); c++) cfgs[c].*s.Field = values[c];
+    auto use = [&](size_t c) { if (s.Field) box.cfg = cfgs[c]; else s.SetValue(values[c]); };
     for (size_t k = 0; k < ops.size(); k++)
     {
         std::vector<long long> iters(values.size());
         for (size_t c = 0; c < values.size(); c++)
         {
-            *s.Value = values[c];
+            CheckStop();
+            use(c);
             iters[c] = ItersFor(ops[k], batchNs);
         }
         for (int round = 0; round < rounds; round++)
             for (size_t i = 0; i < values.size(); i++)
             {
+                CheckStop();
                 size_t c = (i + (size_t)round) % values.size();
-                *s.Value = values[c];
+                use(c);
                 time[c][k] = std::min(time[c][k], BatchNs(ops[k], iters[c]));
             }
     }
-    *s.Value = keep;
+    if (!s.Field) s.SetValue(keep);
+    box.cfg = base;
     return time;
 }
 
@@ -142,21 +166,20 @@ struct Fingerprint
     bool operator==(const Fingerprint&) const = default;
 };
 
-Fingerprint Compute(const std::vector<std::pair<FullInt, FullInt>>& pairs)
+Fingerprint Compute(const std::vector<std::pair<FullInt, FullInt>>& pairs, const SettingsSnapshot& cfg)
 {
     Fingerprint f;
     for (const auto& [a, b] : pairs)
     {
-        FullInt r;
-        FullInt q = DivRem(a * b + a, b, r);
-        f.values.push_back(a * b);
-        f.values.push_back(a * a);
-        f.values.push_back(q);
-        f.values.push_back(r);
-        f.values.push_back(a / b);
-        std::string t = (a * b).ToString();
+        FullInt ab = FullIntEngine::mult(a, b, cfg), x = ab + a;
+        f.values.push_back(ab);
+        f.values.push_back(FullIntEngine::mult(a, a, cfg));
+        f.values.push_back(FullIntEngine::div(x, b, cfg));
+        f.values.push_back(FullIntEngine::mod(x, b, cfg));
+        f.values.push_back(FullIntEngine::div(a, b, cfg));
+        std::string t = FullIntEngine::ToDecString(ab, &cfg);
         f.texts.push_back(t);
-        f.values.push_back(FullInt::Parse(t));
+        f.values.push_back(FullIntEngine::ToFullInt(t, &cfg));
     }
     return f;
 }
@@ -165,6 +188,28 @@ Fingerprint Compute(const std::vector<std::pair<FullInt, FullInt>>& pairs)
 
 bool Tuning::Tune(const TuneOptions& options, std::string* error)
 {
+    return TuneOn(options, false, error);
+}
+
+// The thresholds are tried in the tuner's own snapshot (box: the operations it times take it
+// explicitly), the shared settings untouched until the end, when the tuned ones are published at
+// once. background: the kernel versions left as they are (they switch the dispatch of every
+// thread: only the foreground Tune tries them).
+bool Tuning::TuneOn(const TuneOptions& options, bool background, std::string* error)
+{
+    try
+    {
+        return TuneBody(options, background, error);
+    }
+    catch (const Stopped&)
+    {
+        if (error) *error = "stopped (the program exits)";
+        return false;
+    }
+}
+
+bool Tuning::TuneBody(const TuneOptions& options, bool background, std::string* error)
+{
     auto log = [&](const std::string& s) { if (options.Log) options.Log(s); };
     const bool quick = options.Quick;
     const double batchNs = quick ? 0.7e6 : 2e6;
@@ -172,12 +217,13 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
     Rng rng;
 
     std::vector<int> saved;
-    for (const auto& s : Settings()) saved.push_back(*s.Value);
+    for (const auto& s : Settings()) saved.push_back(s.Value());
 
     std::vector<std::pair<FullInt, FullInt>> checkPairs;
     for (int n : { 3, 37, 300, 1500, 7000, 20000 })
         checkPairs.push_back({ RandomWords(rng, (size_t)n * 2), RandomWords(rng, (size_t)n) });
-    const Fingerprint before = Compute(checkPairs);
+    auto box = std::make_shared<Box>(Box{ SettingsSnapshot::Current() });
+    const Fingerprint before = Compute(checkPairs, box->cfg);
 
     std::vector<uint64_t> probe(2);
     uint64_t one = 1;
@@ -187,40 +233,40 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
     auto mul = [&](int n) -> Op {
         auto a = std::make_shared<FullInt>(RandomWords(rng, n)), b = std::make_shared<FullInt>(RandomWords(rng, n));
         auto r = std::make_shared<FullInt>();
-        return [a, b, r] { Multiply(*r, *a, *b); };
+        return [a, b, r, box] { FullIntEngine::multInto(*r, *a, *b, box->cfg); };
     };
     auto sqr = [&](int n) -> Op {
         auto a = std::make_shared<FullInt>(RandomWords(rng, n));
         auto r = std::make_shared<FullInt>();
-        return [a, r] { Multiply(*r, *a, *a); };
+        return [a, r, box] { FullIntEngine::multInto(*r, *a, *a, box->cfg); };
     };
     auto mullo = [&](int n) -> Op {
         auto a = std::make_shared<std::vector<uint64_t>>(n), b = std::make_shared<std::vector<uint64_t>>(n);
         auto r = std::make_shared<std::vector<uint64_t>>(n);
         for (auto& x : *a) x = rng();
         for (auto& x : *b) x = rng();
-        return [a, b, r] { Karatsuba::MultiplyLow(*a, *b, *r); };
+        return [a, b, r, box] { Karatsuba::MultiplyLow(*a, *b, *r, box->cfg); };
     };
     // a % b and a / b, a of k·n words, b of n
     auto rem = [&](int n, int k) -> Op {
         auto a = std::make_shared<FullInt>(RandomWords(rng, (size_t)n * k)), b = std::make_shared<FullInt>(RandomWords(rng, n));
         auto r = std::make_shared<FullInt>();
-        return [a, b, r] { Remainder(*r, *a, *b); };
+        return [a, b, r, box] { *r = FullIntEngine::mod(*a, *b, box->cfg); };
     };
     auto quo = [&](int n) -> Op {
         auto a = std::make_shared<FullInt>(RandomWords(rng, (size_t)n * 2)), b = std::make_shared<FullInt>(RandomWords(rng, n));
         auto r = std::make_shared<FullInt>();
-        return [a, b, r] { Divide(*r, *a, *b); };
+        return [a, b, r, box] { *r = FullIntEngine::div(*a, *b, box->cfg); };
     };
     auto toString = [&](int n) -> Op {
         auto a = std::make_shared<FullInt>(RandomWords(rng, n));
         auto s = std::make_shared<std::string>();
-        return [a, s] { *s = a->ToString(); };
+        return [a, s, box] { *s = FullIntEngine::ToDecString(*a, &box->cfg); };
     };
     auto parse = [&](int digits) -> Op {
         auto t = std::make_shared<std::string>(RandomDigits(rng, digits));
         auto r = std::make_shared<FullInt>();
-        return [t, r] { *r = FullInt::Parse(*t); };
+        return [t, r, box] { *r = FullIntEngine::ToFullInt(*t, &box->cfg); };
     };
     // (f a vector: an initializer_list's array lives only to the end of the full expression - kept
     // in the lambda it dangled, GCC and Clang reused its memory and the sizes came out garbage)
@@ -269,7 +315,7 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         { "mullo", mullo, nullptr },
         { "bz", [&](int n) { return rem(n, 2); }, nullptr },
         { "bzquotient", quo, nullptr },
-        { "bzsplit", quo, scaled(BurnikelZiegler::QuotientFrom, { 1.0, 1.5, 2.0, 3.0, 4.0 }) },
+        { "bzsplit", quo, [box, &scaled](const std::vector<int>& c) { return scaled(box->cfg.BzQuotient, { 1.0, 1.5, 2.0, 3.0, 4.0 })(c); } },
         { "tostring", toString, nullptr },
         { "fraction", toString, nullptr },
         { "prepared", toString, [](const std::vector<int>& c) {
@@ -288,7 +334,7 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
     else if (fftNamed) tasks.insert(atToom8, Task{ "fft", mul, nullptr });
     // the balanced products' and the squares' own NTT rules (ARM64: nttbalanced > 0), after the
     // NTT's threshold; the wrap on products just above a power of two (n x n, 2n = 1.125·m)
-    if (ntt && Karatsuba::NttBalancedFrom > 0)
+    if (ntt && box->cfg.NttBalanced > 0)
     {
         auto at = std::find_if(tasks.begin(), tasks.end(), [](const Task& t) { return std::string_view(t.name) == "ntt"; }) + 1;
         // the truncated transform between the powers of two (at a candidate itself 2^a fills it)
@@ -302,13 +348,13 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
             Task{ "ntttftworth", mul, between },
             Task{ "nttbalanced", mul, nullptr },
         };
-        if (Karatsuba::SqrNttFrom > 0)
+        if (box->cfg.SqrNtt > 0)
         {
             rules.push_back(Task{ "sqrntt", sqr, nullptr });
-            if (Karatsuba::SqrNttTftFrom > 0) rules.push_back(Task{ "sqrntttft", sqr, between });
+            if (box->cfg.SqrNttTft > 0) rules.push_back(Task{ "sqrntttft", sqr, between });
             rules.push_back(Task{ "sqrnttbalanced", sqr, nullptr });
         }
-        if (Karatsuba::NttWrapFrom > 0)
+        if (box->cfg.NttWrap > 0)
             rules.push_back(Task{ "nttwrap", mul, [](const std::vector<int>& c) {
                                       std::vector<int> s;
                                       for (int m : c) s.push_back(m * 9 / 16);   // the product 1.125·m words
@@ -324,7 +370,7 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         Task{ "newton", [&](int n) { return rem(n, 2); }, nullptr },
         Task{ "newtonlong", [&](int n) { return rem(n, 4); }, nullptr },
         Task{ "cyclic", [&](int n) { return rem(n, 2); }, [&](const std::vector<int>&) {
-                  int t = std::min(NewtonDivision::Threshold, NewtonDivision::LongQuotientThreshold);
+                  int t = std::min(box->cfg.Newton, box->cfg.NewtonLong);
                   return std::vector<int>{ t, t * 3 / 2, t * 2, t * 3, t * 4 };
               } },
     });
@@ -340,13 +386,14 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         // a kernel group: the versions this CPU runs (the current one: auto resolved); nothing to
         // choose with fewer than two. A threshold: candidates around its value
         const bool kernel = s->Names != nullptr;
-        const int was = *s->Value;
-        const int current = kernel ? KernelChoice::Resolved(s->Value) : was;
+        if (kernel && background) continue;   // (the dispatch of every thread)
+        const int was = s->Field ? box->cfg.*s->Field : s->Value();
+        const int current = kernel ? KernelChoice::Resolved(s->Group) : was;
         std::vector<int> cands;
         if (kernel)
         {
             int options[4];
-            int n = KernelChoice::Options(s->Value, options);
+            int n = KernelChoice::Options(s->Group, options);
             if (n < 2) continue;
             cands.assign(options, options + n);
         }
@@ -378,7 +425,7 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
 
         std::vector<Op> ops;
         for (int n : sizes) ops.push_back(task.make(n));
-        auto time = Measure(*s, cands, ops, rounds, batchNs);
+        auto time = Measure(*box, *s, cands, ops, rounds, batchNs);
         std::vector<double> score(cands.size(), 0);
         for (size_t k = 0; k < sizes.size(); k++)
         {
@@ -400,13 +447,14 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         double confirmed = 1;
         if (chosen != current)
         {
-            auto pair = Measure(*s, { current, chosen }, ops, 2 * rounds + 1, batchNs);
+            auto pair = Measure(*box, *s, { current, chosen }, ops, 2 * rounds + 1, batchNs);
             double sum = 0;
             for (size_t k = 0; k < sizes.size(); k++) sum += std::log(pair[1][k] / pair[0][k]);
             confirmed = std::exp(sum / (double)sizes.size());
             if (confirmed * Margin > 1) chosen = current;
         }
-        *s->Value = kernel && chosen == current ? was : chosen;   // auto stays auto when its version wins
+        if (kernel) s->SetValue(chosen == current ? was : chosen);   // auto stays auto when its version wins
+        else box->cfg.*s->Field = chosen;
 
         std::string line;
         for (size_t c = 0; c < cands.size(); c++)
@@ -432,8 +480,20 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
     // the large sizes, beyond the windows above: the old values against the new
     if (options.LargeCheck)
     {
-        auto values = [&] { std::vector<int> v; for (const auto& s : Settings()) v.push_back(*s.Value); return v; };
-        auto apply = [&](const std::vector<int>& v) { size_t i = 0; for (const auto& s : Settings()) *s.Value = v[i++]; };
+        auto values = [&] { std::vector<int> v; for (const auto& s : Settings()) v.push_back(s.Field ? box->cfg.*s.Field : s.Value()); return v; };
+        const SettingsSnapshot base = box->cfg;
+        auto apply = [&](const std::vector<int>& v)
+        {
+            SettingsSnapshot c = base;
+            size_t i = 0;
+            for (const auto& s : Settings())
+            {
+                if (s.Field) c.*s.Field = v[i];
+                else s.SetValue(v[i]);
+                i++;
+            }
+            box->cfg = c;
+        };
         std::vector<int> tuned = values();
         if (tuned != saved)
         {
@@ -454,6 +514,7 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
                     for (int round = 0; round < rounds; round++)
                         for (size_t i = 0; i < configs.size(); i++)
                         {
+                            CheckStop();
                             size_t c = (i + (size_t)round) % configs.size();
                             apply(configs[c]);
                             t[c][k] = std::min(t[c][k], BatchNs(cells[which[k]].op, cells[which[k]].iters));
@@ -510,13 +571,23 @@ bool Tuning::Tune(const TuneOptions& options, std::string* error)
         }
     }
 
-    if (!(Compute(checkPairs) == before))
+    if (!(Compute(checkPairs, box->cfg) == before))
     {
         size_t i = 0;
-        for (const auto& s : Settings()) *s.Value = saved[i++];
+        for (const auto& s : Settings())   // the kernel versions back; the thresholds were never published
+        {
+            if (!s.Field) s.SetValue(saved[i]);
+            i++;
+        }
         if (error) *error = "the results with the tuned settings differ from the previous ones: a bug - the settings restored";
         return false;
     }
+    // the tuned thresholds published at once, over whatever else changed meanwhile
+    const SettingsSnapshot tuned = box->cfg;
+    SettingsSnapshot::Set([&](SettingsSnapshot& c) {
+        for (const auto& s : Settings())
+            if (s.Field) c.*s.Field = tuned.*s.Field;
+    });
     return true;
 }
 

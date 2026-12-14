@@ -16,6 +16,7 @@
 #pragma once
 
 #include <fullnumerics/FullHelper.h>
+#include <fullnumerics/Settings.h>
 #include <fullnumerics/FullIntCore.h>
 
 #include <compare>
@@ -56,11 +57,14 @@ struct DecimalConversion
 #if FULLINT_ARM64
     // N1 again (2026-12-04, the paired-pass ToDecString kernel, no fraction leaves): 24 - of 12 with
     // the fraction method from 16: 16 words 0.75, 32 0.90, 64-128 0.93-0.96, 256-1024 0.99
-    static inline int ToStringThreshold = Cpu::ArmNarrow() ? 24 : 48;
+    static constexpr int DefaultToStringThreshold(CpuKind k) noexcept { return k.Narrow ? 24 : 48; }
+    static constexpr SnapshotField<&SettingsSnapshot::ToStr> ToStringThreshold{};
 #elif FULLINT_WORD64
-    static inline int ToStringThreshold = 48;
+    static constexpr int DefaultToStringThreshold([[maybe_unused]] CpuKind k) noexcept { return 48; }
+    static constexpr SnapshotField<&SettingsSnapshot::ToStr> ToStringThreshold{};
 #else
-    static inline int ToStringThreshold = 24;
+    static constexpr int DefaultToStringThreshold([[maybe_unused]] CpuKind k) noexcept { return 24; }
+    static constexpr SnapshotField<&SettingsSnapshot::ToStr> ToStringThreshold{};
 #endif
     // digits; below: the FromDecString kernel. x64 had 456 while the kernel chained its
     // multiplications; with Horner's rule (the chain the carry alone) Zen 3 takes 912 again
@@ -68,18 +72,22 @@ struct DecimalConversion
     // too (1824: 64-256 words 1.06-1.11 of 912). The wide ARM64 cores (Cortex-X1) 1824: of 912,
     // 64 words 0.86, 128 0.94, 256 0.95.
 #if FULLINT_ARM64
-    static inline int ParseThreshold = Cpu::ArmNarrow() ? 48 * 19 : 96 * 19;
+    static constexpr int DefaultParseThreshold(CpuKind k) noexcept { return k.Narrow ? 48 * 19 : 96 * 19; }
+    static constexpr SnapshotField<&SettingsSnapshot::Parse> ParseThreshold{};
 #else
-    static inline int ParseThreshold = 48 * 19;
+    static constexpr int DefaultParseThreshold([[maybe_unused]] CpuKind k) noexcept { return 48 * 19; }
+    static constexpr SnapshotField<&SettingsSnapshot::Parse> ParseThreshold{};
 #endif
     // ToString divides by the powers P_k from this many words of P_k through a reciprocal
     // computed once per power (NewtonDivision::Prepared), not the general division (below:
     // Burnikel-Ziegler / the kernel are faster)
     // (AArch64 narrow cores: 64 - N1, 2026-12-04, of 96: 256 words 0.95, 1024 0.97, 4096 0.98)
 #if FULLINT_ARM64
-    static inline int PreparedFrom = Cpu::ArmNarrow() ? 64 : 96;
+    static constexpr int DefaultPreparedFrom(CpuKind k) noexcept { return k.Narrow ? 64 : 96; }
+    static constexpr SnapshotField<&SettingsSnapshot::Prepared> PreparedFrom{};
 #else
-    static inline int PreparedFrom = 96;
+    static constexpr int DefaultPreparedFrom([[maybe_unused]] CpuKind k) noexcept { return 96; }
+    static constexpr SnapshotField<&SettingsSnapshot::Prepared> PreparedFrom{};
 #endif
     // x64: from this many words a leaf (and a short ToString) by Knuth's fraction method - one
     // product by a cached reciprocal, then one-word multiplications (ToDecStringFrac.asm) instead
@@ -87,9 +95,11 @@ struct DecimalConversion
     // (AArch64 narrow cores: off - the paired-pass division kernel wins at every leaf size there,
     // the products by the cached reciprocal dearer on the slow multiplier; N1, 2026-12-04)
 #if FULLINT_ARM64
-    static inline int FractionFrom = Cpu::ArmNarrow() ? 129 : 8;   // 129: above FractionMaxWords
+    static constexpr int DefaultFractionFrom(CpuKind k) noexcept { return k.Narrow ? 129 : 8; }   // 129: above FractionMaxWords
+    static constexpr SnapshotField<&SettingsSnapshot::Fraction> FractionFrom{};
 #else
-    static inline int FractionFrom = 8;
+    static constexpr int DefaultFractionFrom([[maybe_unused]] CpuKind k) noexcept { return 8; }
+    static constexpr SnapshotField<&SettingsSnapshot::Fraction> FractionFrom{};
 #endif
     static constexpr int FractionMaxWords = 128;
 };
@@ -441,12 +451,17 @@ public:
     }
 
     static std::string ToString(const FullInt& value, int base);
-    static FullInt ToFullInt(std::string_view text);
+    static FullInt ToFullInt(std::string_view text, const SettingsSnapshot* cfg = nullptr);   // cfg: the tuner's; nullptr: the current
 
     // GMP style, into an existing result (C#: FullInt.Add(result, a, b) etc.): result's
     // buffer is reused; result may be value1 or value2 (see FullIntEngine.cpp)
     static void addInto(FullInt& result, const FullInt& value1, const FullInt& value2, bool negate2);
     static void multInto(FullInt& result, const FullInt& value1, const FullInt& value2);
+    // the same on a snapshot's settings (the tuner times its candidates so)
+    static void multInto(FullInt& result, const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg);
+    static FullInt mult(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg);
+    static FullInt div(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg);
+    static FullInt mod(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg);
     static void shiftLeftInto(FullInt& result, const FullInt& value, int shift);
     static void shiftRightInto(FullInt& result, const FullInt& value, int shift);
     // op: 0 and, 1 or, 2 xor
@@ -539,25 +554,31 @@ private:
     // the quotient alone and with the remainder built apart (FullIntEngine.cpp): the quotient's
     // short way (FullIntCore::Quotient inline) grew the remainder's function too (Neoverse-N1:
     // a % b of 4-8 words 1-2% slower)
-    static void divRem(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder)
+    static void divRem(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder,
+                       const SettingsSnapshot* cfg = nullptr)
     {
-        if (remainder) divRemT<true>(value1, value2, quotient, remainder);
-        else divRemT<false>(value1, value2, quotient, nullptr);
+        if (remainder) divRemT<true>(value1, value2, quotient, remainder, cfg);
+        else divRemT<false>(value1, value2, quotient, nullptr, cfg);
     }
     template <bool WithRemainder>
-    static void divRemT(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder);
+    static void divRemT(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder, const SettingsSnapshot* cfg);
+    template <class Cfg>
+    static void MultIntoT(FullInt& result, const FullInt& value1, const FullInt& value2, Cfg cfg);
+    static void MultLong(CSpan a, CSpan b, Span r, const SettingsSnapshot& s);
     static FullInt bitwise(int op, const FullInt& value1, const FullInt& value2);
     static FullInt shiftLeftGeneral(const FullInt& value, int shift);
     static FullInt shiftRightGeneral(const FullInt& value, int shift);
-    static std::string ToDecString(const FullInt& value);
+public:
+    static std::string ToDecString(const FullInt& value, const SettingsSnapshot* cfg = nullptr);   // cfg: the tuner's
+private:
 
     // decimal text by halves (FullIntEngine.Decimal.cpp)
     static const FullInt& DecimalPower(int k);
-    static std::string ToDecStringRecursive(const FullInt& value);
-    static size_t WriteDecimal(const FullInt& x, char* text, size_t end, ptrdiff_t width);
-    static size_t WriteDecimalLeaf(CSpan w, char* text, size_t end);
+    static std::string ToDecStringRecursive(const FullInt& value, const SettingsSnapshot& cfg);
+    static size_t WriteDecimal(const FullInt& x, char* text, size_t end, ptrdiff_t width, const SettingsSnapshot& cfg);
+    static size_t WriteDecimalLeaf(CSpan w, char* text, size_t end, const SettingsSnapshot& cfg);
     static size_t WriteDecimalFraction(CSpan w, char* text, size_t end);
-    static FullInt ParseDecimal(std::string_view digits);
+    static FullInt ParseDecimal(std::string_view digits, const SettingsSnapshot& cfg);
     static FullInt ParseDecimalLeaf(std::string_view digits);
 
     friend class FullInt;

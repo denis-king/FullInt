@@ -145,26 +145,33 @@ void NttWrap(CSpan a, CSpan b, Span r, size_t m)
 
 void Karatsuba::Multiply(CSpan a, CSpan b, Span r)
 {
+    Multiply(a, b, r, SettingsSnapshot::Current());
+}
+
+void Karatsuba::Multiply(CSpan a, CSpan b, Span r, const SettingsSnapshot& cfg)
+{
+    if (r.size() != a.size() + b.size()) throw std::invalid_argument("r.size() must be a.size() + b.size()");
 #if FULLINT_ARM64 && FULLINT_ARM64_ASM
     // equal lengths below Toom-3 (the products of the API from Threshold words): KaraDirect with
     // its scratch on the stack, not the dispatch's overloads, checks and thread scratch (N1:
     // ~15 ns a call, 2-4% at 14-22 words)
     size_t n = a.size();
-    if (n == b.size() && n >= (size_t)Threshold && n < (size_t)Toom3Threshold && n <= 128 && r.size() == 2 * n && !Same(a, b))
+    if (n == b.size() && n >= (size_t)cfg.Kara && n < (size_t)cfg.Toom3 && n <= 128 && r.size() == 2 * n && !Same(a, b))
     {
         uint64_t s[8 * 64 + 8];
-        KaraDirect(a.data(), b.data(), r.data(), n, s, (size_t)Threshold);
+        KaraDirect(a.data(), b.data(), r.data(), n, s, (size_t)cfg.Kara);
         return;
     }
     // a square likewise below its Toom-3 (SqrDirect)
-    if (Same(a, b) && n >= (size_t)SqrThreshold && n < (size_t)(SqrToom3Threshold > 0 ? SqrToom3Threshold : Toom3Threshold) && n <= 128)
+    if (Same(a, b) && n >= (size_t)cfg.Sqr && n < (size_t)(cfg.SqrToom3 > 0 ? cfg.SqrToom3 : cfg.Toom3) && n <= 128)
     {
         uint64_t s[8 * 64 + 8];
-        SqrDirect(a.data(), r.data(), n, s, (size_t)SqrThreshold);
+        SqrDirect(a.data(), r.data(), n, s, (size_t)cfg.Sqr);
         return;
     }
 #endif
-    Multiply(a, b, r, Threshold, Toom3Threshold);
+    MulTop(a, b, r, Limits{ cfg.Kara, cfg.Toom3, cfg.Toom4, cfg.Toom6, cfg.Fft, cfg.Sqr, cfg.Ntt, cfg.NttBalanced, cfg.Toom8,
+                            cfg.SqrToom3, cfg.SqrToom4, cfg.SqrToom6, &cfg });
 }
 
 void Karatsuba::Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Threshold)
@@ -199,11 +206,17 @@ void Karatsuba::Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Thres
     if (r.size() != a.size() + b.size()) throw std::invalid_argument("r.size() must be a.size() + b.size()");
 
     // the NTT only with the default thresholds: explicit ones (tests, tuning) keep the levels they name
-    bool defaults = threshold == Threshold && toom3Threshold == Toom3Threshold && toom4Threshold == Toom4Threshold
-        && toom6Threshold == Toom6Threshold && toom8Threshold == Toom8Threshold && fftThreshold == FftThreshold;
-    Limits lim{ threshold, toom3Threshold, toom4Threshold, toom6Threshold, fftThreshold, threshold == Threshold ? SqrThreshold : threshold,
-                defaults ? NttThreshold : INT_MAX, defaults ? NttBalancedFrom : 0, toom8Threshold,
-                defaults ? SqrToom3Threshold : 0, defaults ? SqrToom4Threshold : 0, defaults ? SqrToom6Threshold : 0 };
+    const SettingsSnapshot& c = SettingsSnapshot::Current();
+    bool defaults = threshold == c.Kara && toom3Threshold == c.Toom3 && toom4Threshold == c.Toom4
+        && toom6Threshold == c.Toom6 && toom8Threshold == c.Toom8 && fftThreshold == c.Fft;
+    MulTop(a, b, r, Limits{ threshold, toom3Threshold, toom4Threshold, toom6Threshold, fftThreshold, threshold == c.Kara ? c.Sqr : threshold,
+                            defaults ? c.Ntt : INT_MAX, defaults ? c.NttBalanced : 0, toom8Threshold,
+                            defaults ? c.SqrToom3 : 0, defaults ? c.SqrToom4 : 0, defaults ? c.SqrToom6 : 0, &c });
+}
+
+// the outermost Multiply: its scratch
+void Karatsuba::MulTop(CSpan a, CSpan b, Span r, const Limits& lim)
+{
     // the thread's scratch for the outermost call; a call from inside one (the NTT wrap's low
     // product through MultiplyLow) its own, the outer levels' words stay where they are
     thread_local int depth = 0;
@@ -261,7 +274,8 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     // power-of-two transform filled to 5/6, from NttBalancedFrom always
     // (squares on their own thresholds: SqrNttFrom, SqrNttBalancedFrom)
     bool nttBalanced = lim.NttBalanced > 0 && 4 * la <= 5 * lb;
-    if (nttBalanced && NttWrapFrom > 0 && la + lb > (size_t)NttWrapFrom)
+    const SettingsSnapshot& cfg = lim.Settings();
+    if (nttBalanced && cfg.NttWrap > 0 && la + lb > (size_t)cfg.NttWrap)
     {
         // above a power of two m by at most a quarter (the plain transform 3·2^a, 1.5 times
         // the cyclic one): the cyclic product on m and the low k = N - m words (NttWrap);
@@ -271,18 +285,18 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
         // below 9/8 - above them the TFT wins. N1 with the Chinese remainder in passes, against
         // GMP, wrap / TFT, squares: m 4096, N = 1.16·m 0.83 / 0.91, 1.25 0.86 / 0.81; m 8192, 1.11
         // 0.99 / 1.04, 1.125 1.03 / 1.02, 1.19 1.12 / 1.10, 1.25 1.19 / 1.01; products alike, closer)
-        bool within = NttTft > 0 ? (mw < 8192 ? 16 * n <= 19 * mw : 8 * n < 9 * mw)
+        bool within = cfg.NttTft > 0 ? (mw < 8192 ? 16 * n <= 19 * mw : 8 * n < 9 * mw)
                                  : mw < 32768 ? 4 * n <= 5 * mw : 16 * n <= 19 * mw;
-        if (mw >= (size_t)NttWrapFrom && within && NttFits(mw))
+        if (mw >= (size_t)cfg.NttWrap && within && NttFits(mw))
         {
             NttWrap(a, b, r, mw);
             return;
         }
     }
-    bool sqrRule = square && nttBalanced && SqrNttFrom > 0;
-    size_t nttFrom = sqrRule ? (size_t)SqrNttFrom : (size_t)lim.Ntt, nttAlways = sqrRule ? (size_t)SqrNttBalancedFrom : (size_t)lim.NttBalanced;
+    bool sqrRule = square && nttBalanced && cfg.SqrNtt > 0;
+    size_t nttFrom = sqrRule ? (size_t)cfg.SqrNtt : (size_t)lim.Ntt, nttAlways = sqrRule ? (size_t)cfg.SqrNttBalanced : (size_t)lim.NttBalanced;
     // (the truncated transform below nttAlways: products from NttTftWorthFrom, squares from SqrNttTftFrom)
-    size_t tftFrom = sqrRule ? (SqrNttTftFrom > 0 ? (size_t)SqrNttTftFrom : SIZE_MAX) : (size_t)NttTftWorthFrom;
+    size_t tftFrom = sqrRule ? (cfg.SqrNttTft > 0 ? (size_t)cfg.SqrNttTft : SIZE_MAX) : (size_t)cfg.NttTftWorth;
     if (nttBalanced ? lb >= nttFrom && (lb >= nttAlways ? NttFits(la + lb) : NttWorthBalanced(la + lb, lb >= tftFrom))
                     : lb >= (size_t)lim.Ntt / 2 && NttWorth(la + lb, lb >= (size_t)lim.Ntt))
     {

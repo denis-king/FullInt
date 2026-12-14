@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <future>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1304,7 +1306,7 @@ void KernelVersionsCheck()
     for (const auto& s : Tuning::Settings())
     {
         if (s.Names == nullptr) continue;
-        CHECK(*s.Value == fullnumerics::KernelChoice::Auto, std::string("auto by default: ") + s.Name);
+        CHECK(s.Value() == fullnumerics::KernelChoice::Auto, std::string("auto by default: ") + s.Name);
         for (int v = s.Min; v <= s.Max; v++)
         {
             std::string name = Tuning::Format(s, v), error;
@@ -1316,11 +1318,11 @@ void KernelVersionsCheck()
                 CHECK(error.find("not available") != std::string::npos, std::string(s.Name) + " = " + name + ": " + error);
                 continue;
             }
-            CHECK(*s.Value == v, std::string(s.Name) + " = " + name);
+            CHECK(s.Value() == v, std::string(s.Name) + " = " + name);
             for (int n : { 1, 2, 3, 5, 8, 17, 40, 130 })
                 CheckPair(RandomValue(2 * n + 3), RandomValue(n));
         }
-        *s.Value = fullnumerics::KernelChoice::Auto;
+        s.SetValue(fullnumerics::KernelChoice::Auto);
     }
     std::string error;
     CHECK(!Tuning::SetText("kmul", "fast", &error) && error.find("fast") != std::string::npos, "kmul = fast: " + error);
@@ -1348,12 +1350,12 @@ void TuningCheck()
     for (const auto& s : Tuning::Settings())
     {
         int v = -1;
-        CHECK(Tuning::Get(s.Name, v) && v == *s.Value, std::string("Get ") + s.Name);
-        CHECK(*s.Value >= s.Min && *s.Value <= s.Max, std::string("default in range ") + s.Name);
-        int saved = *s.Value;
-        CHECK(!Tuning::Set(s.Name, s.Min - 1) && *s.Value == saved, std::string("Set below the range ") + s.Name);
-        CHECK(Tuning::Set(s.Name, s.Min) && *s.Value == s.Min, std::string("Set ") + s.Name);
-        *s.Value = saved;
+        CHECK(Tuning::Get(s.Name, v) && v == s.Value(), std::string("Get ") + s.Name);
+        CHECK(s.Value() >= s.Min && s.Value() <= s.Max, std::string("default in range ") + s.Name);
+        int saved = s.Value();
+        CHECK(!Tuning::Set(s.Name, s.Min - 1) && s.Value() == saved, std::string("Set below the range ") + s.Name);
+        CHECK(Tuning::Set(s.Name, s.Min) && s.Value() == s.Min, std::string("Set ") + s.Name);
+        s.SetValue(saved);
     }
     int v;
     CHECK(!Tuning::Get("nosuch", v) && !Tuning::Set("nosuch", 1), "unknown name");
@@ -1416,7 +1418,7 @@ void TuningCheck()
     // one that is there, replaces another CPU's, keeps another library's section, refuses a broken one
     {
         std::vector<int> values;
-        for (const auto& s : Tuning::Settings()) values.push_back(*s.Value);
+        for (const auto& s : Tuning::Settings()) values.push_back(s.Value());
         auto read = [&] {
             std::ifstream f(path, std::ios::binary);
             return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
@@ -1447,7 +1449,49 @@ void TuningCheck()
         CHECK(!Tuning::EnsureProfile(path, quick, &tuned, &error) && !tuned && read() == "[broken\n", "EnsureProfile, broken: refused");
         std::remove(path);
         size_t i = 0;
-        for (const auto& s : Tuning::Settings()) *s.Value = values[i++];
+        for (const auto& s : Tuning::Settings()) s.SetValue(values[i++]);
+    }
+
+    // EnsureProfileInBackground: the tuner on its own thread and its own snapshot while this one
+    // computes (checked against GMP throughout); the tuned values applied and saved at the end, a
+    // second call loads them at once
+    {
+        std::vector<int> values;
+        for (const auto& s : Tuning::Settings()) values.push_back(s.Value());
+        Tuning::TuneOptions quick;
+        quick.Quick = true;
+        quick.LargeCheck = false;
+        quick.Only = { "kara", "toom3", "bz" };
+        std::remove(path);
+        auto tuning = Tuning::EnsureProfileInBackground(path, quick);
+        int checks = 0, wrong = 0;
+        while (checks < 20 || tuning.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        {
+            FullInt a = RandomValue(1 + (int)(rng() % 400)), b = RandomValue(1 + (int)(rng() % 300));
+            if (b.IsZero()) continue;
+            Mpz ma, mb, e;
+            ToMpz(a, ma.v);
+            ToMpz(b, mb.v);
+            mpz_mul(e.v, ma.v, mb.v);
+            if (!Same(a * b, e.v)) wrong++;
+            mpz_tdiv_q(e.v, ma.v, mb.v);
+            if (!Same(a / b, e.v)) wrong++;
+            mpz_tdiv_r(e.v, ma.v, mb.v);
+            if (!Same(a % b, e.v)) wrong++;
+            checks++;
+        }
+        CHECK(wrong == 0, "products / quotients / remainders while tuning in the background");
+        CHECK(tuning.get(), "tuned in the background");
+        std::ifstream f(path, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        f.close();
+        CHECK(text.find(std::string("[") + sec + "]") != std::string::npos, "the background tuning saved the section");
+        auto again = Tuning::EnsureProfileInBackground(path, quick);
+        CHECK(again.wait_for(std::chrono::seconds(0)) == std::future_status::ready && !again.get(), "a profile: loaded at once");
+        std::printf("tuning in the background: %d checks meanwhile\n", checks);
+        std::remove(path);
+        size_t i = 0;
+        for (const auto& s : Tuning::Settings()) s.SetValue(values[i++]);
     }
 }
 

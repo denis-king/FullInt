@@ -11,6 +11,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <thread>
 #include <sstream>
 #include <vector>
 
@@ -38,6 +40,78 @@
 
 namespace fullnumerics {
 
+// ---- the settings snapshot (Settings.h) -------------------------------------------------------
+
+namespace {
+
+constexpr SettingsSnapshot MakeDefaults(CpuKind k) noexcept
+{
+    SettingsSnapshot s{};
+    s.Kara = Karatsuba::DefaultThreshold(k);
+    s.Toom3 = Karatsuba::DefaultToom3Threshold(k);
+    s.Toom4 = Karatsuba::DefaultToom4Threshold(k);
+    s.Toom6 = Karatsuba::DefaultToom6Threshold(k);
+    s.Toom8 = Karatsuba::DefaultToom8Threshold(k);
+    s.Ntt = Karatsuba::DefaultNttThreshold(k);
+    s.NttBalanced = Karatsuba::DefaultNttBalancedFrom(k);
+    s.NttTftWorth = Karatsuba::DefaultNttTftWorthFrom(k);
+    s.SqrNtt = Karatsuba::DefaultSqrNttFrom(k);
+    s.SqrNttTft = Karatsuba::DefaultSqrNttTftFrom(k);
+    s.SqrNttBalanced = Karatsuba::DefaultSqrNttBalancedFrom(k);
+    s.NttWrap = Karatsuba::DefaultNttWrapFrom(k);
+    s.NttTft = Karatsuba::DefaultNttTft(k);
+    s.NttTftBlocks = Karatsuba::DefaultNttTftBlocks(k);
+    s.Fft = Karatsuba::DefaultFftThreshold(k);
+    s.Sqr = Karatsuba::DefaultSqrThreshold(k);
+    s.MulLo = Karatsuba::DefaultMulLoThreshold(k);
+    s.SqrToom3 = Karatsuba::DefaultSqrToom3Threshold(k);
+    s.SqrToom4 = Karatsuba::DefaultSqrToom4Threshold(k);
+    s.SqrToom6 = Karatsuba::DefaultSqrToom6Threshold(k);
+    s.MulLoFull = Karatsuba::DefaultMulLoFullFrom(k);
+    s.MulHiFull = Karatsuba::DefaultMulHiFullFrom(k);
+    s.Bz = BurnikelZiegler::DefaultThreshold(k);
+    s.BzQuotient = BurnikelZiegler::DefaultQuotientFrom(k);
+    s.BzSplit = BurnikelZiegler::DefaultQuotientSplitFrom(k);
+    s.Newton = NewtonDivision::DefaultThreshold(k);
+    s.NewtonLong = NewtonDivision::DefaultLongQuotientThreshold(k);
+    s.Cyclic = NewtonDivision::DefaultCyclicFrom(k);
+    s.CyclicFull = NewtonDivision::DefaultCyclicFullFrom(k);
+    s.HighHalvesBelow = NewtonDivision::DefaultHighHalvesBelow(k);
+    s.WrapLow = NewtonDivision::DefaultWrapLowPercent(k);
+    s.Share = NewtonDivision::DefaultShareFrom(k);
+    s.LongSplit = NewtonDivision::DefaultLongSplit(k);
+    s.InverseBase = NewtonDivision::DefaultInverseBase(k);
+    s.Split = NewtonDivision::DefaultSplit(k);
+    s.Split3Below = NewtonDivision::DefaultSplit3Below(k);
+    s.Split3Above = NewtonDivision::DefaultSplit3Above(k);
+    s.SplitFrom = NewtonDivision::DefaultSplitFrom(k);
+    s.ToStr = DecimalConversion::DefaultToStringThreshold(k);
+    s.Parse = DecimalConversion::DefaultParseThreshold(k);
+    s.Prepared = DecimalConversion::DefaultPreparedFrom(k);
+    s.Fraction = DecimalConversion::DefaultFractionFrom(k);
+    return s;
+}
+
+constinit std::mutex snapshotLock;
+
+}  // namespace
+
+constinit const SettingsSnapshot SettingsSnapshot::Fallback = MakeDefaults(CpuKind{});
+
+SettingsSnapshot SettingsSnapshot::Defaults(CpuKind k) noexcept { return MakeDefaults(k); }
+
+void SettingsSnapshot::Lock() noexcept { snapshotLock.lock(); }
+void SettingsSnapshot::Unlock() noexcept { snapshotLock.unlock(); }
+
+// a new object each time: a reader holding the old one keeps it (never freed: a few hundred bytes a change)
+void SettingsSnapshot::PublishLocked(const SettingsSnapshot& s) { current.store(new SettingsSnapshot(s), std::memory_order_release); }
+
+void SettingsSnapshot::Publish(const SettingsSnapshot& s)
+{
+    std::lock_guard<std::mutex> lock(snapshotLock);
+    PublishLocked(s);
+}
+
 namespace {
 
 // the upper bound, "from this size": never reached in practice (2^24 words: 1 GiB numbers), and
@@ -46,54 +120,54 @@ constexpr int Never = 1 << 24;
 
 constexpr int KernelMax = (int)std::size(KernelChoice::Names) - 2;   // the names end with nullptr
 
-constinit const Tuning::Setting settings[] = {
+const Tuning::Setting settings[] = {   // (constant-initialized; not constinit: MSVC refuses the member pointers there)
     // the kernel versions first: the thresholds below are measured on them
     { "kmul", &KernelChoice::Mul, 0, KernelMax, "Mult, Sqr, MulLo kernels: auto, baseline, adx (BMI2 + ADX)", KernelChoice::Names },
     { "klogic", &KernelChoice::Logic, 0, KernelMax, "And / Or / Xor, Shl / Shr, Compare kernels: auto, baseline, avx2 (x64), sse2 (x86)", KernelChoice::Names },
     { "kdiv", &KernelChoice::Div, 0, KernelMax, "the long divisions' kernels: auto, baseline, recip, adx (x64: recip on mulx from 16 words), lean (ARM64)", KernelChoice::Names },
     { "ktodec", &KernelChoice::ToDec, 0, KernelMax, "ToString's kernel: auto, baseline, recip", KernelChoice::Names },
-    { "kara", &Karatsuba::Threshold, 2, Never, "Karatsuba from this many words (the shorter operand)" },
-    { "toom3", &Karatsuba::Toom3Threshold, 3, Never, "Toom-3 from this many words" },
-    { "toom4", &Karatsuba::Toom4Threshold, 4, Never, "Toom-4 from this many words" },
-    { "toom6", &Karatsuba::Toom6Threshold, 6, Never, "Toom-6 from this many words" },
-    { "toom8", &Karatsuba::Toom8Threshold, 8, Never, "Toom-8 from this many words" },
-    { "ntt", &Karatsuba::NttThreshold, 8, Never, "the NTT product from this many words" },
-    { "nttbalanced", &Karatsuba::NttBalancedFrom, 0, Never, "balanced products: the NTT from ntt only when it fills its transform, from this many words always (0: as the others)" },
-    { "ntttftworth", &Karatsuba::NttTftWorthFrom, 0, Never, "balanced products below nttbalanced: the truncated transform counts from this many words" },
-    { "sqrntt", &Karatsuba::SqrNttFrom, 0, Never, "squares (with nttbalanced): the NTT from this many words on a transform filled to 5/6 (0: as the products)" },
-    { "sqrntttft", &Karatsuba::SqrNttTftFrom, 0, Never, "squares below sqrnttbalanced: the truncated transform counts from this many words (0: never)" },
-    { "sqrnttbalanced", &Karatsuba::SqrNttBalancedFrom, 0, Never, "squares (with sqrntt): the NTT always from this many words" },
-    { "nttwrap", &Karatsuba::NttWrapFrom, 0, Never, "a balanced product just above a power of two m (from this many words of product): the cyclic product on m and the low part (0: off)" },
-    { "ntttft", &Karatsuba::NttTft, 0, Never, "the truncated transform from this many digits of product (0: off)" },
-    { "ntttftblocks", &Karatsuba::NttTftBlocks, 8, 16, "the truncated transform's blocks: 8 (eighths) or 16 (sixteenths)" },
-    { "fft", &Karatsuba::FftThreshold, 8, Never, "the FFT product from this many words" },
-    { "sqr", &Karatsuba::SqrThreshold, 4, Never, "a Karatsuba square level from this many words (below: the square kernel)" },
-    { "mullo", &Karatsuba::MulLoThreshold, 4, Never, "the short (low half) product splits from this many words" },
-    { "sqrtoom3", &Karatsuba::SqrToom3Threshold, 0, Never, "squares' own Toom-3 from this many words (0: as the products)" },
-    { "sqrtoom4", &Karatsuba::SqrToom4Threshold, 0, Never, "squares' own Toom-4 from this many words (0: as the products)" },
-    { "sqrtoom6", &Karatsuba::SqrToom6Threshold, 0, Never, "squares' own Toom-6 from this many words (0: as the products)" },
-    { "mullofull", &Karatsuba::MulLoFullFrom, 0, Never, "MultiplyLow by the full product from this many words (0: never)" },
-    { "mulhifull", &Karatsuba::MulHiFullFrom, 0, Never, "MultiplyHigh by the full product from this many words (0: never)" },
-    { "bz", &BurnikelZiegler::Threshold, 2, Never, "Burnikel-Ziegler blocks below this many words go to the kernel division" },
-    { "bzquotient", &BurnikelZiegler::QuotientFrom, 4, Never, "a / b by the Burnikel-Ziegler quotient from this many divisor words" },
-    { "bzsplit", &BurnikelZiegler::QuotientSplitFrom, 2, Never, "the Burnikel-Ziegler quotient splits from this many quotient words" },
-    { "newton", &NewtonDivision::Threshold, 8, Never, "Newton division from this many words of divisor and quotient" },
-    { "newtonlong", &NewtonDivision::LongQuotientThreshold, 8, Never, "Newton division from this many divisor words for a long quotient" },
-    { "cyclic", &NewtonDivision::CyclicFrom, 8, Never, "products modulo b^m - 1 through the cyclic transforms from this many words" },
-    { "cyclicfull", &NewtonDivision::CyclicFullFrom, 0, Never, "Newton: the reciprocal's D·Ih cyclic below cyclic, from this many words, where it fills the transform to 7/8 (0: never)" },
-    { "highhalvesbelow", &NewtonDivision::HighHalvesBelow, 0, Never, "Newton (ARM64): a block's quotient estimate and the reciprocal's Ih·e by MultiplyHigh below this many words (0: never)" },
-    { "wraplow", &NewtonDivision::WrapLowPercent, 0, 50, "Newton: a block's product on a cyclic length below n when the low part is at most this percent of n (0: never)" },
-    { "share", &NewtonDivision::ShareFrom, 0, Never, "Newton: from this many full quotient blocks the shared factors' transforms made once (0: never)" },
-    { "longsplit", &NewtonDivision::LongSplit, 1, 4, "Newton: a long quotient's blocks of n / longsplit words" },
-    { "inversebase", &NewtonDivision::InverseBase, 2, Never, "Newton reciprocals of at most this many words are one division" },
-    { "split", &NewtonDivision::Split, 0, 3, "Newton quotient blocks per divisor length (0: automatic)" },
-    { "split3below", &NewtonDivision::Split3Below, 0, Never, "the automatic split: three blocks below this many divisor words (0: never)" },
-    { "split3above", &NewtonDivision::Split3Above, 0, Never, "the automatic split: three blocks where the divisor is above a power of two by at most this percent of it (0: never)" },
-    { "splitfrom", &NewtonDivision::SplitFrom, 0, Never, "the automatic split halves the blocks from this many divisor words" },
-    { "tostring", &DecimalConversion::ToStringThreshold, 2, Never, "ToString: below this many words the kernel" },
-    { "parse", &DecimalConversion::ParseThreshold, 20, Never, "Parse: below this many digits the kernel" },
-    { "prepared", &DecimalConversion::PreparedFrom, 2, Never, "ToString divides by prepared reciprocals of the powers from this many words" },
-    { "fraction", &DecimalConversion::FractionFrom, 1, Never, "ToString leaves by the fraction method from this many words" },
+    { "kara", nullptr, 2, Never, "Karatsuba from this many words (the shorter operand)", nullptr, &SettingsSnapshot::Kara },
+    { "toom3", nullptr, 3, Never, "Toom-3 from this many words", nullptr, &SettingsSnapshot::Toom3 },
+    { "toom4", nullptr, 4, Never, "Toom-4 from this many words", nullptr, &SettingsSnapshot::Toom4 },
+    { "toom6", nullptr, 6, Never, "Toom-6 from this many words", nullptr, &SettingsSnapshot::Toom6 },
+    { "toom8", nullptr, 8, Never, "Toom-8 from this many words", nullptr, &SettingsSnapshot::Toom8 },
+    { "ntt", nullptr, 8, Never, "the NTT product from this many words", nullptr, &SettingsSnapshot::Ntt },
+    { "nttbalanced", nullptr, 0, Never, "balanced products: the NTT from ntt only when it fills its transform, from this many words always (0: as the others)", nullptr, &SettingsSnapshot::NttBalanced },
+    { "ntttftworth", nullptr, 0, Never, "balanced products below nttbalanced: the truncated transform counts from this many words", nullptr, &SettingsSnapshot::NttTftWorth },
+    { "sqrntt", nullptr, 0, Never, "squares (with nttbalanced): the NTT from this many words on a transform filled to 5/6 (0: as the products)", nullptr, &SettingsSnapshot::SqrNtt },
+    { "sqrntttft", nullptr, 0, Never, "squares below sqrnttbalanced: the truncated transform counts from this many words (0: never)", nullptr, &SettingsSnapshot::SqrNttTft },
+    { "sqrnttbalanced", nullptr, 0, Never, "squares (with sqrntt): the NTT always from this many words", nullptr, &SettingsSnapshot::SqrNttBalanced },
+    { "nttwrap", nullptr, 0, Never, "a balanced product just above a power of two m (from this many words of product): the cyclic product on m and the low part (0: off)", nullptr, &SettingsSnapshot::NttWrap },
+    { "ntttft", nullptr, 0, Never, "the truncated transform from this many digits of product (0: off)", nullptr, &SettingsSnapshot::NttTft },
+    { "ntttftblocks", nullptr, 8, 16, "the truncated transform's blocks: 8 (eighths) or 16 (sixteenths)", nullptr, &SettingsSnapshot::NttTftBlocks },
+    { "fft", nullptr, 8, Never, "the FFT product from this many words", nullptr, &SettingsSnapshot::Fft },
+    { "sqr", nullptr, 4, Never, "a Karatsuba square level from this many words (below: the square kernel)", nullptr, &SettingsSnapshot::Sqr },
+    { "mullo", nullptr, 4, Never, "the short (low half) product splits from this many words", nullptr, &SettingsSnapshot::MulLo },
+    { "sqrtoom3", nullptr, 0, Never, "squares' own Toom-3 from this many words (0: as the products)", nullptr, &SettingsSnapshot::SqrToom3 },
+    { "sqrtoom4", nullptr, 0, Never, "squares' own Toom-4 from this many words (0: as the products)", nullptr, &SettingsSnapshot::SqrToom4 },
+    { "sqrtoom6", nullptr, 0, Never, "squares' own Toom-6 from this many words (0: as the products)", nullptr, &SettingsSnapshot::SqrToom6 },
+    { "mullofull", nullptr, 0, Never, "MultiplyLow by the full product from this many words (0: never)", nullptr, &SettingsSnapshot::MulLoFull },
+    { "mulhifull", nullptr, 0, Never, "MultiplyHigh by the full product from this many words (0: never)", nullptr, &SettingsSnapshot::MulHiFull },
+    { "bz", nullptr, 2, Never, "Burnikel-Ziegler blocks below this many words go to the kernel division", nullptr, &SettingsSnapshot::Bz },
+    { "bzquotient", nullptr, 4, Never, "a / b by the Burnikel-Ziegler quotient from this many divisor words", nullptr, &SettingsSnapshot::BzQuotient },
+    { "bzsplit", nullptr, 2, Never, "the Burnikel-Ziegler quotient splits from this many quotient words", nullptr, &SettingsSnapshot::BzSplit },
+    { "newton", nullptr, 8, Never, "Newton division from this many words of divisor and quotient", nullptr, &SettingsSnapshot::Newton },
+    { "newtonlong", nullptr, 8, Never, "Newton division from this many divisor words for a long quotient", nullptr, &SettingsSnapshot::NewtonLong },
+    { "cyclic", nullptr, 8, Never, "products modulo b^m - 1 through the cyclic transforms from this many words", nullptr, &SettingsSnapshot::Cyclic },
+    { "cyclicfull", nullptr, 0, Never, "Newton: the reciprocal's D·Ih cyclic below cyclic, from this many words, where it fills the transform to 7/8 (0: never)", nullptr, &SettingsSnapshot::CyclicFull },
+    { "highhalvesbelow", nullptr, 0, Never, "Newton (ARM64): a block's quotient estimate and the reciprocal's Ih·e by MultiplyHigh below this many words (0: never)", nullptr, &SettingsSnapshot::HighHalvesBelow },
+    { "wraplow", nullptr, 0, 50, "Newton: a block's product on a cyclic length below n when the low part is at most this percent of n (0: never)", nullptr, &SettingsSnapshot::WrapLow },
+    { "share", nullptr, 0, Never, "Newton: from this many full quotient blocks the shared factors' transforms made once (0: never)", nullptr, &SettingsSnapshot::Share },
+    { "longsplit", nullptr, 1, 4, "Newton: a long quotient's blocks of n / longsplit words", nullptr, &SettingsSnapshot::LongSplit },
+    { "inversebase", nullptr, 2, Never, "Newton reciprocals of at most this many words are one division", nullptr, &SettingsSnapshot::InverseBase },
+    { "split", nullptr, 0, 3, "Newton quotient blocks per divisor length (0: automatic)", nullptr, &SettingsSnapshot::Split },
+    { "split3below", nullptr, 0, Never, "the automatic split: three blocks below this many divisor words (0: never)", nullptr, &SettingsSnapshot::Split3Below },
+    { "split3above", nullptr, 0, Never, "the automatic split: three blocks where the divisor is above a power of two by at most this percent of it (0: never)", nullptr, &SettingsSnapshot::Split3Above },
+    { "splitfrom", nullptr, 0, Never, "the automatic split halves the blocks from this many divisor words", nullptr, &SettingsSnapshot::SplitFrom },
+    { "tostring", nullptr, 2, Never, "ToString: below this many words the kernel", nullptr, &SettingsSnapshot::ToStr },
+    { "parse", nullptr, 20, Never, "Parse: below this many digits the kernel", nullptr, &SettingsSnapshot::Parse },
+    { "prepared", nullptr, 2, Never, "ToString divides by prepared reciprocals of the powers from this many words", nullptr, &SettingsSnapshot::Prepared },
+    { "fraction", nullptr, 1, Never, "ToString leaves by the fraction method from this many words", nullptr, &SettingsSnapshot::Fraction },
 };
 
 const Tuning::Setting* Find(std::string_view name)
@@ -110,7 +184,7 @@ std::string Check(const Tuning::Setting& s, int v)
         return "out of range " + Tuning::Format(s, s.Min) + ".." + Tuning::Format(s, s.Max);
     if (s.Names == nullptr || v == KernelChoice::Auto) return "";
     int options[4];
-    int n = KernelChoice::Options(s.Value, options);
+    int n = KernelChoice::Options(s.Group, options);
     if (n == 0) return "";   // no versions here (the setting changes nothing)
     std::string here;
     for (int i = 0; i < n; i++)
@@ -271,7 +345,7 @@ bool SameCpu(const std::string& profileCpu, std::string* error)
 std::string SectionText()
 {
     std::string s = std::string("[") + Tuning::Section() + "]\n";
-    for (const auto& st : settings) s += std::string(st.Name) + " = " + Tuning::Format(st, *st.Value) + "\n";
+    for (const auto& st : settings) s += std::string(st.Name) + " = " + Tuning::Format(st, st.Value()) + "\n";
     return s;
 }
 
@@ -336,6 +410,7 @@ bool ApplyFamilyValues()
 
 constinit std::string environmentError;
 constinit bool environmentTuned = false;
+std::shared_future<bool> environmentTuning;
 
 // FULLINT_PROFILE at start-up. Defined after the headers above: their inline thresholds (some
 // with dynamic initializers, Cpu::ArmNarrow()) are defined before this variable in this
@@ -345,18 +420,22 @@ constinit bool environmentTuned = false;
 // the kernels' tables (function statics / built on demand); TuningRun.cpp has no dynamic globals.
 bool ApplyEnvironmentProfile()
 {
-    ApplyFamilyValues();   // first: the profile wins over them
+    // this CPU's defaults replace the conservative ones the library ran on until now
+    SettingsSnapshot::Publish(SettingsSnapshot::Defaults(CpuKind::Detect()));
+    ApplyFamilyValues();   // then the family's: the profile wins over them
 #pragma warning(suppress : 4996)   // getenv: once
     const char* value = std::getenv("FULLINT_PROFILE");
     if (value == nullptr || *value == '\0') return false;
     std::string_view v = value;
     std::string error;
-    if (v == "auto" || v.starts_with("auto:"))
+    const bool background = v == "background" || v.starts_with("background:");
+    if (background || v == "auto" || v.starts_with("auto:"))
     {
-        std::string path = v.size() > 5 ? std::string(v.substr(5)) : Tuning::DefaultProfilePath();
+        const std::string mode = background ? "background" : "auto";
+        std::string path = v.size() > mode.size() + 1 ? std::string(v.substr(mode.size() + 1)) : Tuning::DefaultProfilePath();
         if (path.empty())
         {
-            environmentError = "auto: no place for the profile (no LOCALAPPDATA / HOME): give auto:<path>";
+            environmentError = mode + ": no place for the profile (no LOCALAPPDATA / HOME): give " + mode + ":<path>";
             return false;
         }
         std::error_code ec;
@@ -364,6 +443,15 @@ bool ApplyEnvironmentProfile()
         if (!dir.empty()) std::filesystem::create_directories(dir, ec);   // (a failure shows as the save's)
         Tuning::TuneOptions options;
         options.LargeCheck = false;   // the before / after report: nobody reads it here
+        if (background)
+        {
+            // (the failure's line; the progress lines go nowhere)
+            options.Log = [path](const std::string& line) {
+                if (line.starts_with("tuning in the background failed") || line.starts_with(path)) environmentError = line;
+            };
+            environmentTuning = Tuning::EnsureProfileInBackground(path, options).share();
+            return true;
+        }
         if (Tuning::EnsureProfile(path, options, &environmentTuned, &error)) return true;
         environmentError = path + ": " + error;
         return false;
@@ -383,7 +471,7 @@ bool Tuning::Set(std::string_view name, int value)
 {
     const Setting* s = Find(name);
     if (s == nullptr || !Check(*s, value).empty()) return false;
-    *s->Value = value;
+    s->SetValue(value);
     return true;
 }
 
@@ -395,7 +483,7 @@ bool Tuning::SetText(std::string_view name, std::string_view value, std::string*
     if (!ParseValue(*s, Trim(value), v)) return Fail(error, std::string(name) + ": not a number or a version's name: '" + std::string(value) + "'");
     std::string why = Check(*s, v);
     if (!why.empty()) return Fail(error, std::string(name) + " = " + std::string(value) + ": " + why);
-    *s->Value = v;
+    s->SetValue(v);
     return true;
 }
 
@@ -409,7 +497,7 @@ bool Tuning::Get(std::string_view name, int& value)
 {
     const Setting* s = Find(name);
     if (s == nullptr) return false;
-    value = *s->Value;
+    value = s->Value();
     return true;
 }
 
@@ -487,10 +575,10 @@ struct PinnedThread
 #if defined(_WIN32)
     DWORD_PTR oldMask = 0;
     int oldPriority = THREAD_PRIORITY_NORMAL;
-    explicit PinnedThread(int core)
+    explicit PinnedThread(int core, bool highPriority = true)
     {
         oldPriority = GetThreadPriority(GetCurrentThread());
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        if (highPriority) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         if (core >= 0 && core < 64) oldMask = SetThreadAffinityMask(GetCurrentThread(), DWORD_PTR(1) << core);
     }
     ~PinnedThread()
@@ -501,7 +589,7 @@ struct PinnedThread
 #elif defined(__linux__)
     cpu_set_t old;
     bool pinned = false;
-    explicit PinnedThread(int core)   // (the priority: raising it needs privileges - left as it is)
+    explicit PinnedThread(int core, bool = true)   // (the priority: raising it needs privileges - left as it is)
     {
         if (core < 0 || core >= CPU_SETSIZE || sched_getaffinity(0, sizeof old, &old) != 0) return;
         cpu_set_t one;
@@ -514,7 +602,7 @@ struct PinnedThread
         if (pinned) sched_setaffinity(0, sizeof old, &old);
     }
 #else
-    explicit PinnedThread(int) {}
+    explicit PinnedThread(int, bool = true) {}
 #endif
 };
 
@@ -525,48 +613,146 @@ bool Tuning::EnsureProfile(const std::string& path, bool* tuned, std::string* er
     return EnsureProfile(path, TuneOptions(), tuned, error);
 }
 
-bool Tuning::EnsureProfile(const std::string& path, const TuneOptions& options, bool* tuned, std::string* error)
+// the profile at path loaded when it is this CPU's with this build's section (1); otherwise 0 -
+// replace: it is another CPU's (to be written anew) - or -1: unreadable or broken (error)
+int Tuning::LoadIfThisCpu(const std::string& path, bool& replace, std::string* error)
 {
-    if (tuned) *tuned = false;
+    replace = false;
     std::string old;
-    bool exists = false;
     {
         std::ifstream f(path, std::ios::binary);
-        if (f)
-        {
-            std::stringstream ss;
-            ss << f.rdbuf();
-            old = ss.str();
-            exists = true;
-        }
+        if (!f) return 0;
+        std::stringstream ss;
+        ss << f.rdbuf();
+        old = ss.str();
     }
-    bool replace = false;   // a profile of another CPU: written anew
-    if (exists && !old.empty())
+    if (old.empty()) return 0;
+    Parsed p;
+    std::string why;
+    if (!Parse(old, p, &why)) return Fail(error, path + ": " + why), -1;
+    if (!SameCpu(p.cpu, nullptr))
     {
-        Parsed p;
-        std::string why;
-        if (!Parse(old, p, &why)) return Fail(error, path + ": " + why);
-        if (SameCpu(p.cpu, nullptr))
+        replace = true;
+        return 0;
+    }
+    for (const auto& section : p.sections)
+        if (section.first == Section())
         {
-            for (const auto& section : p.sections)
-                if (section.first == Section())
-                {
-                    if (LoadText(old, &why)) return true;
-                    return Fail(error, path + ": " + why);
-                }
+            if (LoadText(old, &why)) return 1;
+            return Fail(error, path + ": " + why), -1;
         }
-        else replace = true;
-    }
-    {
-        PinnedThread pin(StrongCore());
-        if (!Tune(options, error)) return false;
-    }
-    if (tuned) *tuned = true;
+    return 0;
+}
+
+// the tuned values into the profile at path: another CPU's replaced, otherwise the own section
+bool Tuning::SaveTuned(const std::string& path, bool replace, std::string* error)
+{
     if (!replace) return Save(path, error);
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     if (f) f << ToText();
     if (!f) return Fail(error, path + ": cannot write the file");
     return true;
+}
+
+bool Tuning::EnsureProfile(const std::string& path, const TuneOptions& options, bool* tuned, std::string* error)
+{
+    if (tuned) *tuned = false;
+    bool replace = false;
+    int loaded = LoadIfThisCpu(path, replace, error);
+    if (loaded != 0) return loaded > 0;
+    {
+        PinnedThread pin(StrongCore());
+        if (!Tune(options, error)) return false;
+    }
+    if (tuned) *tuned = true;
+    return SaveTuned(path, replace, error);
+}
+
+namespace {
+
+std::atomic<bool> stopRequested{ false };
+constinit std::mutex backgroundLock;
+std::vector<std::thread>* backgroundThreads = nullptr;   // never freed: joined at exit
+
+// at exit (registered with the first background tuning, after the library's statics: run before
+// their destructors): the tunings stop at their next batch and are waited for
+void StopBackgroundAtExit()
+{
+    stopRequested = true;
+    std::lock_guard<std::mutex> guard(backgroundLock);
+    for (auto& t : *backgroundThreads)
+        if (t.joinable()) t.join();
+}
+
+}  // namespace
+
+bool Tuning::StopRequested() noexcept { return stopRequested.load(std::memory_order_relaxed); }
+
+std::future<bool> Tuning::TuneInBackground() { return TuneInBackground(TuneOptions()); }
+
+std::future<bool> Tuning::TuneInBackground(const TuneOptions& options, const std::string& savePath)
+{
+    auto done = std::make_shared<std::promise<bool>>();
+    std::future<bool> result = done->get_future();
+    std::lock_guard<std::mutex> guard(backgroundLock);
+    if (!backgroundThreads)
+    {
+        backgroundThreads = new std::vector<std::thread>();
+        std::atexit(StopBackgroundAtExit);
+    }
+    backgroundThreads->emplace_back([options, savePath, done] {
+        bool ok = false;
+        std::string error;
+        try
+        {
+            {
+                PinnedThread pin(StrongCore(), false);
+                ok = TuneOn(options, true, &error);
+            }
+            if (ok && !savePath.empty()) ok = Save(savePath, &error);
+        }
+        catch (const std::exception& e)
+        {
+            error = e.what();
+        }
+        if (!ok && options.Log) options.Log("tuning in the background failed: " + error);
+        done->set_value(ok);
+    });
+    return result;
+}
+
+std::future<bool> Tuning::EnsureProfileInBackground(const std::string& path) { return EnsureProfileInBackground(path, TuneOptions()); }
+
+std::future<bool> Tuning::EnsureProfileInBackground(const std::string& path, const TuneOptions& options)
+{
+    bool replace = false;
+    std::string error;
+    int loaded = LoadIfThisCpu(path, replace, &error);
+    if (loaded != 0)
+    {
+        if (loaded < 0 && options.Log) options.Log(error);
+        std::promise<bool> none;
+        none.set_value(false);
+        return none.get_future();
+    }
+    if (!replace) return TuneInBackground(options, path);
+    // another CPU's profile: written anew after the tuning
+    TuneOptions o = options;
+    auto wrapped = std::make_shared<std::promise<bool>>();
+    std::future<bool> result = wrapped->get_future();
+    auto inner = std::make_shared<std::shared_future<bool>>(TuneInBackground(o).share());
+    std::lock_guard<std::mutex> guard(backgroundLock);
+    backgroundThreads->emplace_back([inner, wrapped, path, log = options.Log] {
+        bool ok = inner->get();
+        std::string why;
+        if (ok && !SaveTuned(path, true, &why))
+        {
+            ok = false;
+            if (log) log(why);
+        }
+        wrapped->set_value(ok);
+    });
+    return result;
 }
 
 const std::string& Tuning::CpuId()
@@ -618,7 +804,7 @@ bool Tuning::LoadText(std::string_view text, std::string* error)
             apply.push_back({ s, v });
         }
     }
-    for (auto [s, v] : apply) *s->Value = v;
+    for (auto [s, v] : apply) s->SetValue(v);
     return true;
 }
 
@@ -705,6 +891,11 @@ const std::string& Tuning::EnvironmentError()
 {
     (void)environmentApplied;
     return environmentError;
+}
+
+std::shared_future<bool> Tuning::EnvironmentTuning()
+{
+    return environmentTuning;
 }
 
 bool Tuning::EnvironmentTuned()

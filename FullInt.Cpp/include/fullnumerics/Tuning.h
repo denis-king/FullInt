@@ -32,6 +32,7 @@
 #pragma once
 
 #include <functional>
+#include <future>
 #include <span>
 #include <string>
 #include <string_view>
@@ -44,10 +45,20 @@ struct Tuning
     struct Setting
     {
         const char* Name;      // as in the profile and fullint_bench_api --set
-        int* Value;
+        int* Group;            // a kernel version: its group (KernelChoice::Mul, ...); nullptr: a threshold
         int Min, Max;          // the accepted range
         const char* About;
         const char* const* Names = nullptr;   // a kernel version's names by value (KernelChoice); nullptr: a threshold
+        int SettingsSnapshot::*Field = nullptr;   // a threshold: its field in a snapshot
+
+        int Value() const noexcept { return Field ? SettingsSnapshot::Current().*Field : *Group; }
+        int In(const SettingsSnapshot& s) const noexcept { return Field ? s.*Field : *Group; }
+        // no check (the tools, the tests; Tuning::Set checks): a threshold publishes a new snapshot
+        void SetValue(int v) const
+        {
+            if (Field) SettingsSnapshot::Set([&](SettingsSnapshot& s) { s.*Field = v; });
+            else *Group = v;
+        }
     };
 
     // every setting of this build, in the profile's order (the kernel versions first)
@@ -138,6 +149,35 @@ struct Tuning
     // the same with the tuner's defaults (a default argument {} is refused by GCC / Clang here:
     // TuneOptions is not complete inside Tuning)
     static bool EnsureProfile(const std::string& path, bool* tuned = nullptr, std::string* error = nullptr);
+
+    // Tuning in the background, while the application goes on computing: the tuner times its
+    // operations on its own copy of the settings, so the other threads never see a value being
+    // tried, and when it is done the tuned thresholds replace the current ones at once - an
+    // operation already running finishes on the old settings, the next starts on the new. A thread
+    // of its own, pinned to StrongCore at normal priority (the application's work on that core
+    // makes the timings noisier than Tune's). The kernel versions are left as they are (they switch
+    // the dispatch of every thread: only Tune tries them). About a minute (Quick: about 15 s). With
+    // savePath, the profile is saved there afterwards. Returns at once; the future: whether the
+    // tuned values were applied (and saved) - false on a failure (options.Log gets the reason), the
+    // settings then unchanged. At exit a running tuning stops (and is waited for).
+    static std::future<bool> TuneInBackground(const TuneOptions& options, const std::string& savePath = std::string());
+    static std::future<bool> TuneInBackground();
+    // First-run tuning in the background: a profile of this CPU with this build's section at path
+    // is loaded at once (the future: false, nothing tuned); otherwise the defaults stay in force
+    // while TuneInBackground tunes, applies and saves there (a profile of another CPU replaced,
+    // another library's section of this CPU kept). The future: whether it tuned.
+    static std::future<bool> EnsureProfileInBackground(const std::string& path, const TuneOptions& options);
+    static std::future<bool> EnsureProfileInBackground(const std::string& path);
+    // FULLINT_PROFILE=background[:path]: that tuning (not valid() in the other modes)
+    static std::shared_future<bool> EnvironmentTuning();
+    // set at exit while a tuning runs in the background: it stops at its next batch
+    static bool StopRequested() noexcept;
+
+private:
+    static bool TuneOn(const TuneOptions& options, bool background, std::string* error);
+    static bool TuneBody(const TuneOptions& options, bool background, std::string* error);
+    static int LoadIfThisCpu(const std::string& path, bool& replace, std::string* error);
+    static bool SaveTuned(const std::string& path, bool replace, std::string* error);
 };
 
 }  // namespace fullnumerics

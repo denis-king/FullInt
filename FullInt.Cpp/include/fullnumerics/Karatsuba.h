@@ -5,6 +5,7 @@
 #pragma once
 
 #include <fullnumerics/FullIntCore.h>
+#include <fullnumerics/Settings.h>
 
 #include <vector>
 
@@ -19,11 +20,14 @@ struct Karatsuba
     // AArch64 (Cortex-X1, the portable butterflies, Toom at the ARM thresholds): 1.34 at 8192
     // words, 1.07 at 16384, 0.88 at 32768, 0.84 at 65536, 0.71 at 131072.
 #if FULLINT_ARM64
-    static inline int FftThreshold = 32768;
+    static constexpr int DefaultFftThreshold([[maybe_unused]] CpuKind k) noexcept { return 32768; }
+    static constexpr SnapshotField<&SettingsSnapshot::Fft> FftThreshold{};
 #elif FULLINT_WORD64
-    static inline int FftThreshold = 8192;
+    static constexpr int DefaultFftThreshold([[maybe_unused]] CpuKind k) noexcept { return 8192; }
+    static constexpr SnapshotField<&SettingsSnapshot::Fft> FftThreshold{};
 #else
-    static inline int FftThreshold = 131072;
+    static constexpr int DefaultFftThreshold([[maybe_unused]] CpuKind k) noexcept { return 131072; }
+    static constexpr SnapshotField<&SettingsSnapshot::Fft> FftThreshold{};
 #endif
 
     // the FFT parameter choice: a butterfly with the native kernels ~[0] + [1]·n ns (n words).
@@ -76,29 +80,43 @@ struct Karatsuba
     // -> 0.86, 3648 1.07 -> 0.84, 4352 1.02 -> 0.87; squares 2176 1.11 -> 0.83, 3648 1.22 ->
     // 0.95, 4352 1.13 -> 0.95.
 #if FULLINT_ARM64
-    static inline int NttThreshold = Cpu::ArmNarrow() ? 896 : 1536;
-    static inline int NttBalancedFrom = 2560;
-    static inline int SqrNttFrom = Cpu::ArmNarrow() ? 896 : 1536;
-    static inline int SqrNttBalancedFrom = 2816;
-    static inline int NttWrapFrom = 4096;
+    static constexpr int DefaultNttThreshold(CpuKind k) noexcept { return k.Narrow ? 896 : 1536; }
+    static constexpr SnapshotField<&SettingsSnapshot::Ntt> NttThreshold{};
+    static constexpr int DefaultNttBalancedFrom([[maybe_unused]] CpuKind k) noexcept { return 2560; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttBalanced> NttBalancedFrom{};
+    static constexpr int DefaultSqrNttFrom(CpuKind k) noexcept { return k.Narrow ? 896 : 1536; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrNtt> SqrNttFrom{};
+    static constexpr int DefaultSqrNttBalancedFrom([[maybe_unused]] CpuKind k) noexcept { return 2816; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrNttBalanced> SqrNttBalancedFrom{};
+    static constexpr int DefaultNttWrapFrom([[maybe_unused]] CpuKind k) noexcept { return 4096; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttWrap> NttWrapFrom{};
 #elif FULLINT_WORD64
-    static inline int NttThreshold = 896;   // (and from 448 when filled: 512, 768 words)
-    static inline int NttBalancedFrom = 0;
+    static constexpr int DefaultNttThreshold([[maybe_unused]] CpuKind k) noexcept { return 896; }   // (and from 448 when filled: 512, 768 words)
+    static constexpr SnapshotField<&SettingsSnapshot::Ntt> NttThreshold{};
+    static constexpr int DefaultNttBalancedFrom([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttBalanced> NttBalancedFrom{};
 #elif FULLINT_ARM32
     // ARMv7 (Neoverse-N1 in AArch32). NEON (arm32/NttNeon.s): from 1024 words - 1024 0.55 of GMP's
     // time (Toom-6: 0.88), 4096 0.51 (the portable NTT: 1.52); from 512 256 words lost (0.98 /
     // 0.84). Without NEON (the portable C++ NTT): from 4096 - 128 words 22.4 us without it, 90 us
     // with it from 128; 1024 words 524 / 818 us (from 2048); 4096 3.74 / 3.69 ms
-    static inline int NttThreshold = Cpu::Has(Cpu::Neon) ? 1024 : 4096;
-    static inline int NttBalancedFrom = 0;
+    static constexpr int DefaultNttThreshold(CpuKind k) noexcept { return k.Neon ? 1024 : 4096; }
+    static constexpr SnapshotField<&SettingsSnapshot::Ntt> NttThreshold{};
+    static constexpr int DefaultNttBalancedFrom([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttBalanced> NttBalancedFrom{};
 #else
-    static inline int NttThreshold = 256;
-    static inline int NttBalancedFrom = 0;
+    static constexpr int DefaultNttThreshold([[maybe_unused]] CpuKind k) noexcept { return 256; }
+    static constexpr SnapshotField<&SettingsSnapshot::Ntt> NttThreshold{};
+    static constexpr int DefaultNttBalancedFrom([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttBalanced> NttBalancedFrom{};
 #endif
 #if !FULLINT_ARM64
-    static inline int SqrNttFrom = 0;
-    static inline int SqrNttBalancedFrom = 0;
-    static inline int NttWrapFrom = 0;
+    static constexpr int DefaultSqrNttFrom([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrNtt> SqrNttFrom{};
+    static constexpr int DefaultSqrNttBalancedFrom([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrNttBalanced> SqrNttBalancedFrom{};
+    static constexpr int DefaultNttWrapFrom([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttWrap> NttWrapFrom{};
 #endif
     // The truncated transform (NttMultiply; ARM): from this many digits of product (0: off), the
     // product on j eighths (NttTftBlocks 16: sixteenths) of a power-of-two transform where that
@@ -114,11 +132,15 @@ struct Karatsuba
     // (13760 digits on 14/16 of 2^14) 1.01 -> 0.92. With the balanced rule there too (below):
     // from the start, NttTftWorthFrom decides.
 #if FULLINT_ARM64
-    static inline int NttTft = 1;
-    static inline int NttTftBlocks = 16;
+    static constexpr int DefaultNttTft([[maybe_unused]] CpuKind k) noexcept { return 1; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttTft> NttTft{};
+    static constexpr int DefaultNttTftBlocks([[maybe_unused]] CpuKind k) noexcept { return 16; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttTftBlocks> NttTftBlocks{};
 #else
-    static inline int NttTft = 0;
-    static inline int NttTftBlocks = 8;
+    static constexpr int DefaultNttTft([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttTft> NttTft{};
+    static constexpr int DefaultNttTftBlocks([[maybe_unused]] CpuKind k) noexcept { return 8; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttTftBlocks> NttTftBlocks{};
 #endif
     static inline int NttTftForce = 0;
     // A balanced product below NttBalancedFrom takes the truncated transform against the Toom
@@ -128,11 +150,15 @@ struct Karatsuba
     // 0.87, 2688 0.82. Then (2026-12-09, the NTT a third cheaper) N1 from 1024 both; wide cores
     // (Cortex-X1) from 1792 (1088-1296 words 1.2-1.4 of GMP with it; 1824 1.09 -> 1.00).
 #if FULLINT_ARM64
-    static inline int NttTftWorthFrom = Cpu::ArmNarrow() ? 1024 : 1792;
-    static inline int SqrNttTftFrom = Cpu::ArmNarrow() ? 1024 : 1792;
+    static constexpr int DefaultNttTftWorthFrom(CpuKind k) noexcept { return k.Narrow ? 1024 : 1792; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttTftWorth> NttTftWorthFrom{};
+    static constexpr int DefaultSqrNttTftFrom(CpuKind k) noexcept { return k.Narrow ? 1024 : 1792; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrNttTft> SqrNttTftFrom{};
 #else
-    static inline int NttTftWorthFrom = 1280;
-    static inline int SqrNttTftFrom = 1344;
+    static constexpr int DefaultNttTftWorthFrom([[maybe_unused]] CpuKind k) noexcept { return 1280; }
+    static constexpr SnapshotField<&SettingsSnapshot::NttTftWorth> NttTftWorthFrom{};
+    static constexpr int DefaultSqrNttTftFrom([[maybe_unused]] CpuKind k) noexcept { return 1344; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrNttTft> SqrNttTftFrom{};
 #endif
     // the NTT product alone (tests): false, r untouched, without the kernels or too long
     static bool NttMultiply(CSpan a, CSpan b, Span r);
@@ -199,10 +225,14 @@ struct Karatsuba
     // 0.96 -> 0.92; squares 304-512 1.05-1.10 -> 1.00-1.06; a / b 2N / N 656-944 1.03-1.09 ->
     // 1.02-1.05; elsewhere within noise. Toom-6 from 384 / 416 left 304-368 at 1.03-1.08; Toom-3
     // from 128 lost 8% at 128, Toom-4 from 192 within noise, Karatsuba from 16 / 28 / 32 lost.
-    static inline int Threshold = Cpu::ArmNarrow() ? 12 : 20;
-    static inline int Toom3Threshold = Cpu::ArmNarrow() ? 68 : 192;
-    static inline int Toom4Threshold = Cpu::ArmNarrow() ? 96 : 256;
-    static inline int Toom6Threshold = Cpu::ArmNarrow() ? 144 : 288;
+    static constexpr int DefaultThreshold(CpuKind k) noexcept { return k.Narrow ? 12 : 20; }
+    static constexpr SnapshotField<&SettingsSnapshot::Kara> Threshold{};
+    static constexpr int DefaultToom3Threshold(CpuKind k) noexcept { return k.Narrow ? 68 : 192; }
+    static constexpr SnapshotField<&SettingsSnapshot::Toom3> Toom3Threshold{};
+    static constexpr int DefaultToom4Threshold(CpuKind k) noexcept { return k.Narrow ? 96 : 256; }
+    static constexpr SnapshotField<&SettingsSnapshot::Toom4> Toom4Threshold{};
+    static constexpr int DefaultToom6Threshold(CpuKind k) noexcept { return k.Narrow ? 144 : 288; }
+    static constexpr SnapshotField<&SettingsSnapshot::Toom6> Toom6Threshold{};
     // Toom-8 (Toom8.cpp): 15 products of an eighth against Toom-6's 11 of a sixth, a longer
     // interpolation (N1 at 1408 words: 60 us of 400, Toom-6's 36 of 416). N1 (2026-12-06), of
     // Toom-6's time (NTT as by default): from 768 768-896 words 0.96-0.98, 1152-1664 0.90-0.97,
@@ -215,7 +245,8 @@ struct Karatsuba
     // products 816-1632 words 1.01-1.08 -> 0.93-1.02 (976 1.08 -> 1.00, 1056 1.07 -> 0.97),
     // squares 2-7% less (976 1.08 -> 1.01); from 640 the square of 688 words 1.07 -> 1.12, from
     // 896 816 not won
-    static inline int Toom8Threshold = Cpu::ArmNarrow() ? 384 : 768;
+    static constexpr int DefaultToom8Threshold(CpuKind k) noexcept { return k.Narrow ? 384 : 768; }
+    static constexpr SnapshotField<&SettingsSnapshot::Toom8> Toom8Threshold{};
 #elif FULLINT_WORD64
     // Shorter operand below this many words: the basecase (column) multiply.
     // C# uses 64: there each core call costs ~10-15 ns more (interop). Here a kernel call is
@@ -223,34 +254,44 @@ struct Karatsuba
     // 7-22% faster than 64 at 48..96 words, below 24 it loses. 32 was the middle; with the
     // 8-way MultAdx.asm the kernel alone wins up to ~44 words (40: 603 ns against a Karatsuba
     // level's 786; 48: 856 against 778): 48.
-    static inline int Threshold = 48;
+    static constexpr int DefaultThreshold([[maybe_unused]] CpuKind k) noexcept { return 48; }
+    static constexpr SnapshotField<&SettingsSnapshot::Kara> Threshold{};
 
     // From this many words in the shorter operand (operands not too unbalanced): Toom-3.
     // fullint_kara_tune toom (Zen 3, 2026-11-18, the 8-way MultAdx and the Karatsuba at 48): from
     // 256 Toom-3 is 1.10 of Karatsuba alone at 256 words, from 384 1.00 there; 384 also 0.92 at
     // 768, 0.99 at 1024 (from 256: 1.00, 1.06). C# keeps 256 (its interop per kernel call).
-    static inline int Toom3Threshold = 384;
+    static constexpr int DefaultToom3Threshold([[maybe_unused]] CpuKind k) noexcept { return 384; }
+    static constexpr SnapshotField<&SettingsSnapshot::Toom3> Toom3Threshold{};
 
     // From this many words in the shorter operand (operands not too unbalanced): Toom-4
     // (C#: Toom4Threshold, the same value).
-    static inline int Toom4Threshold = 512;
+    static constexpr int DefaultToom4Threshold([[maybe_unused]] CpuKind k) noexcept { return 512; }
+    static constexpr SnapshotField<&SettingsSnapshot::Toom4> Toom4Threshold{};
 
     // From this many words in the shorter operand (operands not too unbalanced): Toom-6 (Toom6.cpp).
     // fullint_kara_tune toom6 (Zen 3), with Toom-6 / without: 512..768 best, 0.92-0.93 at
     // 1024-2048 words, 0.86 at 4096, 0.85 at 6144-8192 (C# 1024: its interop per core call).
-    static inline int Toom6Threshold = 512;
-    static inline int Toom8Threshold = 1 << 24;   // Toom-8: off (the NTT from 896 words)
+    static constexpr int DefaultToom6Threshold([[maybe_unused]] CpuKind k) noexcept { return 512; }
+    static constexpr SnapshotField<&SettingsSnapshot::Toom6> Toom6Threshold{};
+    static constexpr int DefaultToom8Threshold([[maybe_unused]] CpuKind k) noexcept { return 1 << 24; }   // Toom-8: off (the NTT from 896 words)
+    static constexpr SnapshotField<&SettingsSnapshot::Toom8> Toom8Threshold{};
 #else
     // x86: a word product is four 32x32 multiplies, the basecase ~4x dearer than on x64, so
     // every level pays off earlier. fullint_kara_tune on the x86 build (Zen 3): Karatsuba
     // 16..24 best (48 words 0.77 of the basecase, 32: 0.83); Toom-3 from 96 (4096 words 0.71
     // of Karatsuba alone, 256: 0.76); Toom-4 from 256 (0.86-0.94, 512: 0.88-0.95); Toom-6 from
     // 512 (0.94 at 768, 0.92-0.93 at 1024-2048, 0.85 at 6144-8192).
-    static inline int Threshold = 20;
-    static inline int Toom3Threshold = 96;
-    static inline int Toom4Threshold = 256;
-    static inline int Toom6Threshold = 512;
-    static inline int Toom8Threshold = 1 << 24;   // Toom-8: off
+    static constexpr int DefaultThreshold([[maybe_unused]] CpuKind k) noexcept { return 20; }
+    static constexpr SnapshotField<&SettingsSnapshot::Kara> Threshold{};
+    static constexpr int DefaultToom3Threshold([[maybe_unused]] CpuKind k) noexcept { return 96; }
+    static constexpr SnapshotField<&SettingsSnapshot::Toom3> Toom3Threshold{};
+    static constexpr int DefaultToom4Threshold([[maybe_unused]] CpuKind k) noexcept { return 256; }
+    static constexpr SnapshotField<&SettingsSnapshot::Toom4> Toom4Threshold{};
+    static constexpr int DefaultToom6Threshold([[maybe_unused]] CpuKind k) noexcept { return 512; }
+    static constexpr SnapshotField<&SettingsSnapshot::Toom6> Toom6Threshold{};
+    static constexpr int DefaultToom8Threshold([[maybe_unused]] CpuKind k) noexcept { return 1 << 24; }   // Toom-8: off
+    static constexpr SnapshotField<&SettingsSnapshot::Toom8> Toom8Threshold{};
 #endif
 
     // Squares (a·a, the same words twice) below this many words go to FullIntCore::Sqr (SqrAdx.asm),
@@ -263,12 +304,15 @@ struct Karatsuba
     // 24 was fullint_tune's, 0.82 of 96); a wide one 40 (Cortex-X1 48-68, 0.96-0.98; Neoverse-N2
     // 48 twice; X1 again 2026-12-10 with Karatsuba from 20: 40, squares of 320-544 words 3-5%
     // less than with 48, 32 / 64 not better)
-    static inline int SqrThreshold = Cpu::ArmNarrow() ? 16 : 40;
+    static constexpr int DefaultSqrThreshold(CpuKind k) noexcept { return k.Narrow ? 16 : 40; }
+    static constexpr SnapshotField<&SettingsSnapshot::Sqr> SqrThreshold{};
 #elif FULLINT_WORD64
     // 96 with the 8-way SqrAdx.asm (64..832 words of GMP's squares: mean 1.075, with 64 1.12)
-    static inline int SqrThreshold = 96;
+    static constexpr int DefaultSqrThreshold([[maybe_unused]] CpuKind k) noexcept { return 96; }
+    static constexpr SnapshotField<&SettingsSnapshot::Sqr> SqrThreshold{};
 #else
-    static inline int SqrThreshold = 32;   // x86/SqrAdx.asm: 32..48 equal, a square 0.64-0.75 of a product
+    static constexpr int DefaultSqrThreshold([[maybe_unused]] CpuKind k) noexcept { return 32; }   // x86/SqrAdx.asm: 32..48 equal, a square 0.64-0.75 of a product
+    static constexpr SnapshotField<&SettingsSnapshot::Sqr> SqrThreshold{};
 #endif
     // Squares' own Toom-3 / Toom-4 thresholds (0: the products'; only with the default
     // thresholds). Narrow ARM64 (N1, 2026-12-08, of the time with the products' 68 / 96): Toom-3
@@ -278,14 +322,19 @@ struct Karatsuba
     // square as much interpolation as a product, a smaller share of it saved); from 288 Toom-6
     // as the products (its own threshold 384-640 lost: 400-656 words up to 8% slower).
 #if FULLINT_ARM64
-    static inline int SqrToom3Threshold = Cpu::ArmNarrow() ? 96 : 256;
-    static inline int SqrToom4Threshold = Cpu::ArmNarrow() ? 144 : 320;
+    static constexpr int DefaultSqrToom3Threshold(CpuKind k) noexcept { return k.Narrow ? 96 : 256; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrToom3> SqrToom3Threshold{};
+    static constexpr int DefaultSqrToom4Threshold(CpuKind k) noexcept { return k.Narrow ? 144 : 320; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrToom4> SqrToom4Threshold{};
 #else
-    static inline int SqrToom3Threshold = 0;
-    static inline int SqrToom4Threshold = 0;
+    static constexpr int DefaultSqrToom3Threshold([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrToom3> SqrToom3Threshold{};
+    static constexpr int DefaultSqrToom4Threshold([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrToom4> SqrToom4Threshold{};
 #endif
     // and Toom-6 (0: the products'; only with the default thresholds)
-    static inline int SqrToom6Threshold = 0;
+    static constexpr int DefaultSqrToom6Threshold([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::SqrToom6> SqrToom6Threshold{};
 
     // a and b the same words: a square (one evaluation / transform, the square kernel below)
     static bool Same(CSpan a, CSpan b) { return a.data() == b.data() && a.size() == b.size(); }
@@ -295,6 +344,8 @@ struct Karatsuba
 
     // r = a * b with r.size() == a.size() + b.size().
     static void Multiply(CSpan a, CSpan b, Span r);
+    // the same on a snapshot's thresholds (the operation's, taken once at its start)
+    static void Multiply(CSpan a, CSpan b, Span r, const SettingsSnapshot& s);
     static void Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Threshold);
     static void Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Threshold, int toom4Threshold);
     static void Multiply(CSpan a, CSpan b, Span r, int threshold, int toom3Threshold, int toom4Threshold, int fftThreshold);
@@ -312,6 +363,7 @@ struct Karatsuba
     // a and b at most m words.
     static size_t MulModLength(size_t minWords, size_t cyclicFrom);
     static void MultiplyMod(CSpan a, CSpan b, Span r, size_t cyclicFrom);
+    static void MultiplyMod(CSpan a, CSpan b, Span r, size_t cyclicFrom, const SettingsSnapshot& s);
     // r = x mod (β^m - 1), m = r.size(), in [0, β^m - 1)
     static void FoldMod(CSpan x, Span r);
 
@@ -319,10 +371,13 @@ struct Karatsuba
     // full, the two cross terms of the rest short again; the MulLoAdx.asm kernel below
     // MulLoThreshold words, the full product without BMI2 + ADX)
     static void MultiplyLow(CSpan a, CSpan b, Span r);
+    static void MultiplyLow(CSpan a, CSpan b, Span r, const SettingsSnapshot& s);
 #if FULLINT_ARM64
-    static inline int MulLoThreshold = Cpu::ArmNarrow() ? 36 : 96;   // narrow: fullint_tune on N1, twice, 0.95 of 96
+    static constexpr int DefaultMulLoThreshold(CpuKind k) noexcept { return k.Narrow ? 36 : 96; }   // narrow: fullint_tune on N1, twice, 0.95 of 96
+    static constexpr SnapshotField<&SettingsSnapshot::MulLo> MulLoThreshold{};
 #else
-    static inline int MulLoThreshold = 96;
+    static constexpr int DefaultMulLoThreshold([[maybe_unused]] CpuKind k) noexcept { return 96; }
+    static constexpr SnapshotField<&SettingsSnapshot::MulLo> MulLoThreshold{};
 #endif
     // From this many words the short products (low and high halves) are the full product (0:
     // never): on the NTT the short one's pieces (0.7n and two of 0.3n) cost more than the whole.
@@ -330,13 +385,17 @@ struct Karatsuba
     // 1.07-1.56 / 1.04-1.36; Cortex-X1 1728 0.95 / -, 2048-16384 1.08-1.52 / 1.04-1.37; Zen 3
     // 864 0.87 / 0.90, 1024-16384 1.11-1.65 / 1.0-1.9; x86 (Zen 3) 256-16384 1.0-2.3.
 #if FULLINT_ARM64
-    static inline int MulLoFullFrom = Cpu::ArmNarrow() ? 1024 : 2048;
+    static constexpr int DefaultMulLoFullFrom(CpuKind k) noexcept { return k.Narrow ? 1024 : 2048; }
+    static constexpr SnapshotField<&SettingsSnapshot::MulLoFull> MulLoFullFrom{};
 #elif FULLINT_X64
-    static inline int MulLoFullFrom = (Cpu::Detect() & Cpu::Avx2) ? 1024 : 0;   // (without AVX2 no NTT)
+    static constexpr int DefaultMulLoFullFrom(CpuKind k) noexcept { return k.Avx2 ? 1024 : 0; }   // (without AVX2 no NTT)
+    static constexpr SnapshotField<&SettingsSnapshot::MulLoFull> MulLoFullFrom{};
 #elif FULLINT_X86
-    static inline int MulLoFullFrom = (Cpu::Detect() & Cpu::Avx2) ? 256 : 0;   // (the NTT from 256)
+    static constexpr int DefaultMulLoFullFrom(CpuKind k) noexcept { return k.Avx2 ? 256 : 0; }   // (the NTT from 256)
+    static constexpr SnapshotField<&SettingsSnapshot::MulLoFull> MulLoFullFrom{};
 #else
-    static inline int MulLoFullFrom = 0;
+    static constexpr int DefaultMulLoFullFrom([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::MulLoFull> MulLoFullFrom{};
 #endif
 
     // r ≈ ⌊a·b / β^n⌋ for a and b of n = r.size() words (the high half; Mulders again: the top
@@ -353,13 +412,17 @@ struct Karatsuba
     // 3445 / 6889 (a power of two filled to 0.84) 1.18 / 1.28, elsewhere 0.87-0.96 - so only on
     // those; with the NTT a third cheaper everywhere from where the NTT starts (MulLoFullFrom).
 #if FULLINT_ARM64
-    static inline int MulHiFullFrom = Cpu::ArmNarrow() ? 1024 : 2048;
+    static constexpr int DefaultMulHiFullFrom(CpuKind k) noexcept { return k.Narrow ? 1024 : 2048; }
+    static constexpr SnapshotField<&SettingsSnapshot::MulHiFull> MulHiFullFrom{};
 #elif FULLINT_X64
-    static inline int MulHiFullFrom = (Cpu::Detect() & Cpu::Avx2) ? 1024 : 0;
+    static constexpr int DefaultMulHiFullFrom(CpuKind k) noexcept { return k.Avx2 ? 1024 : 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::MulHiFull> MulHiFullFrom{};
 #elif FULLINT_X86
-    static inline int MulHiFullFrom = (Cpu::Detect() & Cpu::Avx2) ? 256 : 0;
+    static constexpr int DefaultMulHiFullFrom(CpuKind k) noexcept { return k.Avx2 ? 256 : 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::MulHiFull> MulHiFullFrom{};
 #else
-    static inline int MulHiFullFrom = 0;
+    static constexpr int DefaultMulHiFullFrom([[maybe_unused]] CpuKind k) noexcept { return 0; }
+    static constexpr SnapshotField<&SettingsSnapshot::MulHiFull> MulHiFullFrom{};
 #endif
     static bool MulHiFull(size_t n);
 
@@ -369,6 +432,8 @@ private:
     {
         int Kara, Toom3, Toom4, Toom6, Fft, SqrKara, Ntt, NttBalanced, Toom8;
         int SqrToom3 = 0, SqrToom4 = 0, SqrToom6 = 0;   // 0: Toom3, Toom4, Toom6
+        const SettingsSnapshot* Cfg = nullptr;           // the operation's snapshot (the NTT's rules); nullptr: the current one
+        const SettingsSnapshot& Settings() const noexcept { return Cfg ? *Cfg : SettingsSnapshot::Current(); }
     };
 
 
@@ -377,6 +442,7 @@ private:
     static int Evaluate8(const CSpan* x, Span v, size_t e, Span tmp);
     static int Evaluate6(CSpan x0, CSpan x1, CSpan x2, CSpan x3, CSpan x4, CSpan x5, Span v, size_t e, Span tmp);
     static void Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
+    static void MulTop(CSpan a, CSpan b, Span r, const Limits& lim);
     static void AddAt(Span r, CSpan c, size_t upTo);
     static void MulUnbalanced(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
     static void Toom3(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);

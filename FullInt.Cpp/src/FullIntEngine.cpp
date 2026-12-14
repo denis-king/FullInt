@@ -493,7 +493,30 @@ void FullIntEngine::shiftIntoAliased(FullInt& result, const FullInt& value, int 
     result = left ? shiftLeft(value, shift) : shiftRight(value, shift);
 }
 
+// the products beyond the short ones: on the operation's settings, read here once
+FULLINT_FORCEINLINE void FullIntEngine::MultLong(CSpan a, CSpan b, Span r, const SettingsSnapshot& s)
+{
+    if (Karatsuba::Same(a, b) && a.size() < (size_t)s.Sqr)
+        FullIntCore::Sqr(a, r);                                       // x·x: the square kernel
+    else if (std::min(a.size(), b.size()) >= (size_t)s.Kara || Karatsuba::Same(a, b))
+        Karatsuba::Multiply(a, b, r, s);
+    else
+        FullIntCore::Mult(a, b, r);
+}
+
 void FullIntEngine::multInto(FullInt& result, const FullInt& value1, const FullInt& value2)
+{
+    MultIntoT(result, value1, value2, [] { return &SettingsSnapshot::Current(); });
+}
+
+void FullIntEngine::multInto(FullInt& result, const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
+{
+    MultIntoT(result, value1, value2, [&] { return &cfg; });
+}
+
+// cfg(): the settings, called only where the product needs them (not for the short ones)
+template <class Cfg>
+FULLINT_FORCEINLINE void FullIntEngine::MultIntoT(FullInt& result, const FullInt& value1, const FullInt& value2, Cfg cfg)
 {
     if (&result == &value1 || &result == &value2)   // the multiply reads the operands throughout
     {
@@ -507,12 +530,8 @@ void FullIntEngine::multInto(FullInt& result, const FullInt& value1, const FullI
         r[0] = FullHelper::BigMul(a[0], b[0], &r[1]);
     else if (MultShort(a, b, r.data()))
         ;
-    else if (Karatsuba::Same(a, b) && a.size() < (size_t)Karatsuba::SqrThreshold)
-        FullIntCore::Sqr(a, r);                                       // x·x: the square kernel
-    else if (std::min(a.size(), b.size()) >= (size_t)Karatsuba::Threshold || Karatsuba::Same(a, b))
-        Karatsuba::Multiply(a, b, r);
     else
-        FullIntCore::Mult(a, b, r);
+        MultLong(a, b, r, *cfg());
     result.Normalize(value1.neg_ != value2.neg_);
 }
 
@@ -687,14 +706,17 @@ FullInt FullIntEngine::multGeneral(const FullInt& value1, const FullInt& value2)
 
     if (MultShort(a, b, bytes.data()))
         ;
-    else if (Karatsuba::Same(a, b) && a.size() < (size_t)Karatsuba::SqrThreshold)
-        FullIntCore::Sqr(a, bytes);                                   // x·x: the square kernel
-    else if (std::min(a.size(), b.size()) >= (size_t)Karatsuba::Threshold || Karatsuba::Same(a, b))
-        Karatsuba::Multiply(a, b, bytes);   // recursion in C++, leaves in the kernels
     else
-        FullIntCore::Mult(a, b, bytes);
+        MultLong(a, b, bytes, SettingsSnapshot::Current());   // recursion in C++, leaves in the kernels
 
     r.Normalize(value1.neg_ != value2.neg_);
+    return r;
+}
+
+FullInt FullIntEngine::mult(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
+{
+    FullInt r;
+    multInto(r, value1, value2, cfg);
     return r;
 }
 
@@ -735,6 +757,20 @@ FullInt FullIntEngine::mod(const FullInt& value1, const FullInt& value2)
     return r;
 }
 
+FullInt FullIntEngine::div(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
+{
+    FullInt q;
+    divRem(value1, value2, &q, nullptr, &cfg);
+    return q;
+}
+
+FullInt FullIntEngine::mod(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
+{
+    FullInt r;
+    divRem(value1, value2, nullptr, &r, &cfg);
+    return r;
+}
+
 FullInt FullIntEngine::div(const FullInt& value1, const FullInt& value2, FullInt& remainder)
 {
     FullInt q, r;   // locals: remainder may be value1 or value2
@@ -749,7 +785,7 @@ FullInt FullIntEngine::div(const FullInt& value1, const FullInt& value2, FullInt
 // divRemAliased (locals moved in at the end - out of line: their unwind frame cost every short
 // division several ns).
 template <bool WithRemainder>
-void FullIntEngine::divRemT(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder)
+void FullIntEngine::divRemT(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder, const SettingsSnapshot* cfg)
 {
     if constexpr (!WithRemainder) remainder = nullptr;   // every remainder branch folded away
     if ((quotient && (quotient == &value1 || quotient == &value2)) ||
@@ -854,20 +890,21 @@ void FullIntEngine::divRemT(const FullInt& value1, const FullInt& value2, FullIn
 
     // long divisor and long quotient: Burnikel–Ziegler (C#: in div_internal), the same contract
     // longer still: the Newton reciprocal
-    if (NewtonDivision::Use(la, lb, !remainder))
+    const SettingsSnapshot& s = cfg ? *cfg : SettingsSnapshot::Current();   // the operation's settings, read once
+    if (NewtonDivision::Use(la, lb, s))
     {
-        if (remainder) NewtonDivision::DivRem(dividend, divisor, Span(pq, lq), Span(pr, lb + 2));
-        else NewtonDivision::Quotient(dividend, divisor, Span(pq, lq));   // the last block's remainder not computed
+        if (remainder) NewtonDivision::DivRem(dividend, divisor, Span(pq, lq), Span(pr, lb + 2), s);
+        else NewtonDivision::Quotient(dividend, divisor, Span(pq, lq), s);   // the last block's remainder not computed
     }
     // the quotient alone (a / b): an approximate quotient with a guard word, no remainder;
     // a long divisor with a short quotient is cut down to the quotient's length there
     else if (!remainder)   // the remainder not computed
     {
-        if (BurnikelZiegler::QuotientByKernel(la, lb)) FullIntCore::Quotient(dividend, divisor, Span(pq, lq));
-        else BurnikelZiegler::Quotient(dividend, divisor, Span(pq, lq));
+        if (BurnikelZiegler::QuotientByKernel(la, lb, s)) FullIntCore::Quotient(dividend, divisor, Span(pq, lq));
+        else BurnikelZiegler::Quotient(dividend, divisor, Span(pq, lq), s);
     }
-    else if (lb >= 2 * (uint32_t)BurnikelZiegler::Threshold && la - lb >= 2 * (uint32_t)BurnikelZiegler::Threshold)
-        BurnikelZiegler::DivRem(dividend, divisor, Span(pq, lq), Span(pr, lb + 2));
+    else if (lb >= 2 * (uint32_t)s.Bz && la - lb >= 2 * (uint32_t)s.Bz)
+        BurnikelZiegler::DivRem(dividend, divisor, Span(pq, lq), Span(pr, lb + 2), s);
     else
         FullIntCore::Div(dividend, divisor, Span(pq, lq), Span(pr, lb + 2));
 
@@ -875,8 +912,8 @@ void FullIntEngine::divRemT(const FullInt& value1, const FullInt& value2, FullIn
     if (quotient) quotient->Normalize(neg1 != neg2);
 }
 
-template void FullIntEngine::divRemT<true>(const FullInt&, const FullInt&, FullInt*, FullInt*);
-template void FullIntEngine::divRemT<false>(const FullInt&, const FullInt&, FullInt*, FullInt*);
+template void FullIntEngine::divRemT<true>(const FullInt&, const FullInt&, FullInt*, FullInt*, const SettingsSnapshot*);
+template void FullIntEngine::divRemT<false>(const FullInt&, const FullInt&, FullInt*, FullInt*, const SettingsSnapshot*);
 
 void FullIntEngine::divRemAliased(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder)
 {
@@ -993,7 +1030,7 @@ FullInt FullIntEngine::shiftRightGeneral(const FullInt& value, int shift)
 
 #pragma region conversions
 
-std::string FullIntEngine::ToDecString(const FullInt& value)
+std::string FullIntEngine::ToDecString(const FullInt& value, const SettingsSnapshot* cfg)
 {
     CSpan w = value.Words();
     // one word: the standard library formats it, no buffers, no kernel call (ARMv7: only below
@@ -1017,12 +1054,13 @@ std::string FullIntEngine::ToDecString(const FullInt& value)
         return std::string(text, p);
     }
 #endif
-    if (w.size() > (size_t)DecimalConversion::ToStringThreshold)   // long: by halves (FullIntEngine.Decimal.cpp)
+    const SettingsSnapshot& s = cfg ? *cfg : SettingsSnapshot::Current();   // the operation's settings, read once
+    if (w.size() > (size_t)s.ToStr)   // long: by halves (FullIntEngine.Decimal.cpp)
     {
-        return ToDecStringRecursive(value);
+        return ToDecStringRecursive(value, s);
     }
 #if FULLINT_WORD64
-    if (w.size() >= (size_t)DecimalConversion::FractionFrom && w.size() <= (size_t)DecimalConversion::FractionMaxWords)
+    if (w.size() >= (size_t)s.Fraction && w.size() <= (size_t)DecimalConversion::FractionMaxWords)
     {
         char text[19 * (DecimalConversion::FractionMaxWords + 4) + 2];
         size_t start = WriteDecimalFraction(w, text, sizeof(text));
@@ -1098,7 +1136,7 @@ std::string FullIntEngine::ToString(const FullInt& value, int base)
 // As C#: an optional '-', then "0x" / "0X" means hexadecimal; otherwise decimal (leading zeros too).
 // C++ also rejects characters that are not digits of the base (C# hands decimal text to the
 // kernel unchecked).
-FullInt FullIntEngine::ToFullInt(std::string_view value)
+FullInt FullIntEngine::ToFullInt(std::string_view value, const SettingsSnapshot* cfg)
 {
     bool s = false;
     int base = 10;
@@ -1150,8 +1188,9 @@ FullInt FullIntEngine::ToFullInt(std::string_view value)
     FullInt result;
     if (base == 10)
     {
-        result = value.size() > (size_t)DecimalConversion::ParseThreshold
-            ? ParseDecimal(value)          // long text: by halves (FullIntEngine.Decimal.cpp)
+        const SettingsSnapshot& s = cfg ? *cfg : SettingsSnapshot::Current();
+        result = value.size() > (size_t)s.Parse
+            ? ParseDecimal(value, s)       // long text: by halves (FullIntEngine.Decimal.cpp)
             : ParseDecimalLeaf(value);
     }
     else   // 16: the digits are 4-bit groups

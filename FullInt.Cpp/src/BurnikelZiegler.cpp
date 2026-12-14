@@ -121,10 +121,20 @@ private:
 
 void BurnikelZiegler::DivRem(CSpan a, CSpan b, Span q, Span r)
 {
-    DivRem(a, b, q, r, Threshold);
+    DivRem(a, b, q, r, SettingsSnapshot::Current());
+}
+
+void BurnikelZiegler::DivRem(CSpan a, CSpan b, Span q, Span r, const SettingsSnapshot& cfg)
+{
+    DivRem(a, b, q, r, cfg.Bz, cfg);
 }
 
 void BurnikelZiegler::DivRem(CSpan a, CSpan b, Span q, Span r, int threshold)
+{
+    DivRem(a, b, q, r, threshold, SettingsSnapshot::Current());
+}
+
+void BurnikelZiegler::DivRem(CSpan a, CSpan b, Span q, Span r, int threshold, const SettingsSnapshot& cfg)
 {
     if (threshold < 2) throw std::out_of_range("threshold");
     size_t la = a.size(), lb = b.size();
@@ -163,7 +173,7 @@ void BurnikelZiegler::DivRem(CSpan a, CSpan b, Span q, Span r, int threshold)
         quotient[0] = 1;
     }
     if (h == 0) std::copy(topN.begin(), topN.end(), ri.begin());
-    else Div3n2n(tt, bn, Span(quotient).subspan(1, h), ri, threshold, scratch);
+    else Div3n2n(tt, bn, Span(quotient).subspan(1, h), ri, threshold, cfg, scratch);
 
     // then from the top: Z = [R, next block], one n-word quotient block per step
     Words zz(2 * n);
@@ -171,7 +181,7 @@ void BurnikelZiegler::DivRem(CSpan a, CSpan b, Span q, Span r, int threshold)
     {
         std::copy(ri.begin(), ri.end(), zz.begin());
         std::copy(at.begin() + n + h + p * n, at.begin() + n + h + (p + 1) * n, zz.begin() + n);
-        Div2n1n(zz, bn, Span(quotient).subspan(1 + h + p * n, n), ri, threshold, scratch);
+        Div2n1n(zz, bn, Span(quotient).subspan(1 + h + p * n, n), ri, threshold, cfg, scratch);
     }
 
     // q: the low q.size() words (the quotient fits; any words above are zero)
@@ -185,7 +195,7 @@ void BurnikelZiegler::DivRem(CSpan a, CSpan b, Span q, Span r, int threshold)
 }
 
 // A (2n) < B·β^n, B (n) with its top bit set -> Q (n), R (n)
-void BurnikelZiegler::Div2n1n(CSpan a, CSpan b, Span q, Span r, int threshold, Span scratch)
+void BurnikelZiegler::Div2n1n(CSpan a, CSpan b, Span q, Span r, int threshold, const SettingsSnapshot& cfg, Span scratch)
 {
     size_t n = b.size();
     if (n < (size_t)threshold)
@@ -199,13 +209,13 @@ void BurnikelZiegler::Div2n1n(CSpan a, CSpan b, Span q, Span r, int threshold, S
     size_t k1 = (n + 1) / 2, k2 = n / 2;
     Span r1 = scratch.subspan(0, n + k2);   // [R, A4] for the second step (fully written)
     Span rest = scratch.subspan(n + k2);
-    Div3n2n(a.subspan(0, n + k1), b, q.subspan(0, k1), r1.subspan(0, n), threshold, rest);
+    Div3n2n(a.subspan(0, n + k1), b, q.subspan(0, k1), r1.subspan(0, n), threshold, cfg, rest);
     std::copy(a.begin() + n + k1, a.begin() + 2 * n, r1.begin() + n);
-    Div3n2n(r1, b, q.subspan(k1, k2), r, threshold, rest);
+    Div3n2n(r1, b, q.subspan(k1, k2), r, threshold, cfg, rest);
 }
 
 // A (n + k) < B·β^k, B = [B1 B2] (n, top bit set; B1 k words) -> Q (k), R (n)
-void BurnikelZiegler::Div3n2n(CSpan a, CSpan b, Span q, Span r, int threshold, Span scratch)
+void BurnikelZiegler::Div3n2n(CSpan a, CSpan b, Span q, Span r, int threshold, const SettingsSnapshot& cfg, Span scratch)
 {
     // k = q.size(): n / 2 inside the recursion; any 1 <= k < n for the top part of DivRem
     // (A: n + k words, B1: the top k words of B, B2: the other n - k)
@@ -219,7 +229,7 @@ void BurnikelZiegler::Div3n2n(CSpan a, CSpan b, Span q, Span r, int threshold, S
     if (CompareEqualLength(a1, b1) < 0)
     {
         x[0] = 0;
-        Div2n1n(a.subspan(0, 2 * k), b1, q, r1.subspan(1), threshold, rest);
+        Div2n1n(a.subspan(0, 2 * k), b1, q, r1.subspan(1), threshold, cfg, rest);
     }
     else
     {
@@ -230,7 +240,7 @@ void BurnikelZiegler::Div3n2n(CSpan a, CSpan b, Span q, Span r, int threshold, S
     std::copy(a3.begin(), a3.end(), x.begin() + k + 1);
 
     // R̂ = X - Q̂·B2, sign-magnitude in x
-    Karatsuba::Multiply(q, b2, d);   // writes all of d
+    Karatsuba::Multiply(q, b2, d, cfg);   // writes all of d
     bool negative = FullIntCore::Sub(x, d, x) < 0;
 
     // R̂ < 0: R̂ += B, Q̂ -= 1. With |R̂| in x: |R̂| > B stays negative (|R̂| - B),
@@ -247,32 +257,42 @@ void BurnikelZiegler::Div3n2n(CSpan a, CSpan b, Span q, Span r, int threshold, S
 
 void BurnikelZiegler::Quotient(CSpan a, CSpan b, Span q)
 {
-    Quotient(a, b, q, Threshold);
+    Quotient(a, b, q, SettingsSnapshot::Current());
+}
+
+void BurnikelZiegler::Quotient(CSpan a, CSpan b, Span q, const SettingsSnapshot& cfg)
+{
+    Quotient(a, b, q, cfg.Bz, cfg);
 }
 
 void BurnikelZiegler::Quotient(CSpan a, CSpan b, Span q, int threshold)
 {
+    Quotient(a, b, q, threshold, SettingsSnapshot::Current());
+}
+
+void BurnikelZiegler::Quotient(CSpan a, CSpan b, Span q, int threshold, const SettingsSnapshot& cfg)
+{
     if (threshold < 2) throw std::out_of_range("threshold");
     size_t la = a.size(), n = b.size();
     LocalWords rTmp(n + 2);
-    if (la - n + 2 < (size_t)QuotientSplitFrom && n <= la - n + 4)
+    if (la - n + 2 < (size_t)cfg.BzSplit && n <= la - n + 4)
     {
         // neither split nor cut below (see Approx): the exact division directly
-        ExactQuotient(a, b, q, threshold);
+        ExactQuotient(a, b, q, threshold, cfg);
         return;
     }
     LocalWords ae(la + 1);                                           // A·β
     std::copy(a.begin(), a.end(), ae.data());
     ae.data()[la] = 0;
     LocalWords qa(la - n + 2);
-    int err = Approx(ae.span(), b, qa.span(), threshold);
+    int err = Approx(ae.span(), b, qa.span(), threshold, cfg);
     uint64_t low = qa.data()[la - n + 1];
     if (low >= (uint64_t)err && low <= ~0ull - (uint64_t)err)
     {
         std::copy(qa.data(), qa.data() + (la - n + 1), q.begin());
         return;
     }
-    Exact(a, b, q, rTmp.span(), threshold);
+    Exact(a, b, q, rTmp.span(), threshold, cfg);
 }
 
 // Q̃ ~ floor(A / B), returns E with |Q̃ - floor(A / B)| <= E, Q̃ >= 0. A may have leading zero
@@ -281,7 +301,7 @@ void BurnikelZiegler::Quotient(CSpan a, CSpan b, Span q, int threshold)
 //   quotient by at most 1: B_t >= β^(qn+1), A/B >= A_t/(B_t + 1) >= A_t/B_t - 1/β).
 //   Otherwise the top half of the quotient exactly (with its remainder R), the low half
 //   approximately from [R, the low words of A] (which is then cut down again).
-int BurnikelZiegler::Approx(CSpan a, CSpan b, Span q, int threshold)
+int BurnikelZiegler::Approx(CSpan a, CSpan b, Span q, int threshold, const SettingsSnapshot& cfg)
 {
     Clear(q);
     a = DeleteZeros(a);
@@ -292,32 +312,32 @@ int BurnikelZiegler::Approx(CSpan a, CSpan b, Span q, int threshold)
     if (n > qn + 2)
     {
         size_t d = n - (qn + 2);
-        return Approx(a.subspan(0, la - d), b.subspan(0, n - d), q, threshold) + 1;
+        return Approx(a.subspan(0, la - d), b.subspan(0, n - d), q, threshold, cfg) + 1;
     }
     // below: the split costs more than it saves (and from 4 on only does the low half get
     // shorter: qn = 2 would split into a low half of 2 again, for ever)
-    if (qn < (size_t)std::max(4, QuotientSplitFrom))
+    if (qn < (size_t)std::max(4, cfg.BzSplit))
     {
-        ExactQuotient(a, b, q, threshold);
+        ExactQuotient(a, b, q, threshold, cfg);
         return 0;
     }
 
     size_t k = qn / 2;
     Span qq = q.subspan(q.size() - qn);
     LocalWords rem(n + 2);
-    Exact(a.subspan(0, la - k), b, qq.subspan(0, qn - k), rem.span(), threshold);
+    Exact(a.subspan(0, la - k), b, qq.subspan(0, qn - k), rem.span(), threshold, cfg);
     LocalWords x(n + k);                                             // [R, the low k words of A]
     std::copy(rem.data() + 2, rem.data() + n + 2, x.data());
     std::copy(a.end() - k, a.end(), x.data() + n);
     LocalWords ql(k + 1);
-    int e = Approx(x.span(), b, ql.span(), threshold);
+    int e = Approx(x.span(), b, ql.span(), threshold, cfg);
     FullIntCore::Add(qq, ql.span(), qq);                             // the low k words are zero; a carry goes up
     return e;
 }
 
 // exact: q (right-aligned, at least the quotient's length) = A / B, r (n + 2 words) the
 // remainder right-aligned; A may have leading zero words, B not
-void BurnikelZiegler::Exact(CSpan a, CSpan b, Span q, Span r, int threshold)
+void BurnikelZiegler::Exact(CSpan a, CSpan b, Span q, Span r, int threshold, const SettingsSnapshot& cfg)
 {
     Clear(q);
     Clear(r);
@@ -329,20 +349,20 @@ void BurnikelZiegler::Exact(CSpan a, CSpan b, Span q, Span r, int threshold)
         return;
     }
     Span qb = q.subspan(q.size() - (la - n + 1));
-    if (n >= 2 * (size_t)threshold && la - n >= 2 * (size_t)threshold) DivRem(a, b, qb, r, threshold);
+    if (n >= 2 * (size_t)threshold && la - n >= 2 * (size_t)threshold) DivRem(a, b, qb, r, threshold, cfg);
     else FullIntCore::Div(a, b, qb, r);
 }
 
 // exact, the quotient alone (q as Exact): a kernel-sized block by the kernel's approximate
 // quotient (it settles a doubtful guard word itself)
-void BurnikelZiegler::ExactQuotient(CSpan a, CSpan b, Span q, int threshold)
+void BurnikelZiegler::ExactQuotient(CSpan a, CSpan b, Span q, int threshold, const SettingsSnapshot& cfg)
 {
     a = DeleteZeros(a);
     size_t la = a.size(), n = b.size();
     if ((n >= 2 * (size_t)threshold && la - n >= 2 * (size_t)threshold) || la <= n)
     {
         LocalWords rTmp(n + 2);
-        Exact(a, b, q, rTmp.span(), threshold);
+        Exact(a, b, q, rTmp.span(), threshold, cfg);
         return;
     }
     Clear(q);

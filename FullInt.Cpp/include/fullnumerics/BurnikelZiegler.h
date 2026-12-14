@@ -3,6 +3,7 @@
 #pragma once
 
 #include <fullnumerics/FullIntCore.h>
+#include <fullnumerics/Settings.h>
 
 namespace fullnumerics {
 
@@ -16,14 +17,18 @@ struct BurnikelZiegler
     // AArch64 narrow-multiplier cores (Neoverse-N1): 32 (24-32 alike), of GMP's time a % b at
     // 64 words 1.19 -> 1.09, a / b at 256 1.17 -> 1.09.
 #if FULLINT_ARM64
-    static inline int Threshold = Cpu::ArmNarrow() ? 32 : 48;
+    static constexpr int DefaultThreshold(CpuKind k) noexcept { return k.Narrow ? 32 : 48; }
+    static constexpr SnapshotField<&SettingsSnapshot::Bz> Threshold{};
 #else
-    static inline int Threshold = 48;
+    static constexpr int DefaultThreshold([[maybe_unused]] CpuKind k) noexcept { return 48; }
+    static constexpr SnapshotField<&SettingsSnapshot::Bz> Threshold{};
 #endif
 
     // The kernel Div contract: a and b without leading zero words, a.size() >= b.size();
     // q: a.size() - b.size() + 1 words, r: b.size() + 2 words (the value right-aligned).
     static void DivRem(CSpan a, CSpan b, Span q, Span r);
+    // the same on a snapshot's settings (the operation's, taken once at its start)
+    static void DivRem(CSpan a, CSpan b, Span q, Span r, const SettingsSnapshot& cfg);
     static void DivRem(CSpan a, CSpan b, Span q, Span r, int threshold);
 
     // The quotient alone (a / b without the remainder), about a fifth cheaper than DivRem
@@ -32,14 +37,17 @@ struct BurnikelZiegler
     // Q̃ / β exactly, otherwise (a chance of about 2E / 2^64) the full division.
     // a and b without leading zero words, a.size() >= b.size(); q: a.size() - b.size() + 1 words.
     static void Quotient(CSpan a, CSpan b, Span q);
+    static void Quotient(CSpan a, CSpan b, Span q, const SettingsSnapshot& cfg);
 
     // Quotient splits (the top half exact, the low half approximately) from this many quotient
     // words. Narrow ARM64 (Neoverse-N1) 64: 2N / N a / b at 160-384 words 0.976-0.99 of the time
     // with 32 (16 and 128 slower).
 #if FULLINT_ARM64
-    static inline int QuotientSplitFrom = Cpu::ArmNarrow() ? 64 : 32;
+    static constexpr int DefaultQuotientSplitFrom(CpuKind k) noexcept { return k.Narrow ? 64 : 32; }
+    static constexpr SnapshotField<&SettingsSnapshot::BzSplit> QuotientSplitFrom{};
 #else
-    static inline int QuotientSplitFrom = 32;
+    static constexpr int DefaultQuotientSplitFrom([[maybe_unused]] CpuKind k) noexcept { return 32; }
+    static constexpr SnapshotField<&SettingsSnapshot::BzSplit> QuotientSplitFrom{};
 #endif
     // The engine sends a / b here from QuotientFrom words of divisor with a quotient up to about
     // as long, from QuotientFrom / 2 with one up to twice as long, from QuotientFrom / 4 with a
@@ -53,24 +61,29 @@ struct BurnikelZiegler
     // 224 1.035 -> 0.92, 256 1.06 -> 0.97, 272 1.06 -> 0.99, 304 1.10 -> 1.04, 352 1.10 -> 1.08-1.09;
     // from 384 Burnikel–Ziegler ahead (384 1.045, the kernel 1.12; 416 1.03 / 1.13).
 #if FULLINT_ARM64
-    static inline int QuotientFrom = Cpu::ArmNarrow() ? 160 : 368;
+    static constexpr int DefaultQuotientFrom(CpuKind k) noexcept { return k.Narrow ? 160 : 368; }
+    static constexpr SnapshotField<&SettingsSnapshot::BzQuotient> QuotientFrom{};
 #else
-    static inline int QuotientFrom = 224;
+    static constexpr int DefaultQuotientFrom([[maybe_unused]] CpuKind k) noexcept { return 224; }
+    static constexpr SnapshotField<&SettingsSnapshot::BzQuotient> QuotientFrom{};
 #endif
-    static bool QuotientByKernel(size_t la, size_t lb)
+    static bool QuotientByKernel(size_t la, size_t lb) { return QuotientByKernel(la, lb, SettingsSnapshot::Current()); }
+    static bool QuotientByKernel(size_t la, size_t lb, const SettingsSnapshot& cfg)
     {
-        size_t qn = la - lb + 1, from = (size_t)QuotientFrom;
+        size_t qn = la - lb + 1, from = (size_t)cfg.BzQuotient;
         return qn <= lb + 2 ? lb < from : qn <= 2 * lb + 2 ? lb < from * 5 / 8 : lb < from * 5 / 16;
     }
     static void Quotient(CSpan a, CSpan b, Span q, int threshold);
 
 private:
-    static void Div2n1n(CSpan a, CSpan b, Span q, Span r, int threshold, Span scratch);
-    static void Div3n2n(CSpan a, CSpan b, Span q, Span r, int threshold, Span scratch);
+    static void DivRem(CSpan a, CSpan b, Span q, Span r, int threshold, const SettingsSnapshot& cfg);
+    static void Quotient(CSpan a, CSpan b, Span q, int threshold, const SettingsSnapshot& cfg);
+    static void Div2n1n(CSpan a, CSpan b, Span q, Span r, int threshold, const SettingsSnapshot& cfg, Span scratch);
+    static void Div3n2n(CSpan a, CSpan b, Span q, Span r, int threshold, const SettingsSnapshot& cfg, Span scratch);
     static void Basecase(CSpan a, CSpan b, Span q, Span r, Span scratch);
-    static int Approx(CSpan a, CSpan b, Span q, int threshold);
-    static void Exact(CSpan a, CSpan b, Span q, Span r, int threshold);
-    static void ExactQuotient(CSpan a, CSpan b, Span q, int threshold);
+    static int Approx(CSpan a, CSpan b, Span q, int threshold, const SettingsSnapshot& cfg);
+    static void Exact(CSpan a, CSpan b, Span q, Span r, int threshold, const SettingsSnapshot& cfg);
+    static void ExactQuotient(CSpan a, CSpan b, Span q, int threshold, const SettingsSnapshot& cfg);
     // the recursion's work words for a block of n: Div2n1n(n) takes 3n/2 + Div3n2n, which takes
     // 2n + 1 + Div2n1n(n/2); a leaf 2n + 3 (its quotient and remainder)
     // (an odd block splits into ceil/floor halves: <= 7n + O(log n) + a leaf of 2·threshold + 3;

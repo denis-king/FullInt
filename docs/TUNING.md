@@ -84,7 +84,7 @@ starts, the profile in the user's cache.
 | `<path>` | loads that profile (as before) |
 | `auto` | loads the profile of this CPU from the default path; none there: tunes and saves it |
 | `auto:<path>` | the same with that path |
-| `background` | .NET: loads the profile of this CPU from the default path; none there: the defaults stay while the tuner runs in the background, then the tuned values replace them and are saved |
+| `background` | loads the profile of this CPU from the default path; none there: the defaults stay while the tuner runs in the background, then the tuned values replace them and are saved |
 | `background:<path>` | the same with that path |
 
 The default path (`Tuning::DefaultProfilePath()` / `FullIntTuning.DefaultProfilePath()`, one file
@@ -115,30 +115,40 @@ builds the application, not on the one it runs on.
 
 ### Tuning in the background
 
-(.NET; C++ to follow.) The settings are one immutable snapshot: an operation takes it once at its
+The settings are one immutable snapshot: an operation takes it once at its
 start and runs on it to the end, a change publishes a new one at once. So the tuner can time its
 operations on its own copy - the application's threads never see a value being tried - and when it
 is done the tuned values replace the current ones in one step: an operation already running
 finishes on the old settings, the next one starts on the new.
 
-```csharp
-Task<bool> tuning = FullIntTuning.EnsureProfileInBackground("fullint.profile");   // returns at once
+```cpp
+std::future<bool> tuning = fullnumerics::Tuning::EnsureProfileInBackground("fullint.profile");   // returns at once
 // ... the application computes on the defaults meanwhile ...
 ```
 
+```csharp
+Task<bool> tuning = FullIntTuning.EnsureProfileInBackground("fullint.profile");   // returns at once
+```
+
 `EnsureProfileInBackground(path[, options])` loads a profile of this CPU with this library's section
-at once (the task: false, nothing tuned); otherwise `TuneInBackground(options, path)` tunes on its own
-thread, applies and saves (the task: whether it did). `FULLINT_PROFILE=background` (or
-`background:<path>`, or `<FullIntProfile>background</FullIntProfile>`) does it at start-up;
-`EnvironmentTuning` is the task. Zen 3: four threads computing from the first moment, the tuning done
-in the background after 26 s, the next start loading the profile at once.
+at once (the result: false, nothing tuned); otherwise `TuneInBackground(options, path)` tunes on its
+own thread, applies and saves (the result: whether it did). `FULLINT_PROFILE=background` (or
+`background:<path>`; .NET also `<FullIntProfile>background</FullIntProfile>`) does it at start-up;
+`EnvironmentTuning()` / `EnvironmentTuning` is its future / task. Zen 3: four threads computing from
+the first moment, the tuning done in the background after 17 s (C++) / 26 s (.NET), the next start
+loading the profile at once.
 
 - The thresholds only: the kernel versions switch the core's dispatch for every thread, so only the
   synchronous tuner tries them (they stayed `auto` on every machine measured).
 - The tuner's thread is pinned to the strong core at normal priority: the application's work on that
   core makes the timings noisier than those of the synchronous tuner, on a quiet machine they agree.
-- The cost: none measured - an operation reads one reference where it read the static thresholds
-  (net8 x64, 1-1024 words: 0.98 of before, within the noise).
+- C++: at exit a running tuning stops at its next batch and is waited for (the library's statics
+  are destroyed after it). The defaults are compile-time functions of the kind of CPU (ARM64 core
+  type, NEON, AVX2): the conservative kind's snapshot is constant-initialized, so a FullInt in any
+  static initializer has valid settings, and the start-up replaces it with this CPU's.
+- The cost: none measured - an operation reads one pointer where it read the static thresholds
+  (net8 x64, 1-1024 words: 0.98 of before; C++ x64: 0.999, the products checked in two code
+  layouts, within the noise).
 
 ## The file
 

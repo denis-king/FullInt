@@ -281,7 +281,8 @@ void Karatsuba::FftMultiply(CSpan a, CSpan b, Span r, int k)
 {
     if (r.size() != a.size() + b.size()) throw std::invalid_argument("r.size() must be a.size() + b.size()");
     if (k < 1 || k > 20) throw std::out_of_range("k");
-    FftMul(a, b, r, Limits{ Threshold, Toom3Threshold, Toom4Threshold, Toom6Threshold, FftThreshold, SqrThreshold, INT_MAX, 0, Toom8Threshold }, k);
+    const SettingsSnapshot& c = SettingsSnapshot::Current();
+    FftMul(a, b, r, Limits{ c.Kara, c.Toom3, c.Toom4, c.Toom6, c.Fft, c.Sqr, INT_MAX, 0, c.Toom8, 0, 0, 0, &c }, k);
 }
 
 void Karatsuba::FftMul(CSpan a, CSpan b, Span r, const Limits& lim, int forceK)
@@ -304,6 +305,11 @@ size_t Karatsuba::MulModLength(size_t minWords, size_t cyclicFrom)
 
 void Karatsuba::MultiplyMod(CSpan a, CSpan b, Span r, size_t cyclicFrom)
 {
+    MultiplyMod(a, b, r, cyclicFrom, SettingsSnapshot::Current());
+}
+
+void Karatsuba::MultiplyMod(CSpan a, CSpan b, Span r, size_t cyclicFrom, const SettingsSnapshot& c)
+{
     size_t m = r.size();
     if (m >= cyclicFrom && NttCyclicLength(m) == m)
     {
@@ -320,13 +326,13 @@ void Karatsuba::MultiplyMod(CSpan a, CSpan b, Span r, size_t cyclicFrom)
             // K = 2^k pieces of M words, K·M = m: sum c_i·β^(M·i) = a·b mod β^(KM) - 1
             size_t n1 = (size_t)nBits / 64 + 1;
             std::vector<uint64_t> acc(m + n1 + 1);
-            Convolve(a, b, acc, k, pm, nBits, Limits{ Threshold, Toom3Threshold, Toom4Threshold, Toom6Threshold, FftThreshold, SqrThreshold, NttThreshold, NttBalancedFrom, Toom8Threshold });
+            Convolve(a, b, acc, k, pm, nBits, Limits{ c.Kara, c.Toom3, c.Toom4, c.Toom6, c.Fft, c.Sqr, c.Ntt, c.NttBalanced, c.Toom8, 0, 0, 0, &c });
             FoldMod(acc, r);
             return;
         }
     }
     std::vector<uint64_t> prod(a.size() + b.size());
-    Multiply(a, b, prod);
+    Multiply(a, b, prod, c);
     FoldMod(prod, r);
 }
 

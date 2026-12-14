@@ -30,13 +30,18 @@ CSpan Mid(CSpan x, size_t k, size_t l)
 
 void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r)
 {
+    MultiplyLow(a, b, r, SettingsSnapshot::Current());
+}
+
+void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r, const SettingsSnapshot& cfg)
+{
     size_t n = r.size();
     a = Low(a, n);
     b = Low(b, n);
     if (a.empty() || b.empty()) { std::memset(r.data(), 0, r.size_bytes()); return; }
     size_t la = a.size(), lb = b.size();
-    bool whole = MulLoFullFrom > 0 && n >= (size_t)MulLoFullFrom;   // on the NTT the whole costs less
-    if (std::min(la, lb) < (size_t)MulLoThreshold || n < 8 || whole)
+    bool whole = cfg.MulLoFull > 0 && n >= (size_t)cfg.MulLoFull;   // on the NTT the whole costs less
+    if (std::min(la, lb) < (size_t)cfg.MulLo || n < 8 || whole)
     {
 #if FULLINT_X86_FAMILY
         if (!whole && KernelChoice::MulAdx() && n <= la + lb)   // MulLoAdx.asm (x86: in 32-bit digits)
@@ -52,7 +57,7 @@ void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r)
         }
 #endif
         std::vector<uint64_t> full(la + lb);
-        Multiply(a, b, full);
+        Multiply(a, b, full, cfg);
         std::memset(r.data(), 0, r.size_bytes());
         size_t w = std::min(n, la + lb);
         std::copy(full.end() - w, full.end(), r.end() - w);
@@ -63,7 +68,7 @@ void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r)
     // low_n(a0·b0): a0, b0 the low k words (2k >= n words of product)
     CSpan a0 = Low(a, k), b0 = Low(b, k);
     std::vector<uint64_t> full(a0.size() + b0.size());
-    Multiply(a0, b0, full);
+    Multiply(a0, b0, full, cfg);
     std::memset(r.data(), 0, r.size_bytes());
     size_t w = std::min(n, full.size());
     std::copy(full.end() - w, full.end(), r.end() - w);
@@ -75,19 +80,19 @@ void Karatsuba::MultiplyLow(CSpan a, CSpan b, Span r)
     if (a.data() == b.data() && la == lb)   // a square: the two terms are one, twice
     {
         if (a1.empty()) return;
-        MultiplyLow(a1, Low(a, l), t);
+        MultiplyLow(a1, Low(a, l), t, cfg);
         FullIntCore::Add(top, t, top);
         FullIntCore::Add(top, t, top);
         return;
     }
     if (!a1.empty())
     {
-        MultiplyLow(a1, Low(b, l), t);
+        MultiplyLow(a1, Low(b, l), t, cfg);
         FullIntCore::Add(top, t, top);              // a carry out of the top: dropped (mod β^n)
     }
     if (!b1.empty())
     {
-        MultiplyLow(Low(a, l), b1, t);
+        MultiplyLow(Low(a, l), b1, t, cfg);
         FullIntCore::Add(top, t, top);
     }
 }

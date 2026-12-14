@@ -22,13 +22,20 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   keeps `auto` unless another version wins. C++: `Tuning::SetText`, `Tuning::Format`,
   `Setting::Names`; `fullint_bench_api --set kdiv=baseline`. .NET: `FullIntSetting.ValueNames`,
   `Format`, `TryParseValue`, `Check`.
-- **Added - tuning in the background (.NET):** `FullIntTuning.TuneInBackground(options, savePath)`
-  and `EnsureProfileInBackground(path, options)`: the tuner times its operations on its own copy of
-  the settings while the application computes, then the tuned thresholds replace the current ones
-  at once (an operation already running finishes on the old ones); `FULLINT_PROFILE=background` (or
-  `background:<path>`) at start-up, `EnvironmentTuning` its task. The kernel versions stay with the
-  synchronous tuner. Underneath: the settings as one immutable snapshot an operation takes once at
-  its start (`SettingsSnapshot`), a change or a loaded profile publishes a new one in one step.
+- **Added - tuning in the background:** the tuner times its operations on its own copy of the
+  settings while the application computes, then the tuned thresholds replace the current ones at
+  once (an operation already running finishes on the old ones); `FULLINT_PROFILE=background` (or
+  `background:<path>`) at start-up. The kernel versions stay with the synchronous tuner.
+  Underneath: the settings as one immutable snapshot an operation takes once at its start, a change
+  or a loaded profile publishes a new one in one step.
+- **.NET:** `FullIntTuning.TuneInBackground(options, savePath)`, `EnsureProfileInBackground(path,
+  options)` (tasks), `EnvironmentTuning`.
+- **C++:** `Tuning::TuneInBackground([options, savePath])`, `EnsureProfileInBackground(path[,
+  options])` (futures), `EnvironmentTuning()`; at exit a running tuning stops and is waited for.
+  `<fullnumerics/Settings.h>`: `SettingsSnapshot` (`Current`, `Set`, `Publish`, `Defaults(CpuKind)`);
+  the old thresholds (`Karatsuba::Threshold`, ...) read and write it. **Changed:** `Tuning::Setting`
+  - `Value` is a function now (`Value()`, `SetValue(v)`), `Group` the kernel group's variable,
+  `Field` a threshold's snapshot field.
 - **Added - first-run tuning:** `Tuning::EnsureProfile(path[, options], &tuned, &error)` /
   `FullIntTuning.TryEnsureProfile(path, options, out tuned, out error)` - loads the profile of this
   CPU at path, or (no file, another CPU's, no own section) tunes on the calling thread pinned to the

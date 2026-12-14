@@ -41,7 +41,7 @@ struct ShiftedPower
 constinit std::mutex shiftedLock;
 constinit std::vector<std::unique_ptr<ShiftedPower>> shifted;
 
-const ShiftedPower& ShiftedDecimalPower(int k, const FullInt& pk)
+const ShiftedPower& ShiftedDecimalPower(int k, const FullInt& pk, const SettingsSnapshot& cfg)
 {
     std::lock_guard<std::mutex> guard(shiftedLock);
     if ((int)shifted.size() <= k) shifted.resize(k + 1);
@@ -53,8 +53,8 @@ const ShiftedPower& ShiftedDecimalPower(int k, const FullInt& pk)
         auto e = std::make_unique<ShiftedPower>();
         e->p = FullInt(false, w.subspan(0, w.size() - z));
         e->zeros = z;
-        if (w.size() - z >= (size_t)DecimalConversion::PreparedFrom)
-            e->prepared = std::make_unique<NewtonDivision::Prepared>(NewtonDivision::Prepare(e->p.Words()));
+        if (w.size() - z >= (size_t)cfg.Prepared)
+            e->prepared = std::make_unique<NewtonDivision::Prepared>(NewtonDivision::Prepare(e->p.Words(), cfg));
         shifted[k] = std::move(e);
     }
     return *shifted[k];
@@ -131,24 +131,24 @@ const FullInt& FullIntEngine::DecimalPower(int k)
     return *powers[k];
 }
 
-std::string FullIntEngine::ToDecStringRecursive(const FullInt& value)
+std::string FullIntEngine::ToDecStringRecursive(const FullInt& value, const SettingsSnapshot& cfg)
 {
     FullInt magnitude = abs(value);
     size_t capacity = (size_t)(value.size_ * 19.27) + 2;   // 64·log10(2) = 19.266 digits per word
     std::unique_ptr<char[]> text(new char[capacity + 1]);
-    size_t start = WriteDecimal(magnitude, text.get(), capacity + 1, -1);
+    size_t start = WriteDecimal(magnitude, text.get(), capacity + 1, -1, cfg);
     if (value.neg_) text[--start] = '-';
     return std::string(text.get() + start, capacity + 1 - start);
 }
 
 // x's digits right-aligned at text[.. end); width >= 0: exactly width digits (leading zeros),
 // -1: no padding (the top part). Returns the start index.
-size_t FullIntEngine::WriteDecimal(const FullInt& x, char* text, size_t end, ptrdiff_t width)
+size_t FullIntEngine::WriteDecimal(const FullInt& x, char* text, size_t end, ptrdiff_t width, const SettingsSnapshot& cfg)
 {
     CSpan w = x.Words();
-    if (w.size() <= (size_t)DecimalConversion::ToStringThreshold)
+    if (w.size() <= (size_t)cfg.ToStr)
     {
-        size_t start = WriteDecimalLeaf(w, text, end);
+        size_t start = WriteDecimalLeaf(w, text, end, cfg);
         if (width < 0) return start;
         size_t padded = end - (size_t)width;
         for (size_t i = padded; i < start; i++) text[i] = '0';
@@ -158,7 +158,7 @@ size_t FullIntEngine::WriteDecimal(const FullInt& x, char* text, size_t end, ptr
     // P_k of about half of x's words
     int k = 0;
     while ((size_t)DecimalPowerWords(k + 1) * 2 <= w.size()) k++;
-    const ShiftedPower& sp = ShiftedDecimalPower(k, DecimalPower(k));
+    const ShiftedPower& sp = ShiftedDecimalPower(k, DecimalPower(k), cfg);
     size_t z = sp.zeros;
     CSpan pw = sp.p.Words(), xh = w.subspan(0, w.size() - z), xl = w.subspan(w.size() - z);
     FullInt q, rh;
@@ -167,14 +167,14 @@ size_t FullIntEngine::WriteDecimal(const FullInt& x, char* text, size_t end, ptr
         // the same P_k divides 2^level numbers: its reciprocal once, then a product for the
         // quotient and one (cyclic when long) for the remainder per division
         uint32_t lq = (uint32_t)(xh.size() - pw.size() + 1), lr = (uint32_t)pw.size() + 2;
-        NewtonDivision::DivRem(xh, *sp.prepared, Span(q.Prepare(lq), lq), Span(rh.Prepare(lr), lr));
+        NewtonDivision::DivRem(xh, *sp.prepared, Span(q.Prepare(lq), lq), Span(rh.Prepare(lr), lr), cfg);
         q.Normalize(false);
         rh.Normalize(false);
     }
     else if (z == 0)
-        divRem(x, sp.p, &q, &rh);
+        divRem(x, sp.p, &q, &rh, &cfg);
     else
-        divRem(FullInt(false, xh), sp.p, &q, &rh);
+        divRem(FullInt(false, xh), sp.p, &q, &rh, &cfg);
     // r = r'·β^z + xl
     FullInt r;
     CSpan rw = rh.Words();
@@ -184,15 +184,15 @@ size_t FullIntEngine::WriteDecimal(const FullInt& x, char* text, size_t end, ptr
     if (z) std::memcpy(pr + rw.size(), xl.data(), xl.size_bytes());
     r.Normalize(false);
     size_t low = (size_t)19 << k;
-    WriteDecimal(r, text, end, (ptrdiff_t)low);
-    return WriteDecimal(q, text, end - low, width < 0 ? -1 : width - (ptrdiff_t)low);
+    WriteDecimal(r, text, end, (ptrdiff_t)low, cfg);
+    return WriteDecimal(q, text, end - low, width < 0 ? -1 : width - (ptrdiff_t)low, cfg);
 }
 
 // the kernel on a short number; zero writes nothing
-size_t FullIntEngine::WriteDecimalLeaf(CSpan w, char* text, size_t end)
+size_t FullIntEngine::WriteDecimalLeaf(CSpan w, char* text, size_t end, const SettingsSnapshot& cfg)
 {
 #if FULLINT_WORD64
-    if (w.size() >= (size_t)DecimalConversion::FractionFrom && w.size() <= (size_t)DecimalConversion::FractionMaxWords)
+    if (w.size() >= (size_t)cfg.Fraction && w.size() <= (size_t)DecimalConversion::FractionMaxWords)
         return WriteDecimalFraction(w, text, end);
 #endif
 #if FULLINT_ARM32   // (a 64-bit division is a library call there: the kernel below, by reciprocals, 2.4x faster)
@@ -222,21 +222,21 @@ size_t FullIntEngine::WriteDecimalLeaf(CSpan w, char* text, size_t end)
 }
 
 // decimal digits (checked by the caller) to a non-negative number
-FullInt FullIntEngine::ParseDecimal(std::string_view digits)
+FullInt FullIntEngine::ParseDecimal(std::string_view digits, const SettingsSnapshot& cfg)
 {
-    if (digits.size() <= (size_t)DecimalConversion::ParseThreshold) return ParseDecimalLeaf(digits);
+    if (digits.size() <= (size_t)cfg.Parse) return ParseDecimalLeaf(digits);
 
     // the low part: the largest 19·2^k digits below the length (at least half of them)
     int k = 0;
     while (((size_t)19 << (k + 1)) < digits.size()) k++;
     size_t low = (size_t)19 << k;
-    FullInt high = ParseDecimal(digits.substr(0, digits.size() - low));
-    FullInt lowValue = ParseDecimal(digits.substr(digits.size() - low));
+    FullInt high = ParseDecimal(digits.substr(0, digits.size() - low), cfg);
+    FullInt lowValue = ParseDecimal(digits.substr(digits.size() - low), cfg);
     // high·P_k = (high·P')·β^z: the product with P_k without its zero low words (about 0.7 of its
     // words, as the divisions of ToString)
-    const ShiftedPower& sp = ShiftedDecimalPower(k, DecimalPower(k));
-    if (sp.zeros == 0) return add(mult(high, sp.p), lowValue);
-    FullInt t = mult(high, sp.p);
+    const ShiftedPower& sp = ShiftedDecimalPower(k, DecimalPower(k), cfg);
+    if (sp.zeros == 0) return add(mult(high, sp.p, cfg), lowValue);
+    FullInt t = mult(high, sp.p, cfg);
     CSpan tw = t.Words();
     size_t lead = 0;
     while (lead + 1 < tw.size() && tw[lead] == 0) lead++;

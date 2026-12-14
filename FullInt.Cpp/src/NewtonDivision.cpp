@@ -154,7 +154,12 @@ void Finish(CSpan rem, int sigma, Span r)
 
 void NewtonDivision::DivRem(CSpan a, CSpan b, Span q, Span r)
 {
-    DivRem(a, b, q, r, Split, InverseBase);
+    DivRem(a, b, q, r, SettingsSnapshot::Current());
+}
+
+void NewtonDivision::DivRem(CSpan a, CSpan b, Span q, Span r, const SettingsSnapshot& cfg)
+{
+    DivRem(a, b, q, r, cfg.Split, cfg.InverseBase, (size_t)cfg.Cyclic, cfg);
 }
 
 void NewtonDivision::DivRem(CSpan a, CSpan b, Span q, Span r, int split, int inverseBase)
@@ -164,7 +169,12 @@ void NewtonDivision::DivRem(CSpan a, CSpan b, Span q, Span r, int split, int inv
 
 void NewtonDivision::DivRem(CSpan a, CSpan b, Span q, Span r, int split, int inverseBase, size_t cyclicFrom)
 {
-    if (cyclicFrom == 0) cyclicFrom = (size_t)CyclicFrom;
+    DivRem(a, b, q, r, split, inverseBase, cyclicFrom, SettingsSnapshot::Current());
+}
+
+void NewtonDivision::DivRem(CSpan a, CSpan b, Span q, Span r, int split, int inverseBase, size_t cyclicFrom, const SettingsSnapshot& cfg)
+{
+    if (cyclicFrom == 0) cyclicFrom = (size_t)cfg.Cyclic;
     if (split < 0) throw std::out_of_range("split");
     if (inverseBase < 2) throw std::out_of_range("inverseBase");
     size_t n = b.size();
@@ -173,18 +183,23 @@ void NewtonDivision::DivRem(CSpan a, CSpan b, Span q, Span r, int split, int inv
     // B' = B << sigma: n words, top bit set
     Words bShifted(n + 1);
     FullIntCore::ShiftLeft(b, sigma, bShifted);
-    Run(a, CSpan(bShifted).subspan(1), sigma, nullptr, split, inverseBase, cyclicFrom, q, r);
+    Run(a, CSpan(bShifted).subspan(1), sigma, nullptr, split, inverseBase, cyclicFrom, q, r, cfg);
 }
 
 NewtonDivision::Prepared NewtonDivision::Prepare(CSpan b)
+{
+    return Prepare(b, SettingsSnapshot::Current());
+}
+
+NewtonDivision::Prepared NewtonDivision::Prepare(CSpan b, const SettingsSnapshot& cfg)
 {
     Prepared p;
     size_t n = b.size();
     p.sigma = FullHelper::LeadingZeroCount(b[0]);
     p.shifted.assign(n + 1, 0);
     FullIntCore::ShiftLeft(b, p.sigma, p.shifted);
-    p.inverse = Inverse(CSpan(p.shifted).subspan(1), InverseBase, (size_t)CyclicFrom);   // n + 1 words
-    if (n >= (size_t)Karatsuba::NttThreshold / 2 && Karatsuba::NttWorth(2 * n, n >= (size_t)Karatsuba::NttThreshold))
+    p.inverse = Inverse(CSpan(p.shifted).subspan(1), cfg.InverseBase, (size_t)cfg.Cyclic, cfg);   // n + 1 words
+    if (n >= (size_t)cfg.Ntt / 2 && Karatsuba::NttWorth(2 * n, n >= (size_t)cfg.Ntt))
     {
         p.inverseImage = Karatsuba::NttPrepare(CSpan(p.inverse).subspan(1), 2 * n, false);
         if (size_t m = Karatsuba::NttCyclicLength(n)) p.divisorImage = Karatsuba::NttPrepare(CSpan(p.shifted).subspan(1), m, true);
@@ -194,7 +209,12 @@ NewtonDivision::Prepared NewtonDivision::Prepare(CSpan b)
 
 void NewtonDivision::DivRem(CSpan a, const Prepared& p, Span q, Span r)
 {
-    Run(a, CSpan(p.shifted).subspan(1), p.sigma, &p.inverse, 1, InverseBase, (size_t)CyclicFrom, q, r, false, &p);
+    DivRem(a, p, q, r, SettingsSnapshot::Current());
+}
+
+void NewtonDivision::DivRem(CSpan a, const Prepared& p, Span q, Span r, const SettingsSnapshot& cfg)
+{
+    Run(a, CSpan(p.shifted).subspan(1), p.sigma, &p.inverse, 1, cfg.InverseBase, (size_t)cfg.Cyclic, q, r, cfg, false, &p);
 }
 
 // the division by B' = B << sigma (n words, top bit set); inverseN: B''s whole reciprocal (n + 1
@@ -202,17 +222,22 @@ void NewtonDivision::DivRem(CSpan a, const Prepared& p, Span q, Span r)
 // length the split asks for, computed here
 void NewtonDivision::Quotient(CSpan a, CSpan b, Span q)
 {
+    Quotient(a, b, q, SettingsSnapshot::Current());
+}
+
+void NewtonDivision::Quotient(CSpan a, CSpan b, Span q, const SettingsSnapshot& cfg)
+{
     size_t n = b.size();
     int sigma = FullHelper::LeadingZeroCount(b[0]);
     Words bShifted(n + 1);
     FullIntCore::ShiftLeft(b, sigma, bShifted);
     Words r(n + 2);
-    if (Run(a, CSpan(bShifted).subspan(1), sigma, nullptr, Split, InverseBase, (size_t)CyclicFrom, q, r, true)) return;
-    Run(a, CSpan(bShifted).subspan(1), sigma, nullptr, Split, InverseBase, (size_t)CyclicFrom, q, r);
+    if (Run(a, CSpan(bShifted).subspan(1), sigma, nullptr, cfg.Split, cfg.InverseBase, (size_t)cfg.Cyclic, q, r, cfg, true)) return;
+    Run(a, CSpan(bShifted).subspan(1), sigma, nullptr, cfg.Split, cfg.InverseBase, (size_t)cfg.Cyclic, q, r, cfg);
 }
 
 bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_t>* inverseN, int split, int inverseBase,
-                         size_t cyclicFrom, Span q, Span r, bool quotientOnly, const Prepared* prepared)
+                         size_t cyclicFrom, Span q, Span r, const SettingsSnapshot& cfg, bool quotientOnly, const Prepared* prepared)
 {
     size_t la = a.size(), n = bn.size();
     // quotientOnly: A'·β, the quotient one guard word longer
@@ -250,13 +275,13 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
         }
         else
         {
-            if (split == 0) split = qn >= 2 * n ? LongSplit : n < (size_t)SplitFrom ? 1 : Split3(n) ? 3 : 2;
+            if (split == 0) split = qn >= 2 * n ? cfg.LongSplit : n < (size_t)cfg.SplitFrom ? 1 : Split3(n, cfg) ? 3 : 2;
             // blocks of n / split words (k divisor lengths of quotient: of qn / (k·split) if
             // shorter): a quotient a word or two over (the shift of A, the guard word) goes into a
             // short first block, the others keep the even length
             size_t k = std::max<size_t>(1, qn / n);
             s = std::max<size_t>(1, std::min(n / (size_t)split, qn / (k * (size_t)split)));
-            own = Inverse(bn.subspan(0, s), inverseBase, cyclicFrom);   // s + 1 words
+            own = Inverse(bn.subspan(0, s), inverseBase, cyclicFrom, cfg);   // s + 1 words
             inv = &own;
         }
 
@@ -274,7 +299,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
         // B' folded modulo β^m - 1 once (the transform takes no longer operand)
         size_t kw = CrtWords;
         Words bf;
-        if (wrap && !bImage && WrapLowPercent > 0 && mw > n && 8 * n < 7 * mw)
+        if (wrap && !bImage && cfg.WrapLow > 0 && mw > n && 8 * n < 7 * mw)
         {
             size_t mc = Karatsuba::NttCyclicLength(n / 2 + 1);
             while (mc > 0)
@@ -283,7 +308,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
                 if (next == 0 || next >= n) break;
                 mc = next;
             }
-            if (mc > 0 && mc < n && 100 * (n - mc + CrtWords) <= (size_t)WrapLowPercent * n && n - mc + CrtWords <= mc && s <= mc)
+            if (mc > 0 && mc < n && 100 * (n - mc + CrtWords) <= (size_t)cfg.WrapLow * n && n - mc + CrtWords <= mc && s <= mc)
             {
                 mw = mc;
                 kw = n - mc + CrtWords;
@@ -300,7 +325,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
         // a forward transform fewer from the second block on
         Karatsuba::NttImage ownB, ownI;
         size_t fullBlocks = (qn - t) / s + (t == s ? 1 : 0);
-        if (!prepared && ShareFrom > 0 && fullBlocks >= (size_t)ShareFrom)
+        if (!prepared && cfg.Share > 0 && fullBlocks >= (size_t)cfg.Share)
         {
             if (wrap && 8 * s >= n && mw >= cyclicFrom && Karatsuba::NttCyclicLength(mw) == mw)
             {
@@ -308,7 +333,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
                 if (ownB.L) bImage = &ownB;
             }
             size_t L = Karatsuba::NttCyclicLength(2 * s);   // the full product's transform: 2·(2s) digits
-            if (L && s >= (size_t)Karatsuba::NttThreshold / 2 && 6 * (2 * s) >= 5 * L)
+            if (L && s >= (size_t)cfg.Ntt / 2 && 6 * (2 * s) >= 5 * L)
             {
                 ownI = Karatsuba::NttPrepare(CSpan(*inv).subspan(1, s), 2 * s, false);
                 if (ownI.L) iImage = &ownI;
@@ -328,7 +353,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
             // product, whose length stays on the transform sizes (t + 1 words would not)
             Span p = Span(prod).subspan(0, 2 * t + 1);
             if (iImage && t == s) Karatsuba::NttMultiplyImage(xs.subspan(0, t), *iImage, p.subspan(1));
-            else if (HighHalves && t >= (size_t)Karatsuba::MulHiThreshold && t < (size_t)HighHalvesBelow)
+            else if (HighHalves && t >= (size_t)Karatsuba::MulHiThreshold && t < (size_t)cfg.HighHalvesBelow)
             {
                 // only the top t words count: the high half alone (MultiplyHigh), one word longer
                 // (both factors a zero word below) - its error then at most 1 in q̂'s lowest word
@@ -339,7 +364,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
                 Karatsuba::MultiplyHigh(ha, hb, hr);
                 std::copy(hr.begin(), hr.begin() + t, p.begin() + 1);
             }
-            else Karatsuba::Multiply(xs.subspan(0, t), CSpan(*inv).subspan(1, t), p.subspan(1));
+            else Karatsuba::Multiply(xs.subspan(0, t), CSpan(*inv).subspan(1, t), p.subspan(1), cfg);
             p[0] = 0;
             for (uint64_t v = (*inv)[0]; v > 0; v--)
                 p[0] += FullIntCore::Add(p.subspan(1, t), xs.subspan(0, t), p.subspan(1, t));
@@ -360,9 +385,9 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
             {
                 Karatsuba::FoldMod(xs, xm);
                 if (bImage) Karatsuba::NttMultiplyImage(qb, *bImage, tm);
-                else Karatsuba::MultiplyMod(bm, qb, tm, cyclicFrom);
+                else Karatsuba::MultiplyMod(bm, qb, tm, cyclicFrom, cfg);
                 if (kw == CrtWords) LowProduct(bn, qb, tlw);
-                else Karatsuba::MultiplyLow(bn, qb, tlw);
+                else Karatsuba::MultiplyLow(bn, qb, tlw, cfg);
                 bool negative = CrtResidue(xm, tm, CSpan(xs).subspan(xs.size() - kw), tlw, xv);   // R = X - T, |R| in xv
                 size_t lv = xv.size();
                 // R < 0: R += B', q̂ -= 1 (|R| > B' stays negative: |R| - B'; else B' - |R|)
@@ -386,7 +411,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
                 // is below 8·B' < β^(n+2) / 2 in size, its low n + 2 words give it back
                 size_t ml = n + 2;
                 Span tl = Span(tb).subspan(0, ml), xl = Span(x).subspan(0, ml);
-                Karatsuba::MultiplyLow(bn, qb, tl);
+                Karatsuba::MultiplyLow(bn, qb, tl, cfg);
                 std::copy(xs.end() - ml, xs.end(), xl.begin());   // (xs starts at x: overlapping copy forward)
                 bool negative = SignedLow(xl, tl);                // R = X - T, |R| in xl
                 while (negative)
@@ -405,7 +430,7 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
 
             // T = q̂·B';  q̂ -= 1 while T > X;  R = X - T;  q̂ += 1 while R >= B'
             Span tt = Span(tb).subspan(0, n + t);
-            Karatsuba::Multiply(bn, qb, tt);
+            Karatsuba::Multiply(bn, qb, tt, cfg);
             while (FullIntCore::Compare(tt, xs) > 0)
             {
                 FullIntCore::Sub(tt, bn, tt);
@@ -432,10 +457,15 @@ bool NewtonDivision::Run(CSpan a, CSpan bn, int sigma, const std::vector<uint64_
 
 std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase)
 {
-    return Inverse(d, inverseBase, (size_t)CyclicFrom);
+    return Inverse(d, inverseBase, (size_t)SettingsSnapshot::Current().Cyclic);
 }
 
 std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t cyclicFrom)
+{
+    return Inverse(d, inverseBase, cyclicFrom, SettingsSnapshot::Current());
+}
+
+std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t cyclicFrom, const SettingsSnapshot& cfg)
 {
     size_t s = d.size();
     if (s <= (size_t)inverseBase || s < 4)
@@ -448,7 +478,7 @@ std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t c
     }
 
     size_t h = s / 2 + 1;
-    Words ih = Inverse(d.subspan(0, h), inverseBase, cyclicFrom);   // h + 1 words
+    Words ih = Inverse(d.subspan(0, h), inverseBase, cyclicFrom, cfg);   // h + 1 words
 
     // e = β^(s+h) - D·Ih  (|e| < β^(s+2))
     bool eNegative;
@@ -456,14 +486,14 @@ std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t c
     CSpan et;
     // (below cyclicFrom too where s fills the transform to 7/8: CyclicFullFrom)
     size_t cf = cyclicFrom;
-    if (s < cf && CyclicFullFrom > 0 && s >= (size_t)CyclicFullFrom && 7 * Karatsuba::MulModLength(s, s) <= 8 * s) cf = s;
+    if (s < cf && cfg.CyclicFull > 0 && s >= (size_t)cfg.CyclicFull && 7 * Karatsuba::MulModLength(s, s) <= 8 * s) cf = s;
     if (s >= cf)
     {
         // long: D·Ih only modulo β^m - 1 (m >= s) and its low CrtWords words: e = β^(s+h) - P
         // (β^((s+h) mod m) there, its low words 0), |e| < β^(s+2) < β^(m+k) / 2 (CrtResidue)
         size_t m = Karatsuba::MulModLength(s, cf);
         Words pm(m), xm(m);
-        Karatsuba::MultiplyMod(d, ih, pm, cf);
+        Karatsuba::MultiplyMod(d, ih, pm, cf, cfg);
         xm[m - 1 - (s + h) % m] = 1;
         uint64_t pl[CrtWords], zl[CrtWords] = {};
         LowProduct(d, ih, Span(pl, CrtWords));
@@ -475,7 +505,7 @@ std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t c
     else
     {
         p.assign(s + h + 1, 0);
-        Karatsuba::Multiply(d, ih, p);
+        Karatsuba::Multiply(d, ih, p, cfg);
         eNegative = p[0] != 0;
         if (eNegative) p[0]--;                                        // |e| = P - β^(s+h)
         else NegateLow(Span(p).subspan(1));                           // |e| = β^(s+h) - P
@@ -489,7 +519,7 @@ std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t c
     // Ih·e with Ih's top word v (1, or 2 for a power of two) apart: e·v·β^h + Ih'·e
     size_t le = et.size();
     Words c(ih.size() + le);
-    if (HighHalves && h >= (size_t)Karatsuba::MulHiThreshold && h < (size_t)HighHalvesBelow && le <= h + 1 && le + 2 >= h)
+    if (HighHalves && h >= (size_t)Karatsuba::MulHiThreshold && h < (size_t)cfg.HighHalvesBelow && le <= h + 1 && le + 2 >= h)
     {
         // only c's top le + 1 words count (the low h words of Ih'·e drop but for their carry):
         // the high half alone, square (the shorter factor zero words above) and a word longer
@@ -501,7 +531,7 @@ std::vector<uint64_t> NewtonDivision::Inverse(CSpan d, int inverseBase, size_t c
         Karatsuba::MultiplyHigh(ha, hb, hr);
         std::copy(hr.end() - (le + 1), hr.end() - 1, c.begin() + 1);
     }
-    else Karatsuba::Multiply(CSpan(ih).subspan(1), et, Span(c).subspan(1));
+    else Karatsuba::Multiply(CSpan(ih).subspan(1), et, Span(c).subspan(1), cfg);
     for (uint64_t v = ih[0]; v > 0; v--)
         c[0] += FullIntCore::Add(Span(c).subspan(1, le), et, Span(c).subspan(1, le));
     CSpan cs = DeleteZeros(CSpan(c).subspan(0, c.size() - (h + 1)));   // / β^(h+1)

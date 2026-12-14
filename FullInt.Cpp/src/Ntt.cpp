@@ -663,7 +663,7 @@ size_t TftChoose(size_t nd, size_t& L, size_t& S)
     L = 16;
     while (L < nd) L *= 2;
     size_t best = 0, bestLen = Length(nd);
-    for (size_t s = 8; s <= (size_t)std::max(8, Karatsuba::NttTftBlocks); s *= 2)
+    for (size_t s = 8; s <= (size_t)std::max(8, (int)Karatsuba::NttTftBlocks); s *= 2)
     {
         size_t M = L / s, j = (nd + M - 1) / M;
         if (M < 64 || 16 * j >= 15 * s || j * M >= bestLen) continue;   // (15/16 loses to 2^a)
