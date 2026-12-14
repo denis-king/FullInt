@@ -13,6 +13,7 @@
 ; =============================================================================
 
 %include "abi86.inc"
+KERNELS_ANCHOR 0x140
 CODE_SECTION
 
 ENTRY Fullint64CpuFeatures

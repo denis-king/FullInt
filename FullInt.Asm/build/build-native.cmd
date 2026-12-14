@@ -84,7 +84,9 @@ if exist "%OBJ%" rmdir /s /q "%OBJ%"
 mkdir "%OBJ%" || exit /b 1
 if not exist "%BIN%" mkdir "%BIN%" || exit /b 1
 
-set "NASMFLAGS=%NASMFORMAT% -Xvc"
+rem FULLINT_NO_ANCHOR: the kernels alone are this DLL's code, its block starts on a page already
+rem (abi.inc KERNELS_ANCHOR: for the C++ library, where C++ code goes before them)
+set "NASMFLAGS=%NASMFORMAT% -Xvc -DFULLINT_NO_ANCHOR"
 if /I "%CONFIG%"=="Debug" set "NASMFLAGS=%NASMFLAGS% -g"
 
 rem --- assemble -------------------------------------------------------------

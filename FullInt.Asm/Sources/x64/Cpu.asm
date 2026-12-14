@@ -1,6 +1,7 @@
 
 default rel
 %include "abi.inc"
+KERNELS_ANCHOR 0xE00
 CODE_SECTION
 
 ; =============================================================================
