@@ -10,7 +10,8 @@ namespace FullNumerics
         /// 0.72-0.83 at 64-256 words, 0.80-0.92 at 512-2048.
         /// </summary>
         // ARM64: 24 (TryTune, twice each: Neoverse-N1 0.76 of 96, GitHub's Neoverse-N2 24 as well).
-        public static int MulLoThreshold { get; set; } =
+        public static int MulLoThreshold { get => SettingsSnapshot.Current.MulLo; set => SettingsSnapshot.Set(s => s.MulLo = value); }
+        internal static readonly int DefaultMulLoThreshold =
             System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? 24 : 96;
 
         /// <summary>
@@ -20,7 +21,8 @@ namespace FullNumerics
         /// 1.11-1.65 (864: 0.87), x86 256-16384 1.0-2.1; Neoverse-N1 1024-16384 1.07-1.56; the
         /// NTT's threshold rounded up to a power of two here.
         /// </summary>
-        public static int MulLoFullFrom { get; set; } = Environment.Is64BitProcess ? (ArmCpu.Wide ? 4096 : 1024)
+        public static int MulLoFullFrom { get => SettingsSnapshot.Current.MulLoFull; set => SettingsSnapshot.Set(s => s.MulLoFull = value); }
+        internal static readonly int DefaultMulLoFullFrom = Environment.Is64BitProcess ? (ArmCpu.Wide ? 4096 : 1024)
             : System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm ? 0
             : 256;
 
@@ -30,23 +32,27 @@ namespace FullNumerics
         ///   (a0, b0: the low k words, a1, b1: the next l words; the words above n do not matter)
         /// one full product of k words and two short ones of l words.
         /// </summary>
-        public static void MultiplyLow(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> r)
+        public static void MultiplyLow(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> r) =>
+            MultiplyLow(core, a, b, r, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the thresholds of a snapshot.</summary>
+        public static void MultiplyLow(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> r, SettingsSnapshot s)
         {
             int n = r.Length;
             a = Low(a, n);
             b = Low(b, n);
             if (a.Length == 0 || b.Length == 0) { r.Clear(); return; }
             int la = a.Length, lb = b.Length;
-            if (MulLoFullFrom > 0 && n >= MulLoFullFrom && NativeNtt(core))   // on the NTT the whole costs less
+            if (s.MulLoFull > 0 && n >= s.MulLoFull && NativeNtt(core))   // on the NTT the whole costs less
             {
                 var whole = new ulong[la + lb];
-                Multiply(core, a, b, whole);
+                Multiply(core, a, b, whole, s);
                 r.Clear();
                 int ww = Math.Min(n, whole.Length);
                 whole.AsSpan(whole.Length - ww).CopyTo(r.Slice(n - ww));
                 return;
             }
-            if (Math.Min(la, lb) < MulLoThreshold || n < 8)
+            if (Math.Min(la, lb) < s.MulLo || n < 8)
             {
                 if (n <= la + lb) { core.MultLow(a, b, r); return; }
                 r.Clear();
@@ -58,7 +64,7 @@ namespace FullNumerics
             // low_n(a0·b0): a0, b0 the low k words (2k >= n words of product)
             Span<ulong> a0 = Low(a, k), b0 = Low(b, k);
             var full = new ulong[a0.Length + b0.Length];
-            Multiply(core, a0, b0, full);
+            Multiply(core, a0, b0, full, s);
             r.Clear();
             int w = Math.Min(n, full.Length);
             full.AsSpan(full.Length - w).CopyTo(r.Slice(n - w));
@@ -69,12 +75,12 @@ namespace FullNumerics
             Span<ulong> a1 = Mid(a, k, l), b1 = Mid(b, k, l);
             if (a1.Length != 0)
             {
-                MultiplyLow(core, a1, Low(b, l), t);
+                MultiplyLow(core, a1, Low(b, l), t, s);
                 core.Add(top, t, top);                     // a carry out of the top: dropped (mod β^n)
             }
             if (b1.Length != 0)
             {
-                MultiplyLow(core, Low(a, l), b1, t);
+                MultiplyLow(core, Low(a, l), b1, t, s);
                 core.Add(top, t, top);
             }
         }

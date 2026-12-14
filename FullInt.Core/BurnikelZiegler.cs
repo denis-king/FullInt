@@ -32,17 +32,25 @@ namespace FullNumerics
         /// 256 words 27.7 against 29.0 at 96, equal above). It was 96 while every core call paid
         /// the full P/Invoke transition (128-word divisions were then 10-20% slower through it).
         /// </summary>
-        public static int Threshold { get; set; } = 48;
+        public static int Threshold { get => SettingsSnapshot.Current.Bz; set => SettingsSnapshot.Set(s => s.Bz = value); }
+        internal static readonly int DefaultThreshold = 48;
 
         /// <summary>
         /// The core.Div contract: a and b without leading zero words, a.Length &gt;= b.Length;
         /// q: a.Length - b.Length + 1 words, r: b.Length + 2 words (the value right-aligned).
         /// </summary>
         public static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r) =>
-            DivRem(core, a, b, q, r, Threshold);
+            DivRem(core, a, b, q, r, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the settings of a snapshot (the operation's, taken once at its start).</summary>
+        public static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, SettingsSnapshot cfg) =>
+            DivRem(core, a, b, q, r, cfg.Bz, cfg);
 
         /// <summary>Same, with an explicit threshold (tests and tuning; at least 2).</summary>
-        public static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int threshold)
+        public static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int threshold) =>
+            DivRem(core, a, b, q, r, threshold, SettingsSnapshot.Current);
+
+        private static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int threshold, SettingsSnapshot cfg)
         {
             if (threshold < 2) throw new ArgumentOutOfRangeException(nameof(threshold));
             int la = a.Length, lb = b.Length;
@@ -83,7 +91,7 @@ namespace FullNumerics
                 quotient[0] = 1;
             }
             if (h == 0) topN.CopyTo(ri);
-            else Div3n2n(core, tt, bn, quotient.AsSpan(1, h), ri, threshold, scratch);
+            else Div3n2n(core, tt, bn, quotient.AsSpan(1, h), ri, threshold, cfg, scratch);
 
             // then from the top: Z = [R, next block], one n-word quotient block per step
             var zz = new ulong[2 * n];
@@ -91,7 +99,7 @@ namespace FullNumerics
             {
                 ri.AsSpan().CopyTo(zz);   // (an array to an array: explicit, older compilers find CopyTo ambiguous)
                 at.Slice(n + h + p * n, n).CopyTo(zz.AsSpan(n));
-                Div2n1n(core, zz, bn, quotient.AsSpan(1 + h + p * n, n), ri, threshold, scratch);
+                Div2n1n(core, zz, bn, quotient.AsSpan(1 + h + p * n, n), ri, threshold, cfg, scratch);
             }
 
             // q: the low q.Length words (the quotient fits; any words above are zero)
@@ -107,7 +115,7 @@ namespace FullNumerics
 
         // A (2n) < B·β^n, B (n) with its top bit set -> Q (n), R (n)
         // scratch: Div2n1n(n) takes 3n/2 + Div3n2n, which takes 2n + 1 + Div2n1n(n/2); a leaf 2n + 3
-        private static void Div2n1n(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int threshold, Span<ulong> scratch)
+        private static void Div2n1n(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int threshold, SettingsSnapshot cfg, Span<ulong> scratch)
         {
             int n = b.Length;
             if (n < threshold)
@@ -122,13 +130,13 @@ namespace FullNumerics
             int k1 = (n + 1) / 2, k2 = n / 2;
             Span<ulong> r1 = scratch.Slice(0, n + k2);   // [R, A4] for the second step (fully written)
             Span<ulong> rest = scratch.Slice(n + k2);
-            Div3n2n(core, a.Slice(0, n + k1), b, q.Slice(0, k1), r1.Slice(0, n), threshold, rest);
+            Div3n2n(core, a.Slice(0, n + k1), b, q.Slice(0, k1), r1.Slice(0, n), threshold, cfg, rest);
             a.Slice(n + k1, k2).CopyTo(r1.Slice(n));
-            Div3n2n(core, r1, b, q.Slice(k1, k2), r, threshold, rest);
+            Div3n2n(core, r1, b, q.Slice(k1, k2), r, threshold, cfg, rest);
         }
 
         // A (n + k) < B·β^k, B = [B1 B2] (n, top bit set; B1 k words) -> Q (k), R (n)
-        private static void Div3n2n(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int threshold, Span<ulong> scratch)
+        private static void Div3n2n(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int threshold, SettingsSnapshot cfg, Span<ulong> scratch)
         {
             // k = q.Length: n / 2 inside the recursion; any 1 <= k < n for the top part of DivRem
             // (A: n + k words, B1: the top k words of B, B2: the other n - k)
@@ -142,7 +150,7 @@ namespace FullNumerics
             if (CompareEqualLength(a1, b1) < 0)
             {
                 x[0] = 0;
-                Div2n1n(core, a.Slice(0, 2 * k), b1, q, r1.Slice(1), threshold, rest);
+                Div2n1n(core, a.Slice(0, 2 * k), b1, q, r1.Slice(1), threshold, cfg, rest);
             }
             else
             {
@@ -153,7 +161,7 @@ namespace FullNumerics
             a3.CopyTo(x.Slice(k + 1));
 
             // R̂ = X - Q̂·B2, sign-magnitude in x
-            Karatsuba.Multiply(core, q, b2, d);   // writes all of d
+            Karatsuba.Multiply(core, q, b2, d, cfg);   // writes all of d
             bool negative = core.Sub(x, d, x) < 0;
 
             // R̂ < 0: R̂ += B, Q̂ -= 1. With |R̂| in x: |R̂| > B stays negative (|R̂| - B),
@@ -202,7 +210,11 @@ namespace FullNumerics
         /// a and b without leading zero words, a.Length &gt;= b.Length; q: a.Length - b.Length + 1 words.
         /// </summary>
         public static void Quotient(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q) =>
-            Quotient(core, a, b, q, Threshold);
+            Quotient(core, a, b, q, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the settings of a snapshot.</summary>
+        public static void Quotient(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, SettingsSnapshot cfg) =>
+            Quotient(core, a, b, q, cfg.Bz, cfg);
 
         /// <summary>
         /// <see cref="Quotient(IFullIntCore, Span{ulong}, Span{ulong}, Span{ulong})"/> splits (the top
@@ -211,7 +223,8 @@ namespace FullNumerics
         /// Zen 3, 2N / N, of the core's Div): 0.87 at 64 words, 0.81 at 96, 0.79 at 128, 0.75 at
         /// 192 (16..48 within noise; 96 or more: 1.0 up to that size).
         /// </summary>
-        public static int QuotientSplitFrom { get; set; } = 32;
+        public static int QuotientSplitFrom { get => SettingsSnapshot.Current.BzSplit; set => SettingsSnapshot.Set(s => s.BzSplit = value); }
+        internal static readonly int DefaultQuotientSplitFrom = 32;
 
         /// <summary>
         /// The engine sends a / b here from this many divisor words with a quotient up to about as
@@ -222,33 +235,40 @@ namespace FullNumerics
         /// 1.30 at 192; 5N / N: 0.90 at 48-64, 1.07 at 96).
         /// </summary>
         // ARM64 wide cores (.NET): 636 - TryTune on Neoverse-N2, 3 runs, 0.96 of 224 (N1 kept 224)
-        public static int QuotientFrom { get; set; } = ArmCpu.Wide ? 636 : 224;
+        public static int QuotientFrom { get => SettingsSnapshot.Current.BzQuotient; set => SettingsSnapshot.Set(s => s.BzQuotient = value); }
+        internal static readonly int DefaultQuotientFrom = ArmCpu.Wide ? 636 : 224;
 
-        public static bool QuotientByKernel(int la, int lb)
+        public static bool QuotientByKernel(int la, int lb) => QuotientByKernel(la, lb, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the settings of a snapshot.</summary>
+        public static bool QuotientByKernel(int la, int lb, SettingsSnapshot cfg)
         {
-            int qn = la - lb + 1, from = QuotientFrom;
+            int qn = la - lb + 1, from = cfg.BzQuotient;
             return qn <= lb + 2 ? lb < from : qn <= 2 * lb + 2 ? lb < from * 5 / 8 : lb < from * 5 / 16;
         }
 
         /// <summary>Same, with an explicit threshold (tests and tuning; at least 2).</summary>
-        public static void Quotient(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, int threshold)
+        public static void Quotient(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, int threshold) =>
+            Quotient(core, a, b, q, threshold, SettingsSnapshot.Current);
+
+        private static void Quotient(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, int threshold, SettingsSnapshot cfg)
         {
             if (threshold < 2) throw new ArgumentOutOfRangeException(nameof(threshold));
             int la = a.Length, n = b.Length;
             // work words on the stack up to Local words (an allocation each cost more than the
             // split saved on the small divisions), the heap above
             Span<ulong> rTmp = n + 2 <= Local ? stackalloc ulong[n + 2] : new ulong[n + 2];
-            if (la - n + 2 < QuotientSplitFrom && n <= la - n + 4)
+            if (la - n + 2 < cfg.BzSplit && n <= la - n + 4)
             {
                 // neither split nor cut below (see Approx): the exact division directly
-                ExactQuotient(core, a, b, q, threshold);
+                ExactQuotient(core, a, b, q, threshold, cfg);
                 return;
             }
             Span<ulong> ae = la + 1 <= Local ? stackalloc ulong[la + 1] : new ulong[la + 1];   // A·β
             a.CopyTo(ae);
             ae[la] = 0;
             Span<ulong> qa = la - n + 2 <= Local ? stackalloc ulong[la - n + 2] : new ulong[la - n + 2];
-            int err = Approx(core, ae, b, qa, threshold);
+            int err = Approx(core, ae, b, qa, threshold, cfg);
             ulong low = qa[qa.Length - 1];
             if (low >= (ulong)err && low <= ulong.MaxValue - (ulong)err)
             {
@@ -256,7 +276,7 @@ namespace FullNumerics
                 return;
             }
             q.Clear();
-            Exact(core, a, b, q, rTmp, threshold);
+            Exact(core, a, b, q, rTmp, threshold, cfg);
         }
 
         // Q̃ ≈ floor(A / B), returns E with |Q̃ - floor(A / B)| <= E, Q̃ >= 0. A may have leading
@@ -265,7 +285,7 @@ namespace FullNumerics
         //   the quotient by at most 1: B_t >= β^(qn+1), A/B >= A_t/(B_t + 1) >= A_t/B_t - 1/β).
         //   Otherwise the top half of the quotient exactly (with its remainder R), the low half
         //   approximately from [R, the low words of A] (which is then cut down again).
-        private static int Approx(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, int threshold)
+        private static int Approx(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, int threshold, SettingsSnapshot cfg)
         {
             q.Clear();
             a = FullHelper.DeleteZeros(a);
@@ -276,32 +296,32 @@ namespace FullNumerics
             if (n > qn + 2)
             {
                 int d = n - (qn + 2);
-                return Approx(core, a.Slice(0, la - d), b.Slice(0, n - d), q, threshold) + 1;
+                return Approx(core, a.Slice(0, la - d), b.Slice(0, n - d), q, threshold, cfg) + 1;
             }
             // below: the split costs more than it saves (and from 4 on only does the low half get
             // shorter: qn = 2 would split into a low half of 2 again, for ever)
-            if (qn < Math.Max(4, QuotientSplitFrom))
+            if (qn < Math.Max(4, cfg.BzSplit))
             {
-                ExactQuotient(core, a, b, q, threshold);
+                ExactQuotient(core, a, b, q, threshold, cfg);
                 return 0;
             }
 
             int k = qn / 2;
             Span<ulong> qq = q.Slice(q.Length - qn);
             Span<ulong> rem = n + 2 <= Local ? stackalloc ulong[n + 2] : new ulong[n + 2];
-            Exact(core, a.Slice(0, la - k), b, qq.Slice(0, qn - k), rem, threshold);
+            Exact(core, a.Slice(0, la - k), b, qq.Slice(0, qn - k), rem, threshold, cfg);
             Span<ulong> x = n + k <= Local ? stackalloc ulong[n + k] : new ulong[n + k];   // [R, the low k words of A]
             rem.Slice(2).CopyTo(x);
             a.Slice(la - k).CopyTo(x.Slice(n));
             Span<ulong> ql = k + 1 <= Local ? stackalloc ulong[k + 1] : new ulong[k + 1];
-            int e = Approx(core, x, b, ql, threshold);
+            int e = Approx(core, x, b, ql, threshold, cfg);
             core.Add(qq, ql, qq);                                          // the low k words are zero; a carry goes up
             return e;
         }
 
         // exact: q (right-aligned, at least the quotient's length) = A / B, r (n + 2 words) the
         // remainder right-aligned; A may have leading zero words, B not
-        private static void Exact(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int threshold)
+        private static void Exact(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int threshold, SettingsSnapshot cfg)
         {
             q.Clear();
             r.Clear();
@@ -313,20 +333,20 @@ namespace FullNumerics
                 return;
             }
             Span<ulong> qb = q.Slice(q.Length - (la - n + 1));
-            if (n >= 2 * threshold && la - n >= 2 * threshold) DivRem(core, a, b, qb, r, threshold);
+            if (n >= 2 * threshold && la - n >= 2 * threshold) DivRem(core, a, b, qb, r, threshold, cfg);
             else core.Div(a, b, qb, r);
         }
 
         // exact, the quotient alone (q as Exact): a kernel-sized block by the core's approximate
         // quotient (it settles a doubtful guard word itself)
-        private static void ExactQuotient(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, int threshold)
+        private static void ExactQuotient(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, int threshold, SettingsSnapshot cfg)
         {
             a = FullHelper.DeleteZeros(a);
             int la = a.Length, n = b.Length;
             if ((n >= 2 * threshold && la - n >= 2 * threshold) || la <= n)
             {
                 Span<ulong> rTmp = n + 2 <= Local ? stackalloc ulong[n + 2] : new ulong[n + 2];
-                Exact(core, a, b, q, rTmp, threshold);
+                Exact(core, a, b, q, rTmp, threshold, cfg);
                 return;
             }
             q.Clear();

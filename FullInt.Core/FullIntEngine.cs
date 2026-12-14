@@ -209,12 +209,16 @@ namespace FullNumerics
             {
                 // 2 x 1, 2 x 2: here
             }
-            else if (a == b && a.Length < Karatsuba.SqrThreshold)
-                _core.Sqr(a, low);                                       // x·x: the square kernel
-            else if (Math.Min(a.Length, b.Length) >= Karatsuba.Threshold || a == b)
-                Karatsuba.Multiply(_core, a, b, low);
             else
-                _core.Mult(a, b, low);
+            {
+                var s = SettingsSnapshot.Current;   // the operation's settings, read once
+                if (a == b && a.Length < s.Sqr)
+                    _core.Sqr(a, low);                                   // x·x: the square kernel
+                else if (Math.Min(a.Length, b.Length) >= s.Kara || a == b)
+                    Karatsuba.Multiply(_core, a, b, low, s);
+                else
+                    _core.Mult(a, b, low);
+            }
             result.SetResult(negative);
         }
 
@@ -308,7 +312,10 @@ namespace FullNumerics
 
 
         #region mult methods
-        public FullInt mult(FullInt value1, FullInt value2)
+        public FullInt mult(FullInt value1, FullInt value2) => mult(value1, value2, null);
+
+        // cfg: the operation's settings (ToString, Parse, the tuner), null: the current ones
+        internal FullInt mult(FullInt value1, FullInt value2, SettingsSnapshot? cfg)
         {
 
             // one word by one word: a single 64x64 -> 128 multiply in C# (FullHelper.BigMul), no native call
@@ -327,17 +334,15 @@ namespace FullNumerics
             {
                 // 2 x 1, 2 x 2: here
             }
-            else if (value1.value == value2.value && value1.value.Length < Karatsuba.SqrThreshold)
-            {
-                _core.Sqr(value1.value, bytes);                          // x·x: the square kernel
-            }
-            else if ((Math.Min(value1.value.Length, value2.value.Length) >= Karatsuba.Threshold || value1.value == value2.value))
-            {
-                Karatsuba.Multiply(_core, value1.value, value2.value, bytes);   // recursion in C#, leaves in the core
-            }
             else
             {
-                multInternal(value1.value, value2.value, bytes);
+                var s = cfg ?? SettingsSnapshot.Current;   // the operation's settings, read once
+                if (value1.value == value2.value && value1.value.Length < s.Sqr)
+                    _core.Sqr(value1.value, bytes);                      // x·x: the square kernel
+                else if (Math.Min(value1.value.Length, value2.value.Length) >= s.Kara || value1.value == value2.value)
+                    Karatsuba.Multiply(_core, value1.value, value2.value, bytes, s);   // recursion in C#, leaves in the core
+                else
+                    multInternal(value1.value, value2.value, bytes);
             }
             return new FullInt(value1.IsNegative != value2.IsNegative, FullHelper.ResultArray(bytes, heap));
         }
@@ -565,7 +570,7 @@ namespace FullNumerics
 
         // The division itself. Only the requested results are allocated; the other one is
         // computed in a scratch buffer (the kernels produce both) and dropped.
-        private FullInt? divRem(FullInt value1, FullInt value2, bool wantQuotient, bool wantRemainder, out FullInt? remainder)
+        private FullInt? divRem(FullInt value1, FullInt value2, bool wantQuotient, bool wantRemainder, out FullInt? remainder, SettingsSnapshot? cfg = null)
         {
 
             // the division kernels expect divisor[0] != 0, and the buffer sizes depend on the
@@ -642,7 +647,7 @@ namespace FullNumerics
                     ? stackalloc ulong[resultLenght]
                     : FullHelper.RentZeroed(resultLenght, out resultRented));
 
-            div_internal(dividend, divisor, resultBuf, remainderBuf, quotientOnly: !wantRemainder);
+            div_internal(dividend, divisor, resultBuf, remainderBuf, cfg ?? SettingsSnapshot.Current, quotientOnly: !wantRemainder);
 
             remainder = wantRemainder ? new FullInt(value1.IsNegative, FullHelper.DeleteZeros(remainderBuf).ToArray()) : null;
             FullHelper.Return(remainderRented);
@@ -662,15 +667,20 @@ namespace FullNumerics
             return new FullInt(sign, FullHelper.ResultArray(resultBuf, resultHeap));
         }
 		
-        public void div_internal(Span<ulong> dividend, Span<ulong> divisor, Span<ulong> result, Span<ulong> remainder, bool quotientOnly = false)
+        public void div_internal(Span<ulong> dividend, Span<ulong> divisor, Span<ulong> result, Span<ulong> remainder, bool quotientOnly = false) =>
+            div_internal(dividend, divisor, result, remainder, SettingsSnapshot.Current, quotientOnly);
+
+        // the same on the settings of a snapshot (the operation's, taken once at its start)
+        public void div_internal(Span<ulong> dividend, Span<ulong> divisor, Span<ulong> result, Span<ulong> remainder, SettingsSnapshot cfg,
+            bool quotientOnly = false)
         {
             // long divisor and long quotient: Burnikel–Ziegler (recursion in C#, leaves in the core);
             // the same contract as the core's Div, so the buffers above stay as they are;
             // longer still: the Newton reciprocal
-            if (NewtonDivision.Use(dividend.Length, divisor.Length, quotientOnly))
+            if (NewtonDivision.Use(dividend.Length, divisor.Length, cfg))
             {
-                if (quotientOnly) NewtonDivision.Quotient(_core, dividend, divisor, result);   // the last block's remainder not computed
-                else NewtonDivision.DivRem(_core, dividend, divisor, result, remainder);
+                if (quotientOnly) NewtonDivision.Quotient(_core, dividend, divisor, result, cfg);   // the last block's remainder not computed
+                else NewtonDivision.DivRem(_core, dividend, divisor, result, remainder, cfg);
                 return;
             }
             // the quotient alone (a / b): an approximate quotient with a guard word, no remainder -
@@ -678,14 +688,14 @@ namespace FullNumerics
             // with a short quotient is cut down to the quotient's length there)
             if (quotientOnly && dividend.Length > divisor.Length)
             {
-                if (BurnikelZiegler.QuotientByKernel(dividend.Length, divisor.Length)) _core.Quotient(dividend, divisor, result);
-                else BurnikelZiegler.Quotient(_core, dividend, divisor, result);
+                if (BurnikelZiegler.QuotientByKernel(dividend.Length, divisor.Length, cfg)) _core.Quotient(dividend, divisor, result);
+                else BurnikelZiegler.Quotient(_core, dividend, divisor, result, cfg);
                 return;
             }
-            if (divisor.Length >= 2 * BurnikelZiegler.Threshold
-                && dividend.Length - divisor.Length >= 2 * BurnikelZiegler.Threshold)
+            if (divisor.Length >= 2 * cfg.Bz
+                && dividend.Length - divisor.Length >= 2 * cfg.Bz)
             {
-                BurnikelZiegler.DivRem(_core, dividend, divisor, result, remainder);
+                BurnikelZiegler.DivRem(_core, dividend, divisor, result, remainder, cfg);
                 return;
             }
             _core.Div(dividend, divisor, result, remainder);
@@ -842,9 +852,9 @@ namespace FullNumerics
                 Base = 16;
                 valueSpan = valueSpan.Slice(2);
             }
-            if (Base == 10 && valueSpan.Length > DecimalConversion.ParseThreshold)   // long text: by halves
+            if (Base == 10 && valueSpan.Length > SettingsSnapshot.Current.Parse)   // long text: by halves
             {
-                var magnitude = ParseDecimal(valueSpan);
+                var magnitude = ParseDecimal(valueSpan, SettingsSnapshot.Current);
                 return new FullInt(s, magnitude.value);
             }
             if (Base == 10)
@@ -946,19 +956,20 @@ namespace FullNumerics
                 var text1 = value.value[0].ToString(System.Globalization.CultureInfo.InvariantCulture);
                 return value.IsNegative ? "-" + text1 : text1;   // the sign exactly as the general path writes it
             }
+            var cfg = SettingsSnapshot.Current;   // the operation's settings, read once
 #if !NETSTANDARD2_0
-            if (value.value.Length <= DecimalConversion.ShortWords)   // short: in C#, no native call
+            if (value.value.Length <= cfg.ShortWords)   // short: in C#, no native call
             {
                 return ToDecStringShort(FullHelper.DeleteZeros(value.value), value.IsNegative);
             }
 #endif
-            if (value.value.Length > DecimalConversion.ToStringThreshold)   // long: by halves (FullIntEngine.Decimal.cs)
+            if (value.value.Length > cfg.ToStr)   // long: by halves (FullIntEngine.Decimal.cs)
             {
-                return ToDecStringRecursive(value);
+                return ToDecStringRecursive(value, cfg);
             }
             {
                 var w = FullHelper.DeleteZeros(value.value);
-                if (w.Length >= DecimalConversion.FractionFrom && w.Length <= DecimalConversion.FractionMaxWords)
+                if (w.Length >= cfg.Fraction && w.Length <= DecimalConversion.FractionMaxWords)
                 {
                     var s = ToDecStringFraction(w, value.IsNegative);
                     if (s != null) return s;

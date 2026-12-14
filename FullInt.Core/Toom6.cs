@@ -11,7 +11,8 @@ namespace FullNumerics
         /// x64 no gain below 1024 words, 0.90-0.94 at 1024-2048, 0.83-0.86 at 6144-8192;
         /// x86 (a 32-bit process) 0.97 at 512, 0.88-0.93 at 1024-2048, 0.81-0.86 at 3072-8192.
         /// </summary>
-        public static int Toom6Threshold { get; set; } = Environment.Is64BitProcess ? 1024 : 512;
+        public static int Toom6Threshold { get => SettingsSnapshot.Current.Toom6; set => SettingsSnapshot.Set(s => s.Toom6 = value); }
+        internal static readonly int DefaultToom6Threshold = Environment.Is64BitProcess ? 1024 : 512;
 
         // Toom-6 (Toom-Cook 6-way): 11 products of about k words instead of Toom-4's 7 of k·3/2.
         //   a = a5·X⁵ + ... + a0,  b likewise,  X = B^k  (a0..a4: k words, a5: the rest)

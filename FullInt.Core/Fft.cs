@@ -14,7 +14,8 @@ namespace FullNumerics
         /// 0.76 at 16384, 0.64 at 32768, 0.56 at 65536, 0.52 at 131072; x86 (managed butterflies)
         /// 1.2 at 32768, 1.01-1.03 at 65536, 0.85 at 131072.
         /// </summary>
-        public static int FftThreshold { get; set; } = Environment.Is64BitProcess ? 8192 : 98304;
+        public static int FftThreshold { get => SettingsSnapshot.Current.Fft; set => SettingsSnapshot.Set(s => s.Fft = value); }
+        internal static readonly int DefaultFftThreshold = Environment.Is64BitProcess ? 8192 : 98304;
 
         // Schönhage–Strassen multiplication, the product r = a·b of L = la + lb words:
         //   a and b are cut into pieces of M words (piece i = the words of weight B^(M·i)),
@@ -60,15 +61,16 @@ namespace FullNumerics
         /// C++ against GMP 2.4 / 3.6).
         /// </summary>
         // ARM64 wide cores: 3584 (TryTune on Neoverse-N2, 3 runs, 0.88 of 896; N1 kept 896)
-        public static int NttThreshold { get; set; } = Environment.Is64BitProcess ? (ArmCpu.Wide ? 3584 : 896)
+        public static int NttThreshold { get => SettingsSnapshot.Current.Ntt; set => SettingsSnapshot.Set(s => s.Ntt = value); }
+        internal static readonly int DefaultNttThreshold = Environment.Is64BitProcess ? (ArmCpu.Wide ? 3584 : 896)
             : RuntimeInformation.ProcessArchitecture == Architecture.Arm ? 1024   // ARMv7 NEON (C++: 1024 0.55 of GMP, Toom 0.88)
             : 256;
 
         // the transforms of a fixed factor (NttOps.Image) when the core has the NTT kernels and the
         // products of words words would take them (the rule of the dispatcher); otherwise null
-        internal static NttOps.Image? NttPrepare(IFullIntCore core, Span<ulong> b, int words, bool cyclic, int shorter)
+        internal static NttOps.Image? NttPrepare(IFullIntCore core, Span<ulong> b, int words, bool cyclic, int shorter, SettingsSnapshot s)
         {
-            if (!NativeNtt(core) || shorter < NttThreshold / 2 || !NttOps.Worth(words, shorter >= NttThreshold)) return null;
+            if (!NativeNtt(core) || shorter < s.Ntt / 2 || !NttOps.Worth(words, shorter >= s.Ntt)) return null;
             return NttOps.Prepare(b, words, cyclic);
         }
 
@@ -113,10 +115,14 @@ namespace FullNumerics
             MultiplyMod(core, a, b, r, FftThreshold);
 
         /// <summary>Same, cyclic from cyclicFrom words (tests).</summary>
-        public static void MultiplyMod(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> r, int cyclicFrom)
+        public static void MultiplyMod(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> r, int cyclicFrom) =>
+            MultiplyMod(core, a, b, r, cyclicFrom, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the thresholds of a snapshot.</summary>
+        public static void MultiplyMod(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> r, int cyclicFrom, SettingsSnapshot s)
         {
             int m = r.Length;
-            var lim = new Limits(Threshold, Toom3Threshold, Toom4Threshold, Toom6Threshold, FftThreshold, SqrThreshold, NttThreshold);
+            var lim = new Limits(s);
             if (m >= cyclicFrom && NativeNtt(core) && NttOps.CyclicLength(m) == m)
             {
                 NttOps.MultiplyCyclic(a, b, r);   // the cyclic NTT (MulModLength's powers of two)
@@ -147,7 +153,7 @@ namespace FullNumerics
             try
             {
                 Span<ulong> p = prod.AsSpan(0, a.Length + b.Length);
-                Multiply(core, a, b, p);
+                Multiply(core, a, b, p, s);
                 FoldMod(core, p, r);
             }
             finally

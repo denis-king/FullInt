@@ -45,7 +45,8 @@ namespace FullNumerics
         /// 0.78, 4096 0.59, 32768 0.47; / 1024 0.70, 4096 0.51, 32768 0.43.
         /// </summary>
         // ARM64 wide cores: 5800 (TryTune on Neoverse-N2 5796 twice; C++: X1, N2, M1 all at 5800)
-        public static int Threshold { get; set; } = !Environment.Is64BitProcess ? (X86Ntt ? 1024 : Arm32Ntt ? 2048 : 16384)
+        public static int Threshold { get => SettingsSnapshot.Current.Newton; set => SettingsSnapshot.Set(s => s.Newton = value); }
+        internal static readonly int DefaultThreshold = !Environment.Is64BitProcess ? (X86Ntt ? 1024 : Arm32Ntt ? 2048 : 16384)
             : System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64 && !ArmCpu.Narrow ? 5800 : 2048;
 
         /// <summary>
@@ -54,18 +55,23 @@ namespace FullNumerics
         /// x86 0.83 at 8192, 0.76 at 16384, 0.61 at 65536.
         /// </summary>
         // ARM64 narrow cores: 1024 (TryTune on N1, twice, 0.98 of 2048).
-        public static int LongQuotientThreshold { get; set; } = Environment.Is64BitProcess ? (ArmCpu.Narrow ? 1024 : 2048) : X86Ntt ? 1024 : Arm32Ntt ? 2048 : 8192;
+        public static int LongQuotientThreshold { get => SettingsSnapshot.Current.NewtonLong; set => SettingsSnapshot.Set(s => s.NewtonLong = value); }
+        internal static readonly int DefaultLongQuotientThreshold = Environment.Is64BitProcess ? (ArmCpu.Narrow ? 1024 : 2048) : X86Ntt ? 1024 : Arm32Ntt ? 2048 : 8192;
 
         /// <summary>
         /// Whether the engine should divide a by b (lengths in words) through the Newton reciprocal
         /// (quotientOnly, a / b, through <see cref="Quotient"/>: the same sizes, no remainder in its
         /// last block).
         /// </summary>
-        public static bool Use(int dividendLength, int divisorLength, bool quotientOnly = false)
+        public static bool Use(int dividendLength, int divisorLength, bool quotientOnly = false) =>
+            Use(dividendLength, divisorLength, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the thresholds of a snapshot.</summary>
+        public static bool Use(int dividendLength, int divisorLength, SettingsSnapshot cfg)
         {
             int qn = dividendLength - divisorLength;
-            return divisorLength >= Threshold && qn >= Threshold
-                || divisorLength >= LongQuotientThreshold && qn >= 2 * divisorLength;
+            return divisorLength >= cfg.Newton && qn >= cfg.Newton
+                || divisorLength >= cfg.NewtonLong && qn >= 2 * divisorLength;
         }
 
         /// <summary>
@@ -77,12 +83,14 @@ namespace FullNumerics
         /// </summary>
         // TryTune: x64 1024 (Zen 3 512-724 in 4 runs, 0.96-0.98 of 2048; GitHub's x64 runners 512-1448);
         // ARM64 narrow cores 724 (N1, twice, 0.98); the wide ones (N2) kept 2048.
-        public static int CyclicFrom { get; set; } = !Environment.Is64BitProcess ? (X86Ntt ? 1024 : Arm32Ntt ? 2048 : 4096)
+        public static int CyclicFrom { get => SettingsSnapshot.Current.Cyclic; set => SettingsSnapshot.Set(s => s.Cyclic = value); }
+        internal static readonly int DefaultCyclicFrom = !Environment.Is64BitProcess ? (X86Ntt ? 1024 : Arm32Ntt ? 2048 : 4096)
             : System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64 ? 1024
             : ArmCpu.Narrow ? 724 : 2048;
 
         /// <summary>Reciprocals of at most this many words are one division (at least 2).</summary>
-        public static int InverseBase { get; set; } = 64;
+        public static int InverseBase { get => SettingsSnapshot.Current.InverseBase; set => SettingsSnapshot.Set(s => s.InverseBase = value); }
+        internal static readonly int DefaultInverseBase = 64;
 
         /// <summary>
         /// Quotient blocks per divisor length (1: blocks of n words; 2: n/2, a reciprocal of half
@@ -90,20 +98,23 @@ namespace FullNumerics
         /// <see cref="SplitFrom"/> words, otherwise 2 (measured best; <see cref="Quotient"/> too:
         /// a reciprocal of half the length outweighs the remainder of the first block).
         /// </summary>
-        public static int Split { get; set; } = 0;
+        public static int Split { get => SettingsSnapshot.Current.Split; set => SettingsSnapshot.Set(s => s.Split = value); }
+        internal static readonly int DefaultSplit = 0;
 
         /// <summary>
         /// The automatic split halves the blocks from this many divisor words (2N / N, x64, of
         /// Burnikel–Ziegler: split 2 0.87 / 0.81 / 0.67 / 0.51 at 4096 / 8192 / 16384 / 32768, split 1
         /// 1.12 / 0.75 / 0.82 / 0.66).
         /// </summary>
-        public static int SplitFrom { get; set; } = 0;
+        public static int SplitFrom { get => SettingsSnapshot.Current.SplitFrom; set => SettingsSnapshot.Set(s => s.SplitFrom = value); }
+        internal static readonly int DefaultSplitFrom = 0;
 
         /// <summary>
         /// The automatic split: three blocks (a reciprocal of a third) below this many divisor words
         /// (C++ on wide ARM64 cores 3072; here 0 - not measured).
         /// </summary>
-        public static int Split3Below { get; set; } = 0;
+        public static int Split3Below { get => SettingsSnapshot.Current.Split3Below; set => SettingsSnapshot.Set(s => s.Split3Below = value); }
+        internal static readonly int DefaultSplit3Below = 0;
 
         /// <summary>
         /// Three blocks also where the divisor is above a power of two by at most this percent of
@@ -111,13 +122,14 @@ namespace FullNumerics
         /// poorly, n / 3 below that well (0: never; C++ on ARM64 50, Neoverse-N1 and Cortex-X1 2N / N
         /// 3-14% less; here 0 - not measured).
         /// </summary>
-        public static int Split3Above { get; set; } = 0;
+        public static int Split3Above { get => SettingsSnapshot.Current.Split3Above; set => SettingsSnapshot.Set(s => s.Split3Above = value); }
+        internal static readonly int DefaultSplit3Above = 0;
 
-        static bool Split3(int n)
+        static bool Split3(int n, SettingsSnapshot cfg)
         {
             int p = 1;
             while (p <= n / 2) p *= 2;
-            return n != p && (n < Split3Below || 100L * (n - p) <= (long)Split3Above * p);
+            return n != p && (n < cfg.Split3Below || 100L * (n - p) <= (long)cfg.Split3Above * p);
         }
 
         /// <summary>
@@ -126,14 +138,19 @@ namespace FullNumerics
         /// are made once, as a prepared divisor's (0: never). C++ Neoverse-N1 2N / N: a / b 4-7%
         /// less, a % b 7-10%.
         /// </summary>
-        public static int ShareFrom { get; set; } = 2;
+        public static int ShareFrom { get => SettingsSnapshot.Current.Share; set => SettingsSnapshot.Set(s => s.Share = value); }
+        internal static readonly int DefaultShareFrom = 2;
 
         /// <summary>
         /// The core.Div contract: a and b without leading zero words, a.Length &gt;= b.Length;
         /// q: a.Length - b.Length + 1 words, r: b.Length + 2 words (the value right-aligned).
         /// </summary>
         public static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r) =>
-            DivRem(core, a, b, q, r, Split, InverseBase, 0);
+            DivRem(core, a, b, q, r, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the settings of a snapshot (the operation's, taken once at its start).</summary>
+        public static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, SettingsSnapshot cfg) =>
+            DivRem(core, a, b, q, r, cfg.Split, cfg.InverseBase, cfg.Cyclic, cfg);
 
         /// <summary>Same, with explicit block split (0: automatic) and reciprocal base (at least 2): tests and tuning.</summary>
         public static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int split, int inverseBase) =>
@@ -143,9 +160,13 @@ namespace FullNumerics
         /// Same, with the products modulo β^m - 1 (the cyclic FFT) from cyclicFrom words (0: from
         /// <see cref="CyclicFrom"/>; tests: small values put the wraparound on small numbers).
         /// </summary>
-        public static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int split, int inverseBase, int cyclicFrom)
+        public static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int split, int inverseBase, int cyclicFrom) =>
+            DivRem(core, a, b, q, r, split, inverseBase, cyclicFrom, SettingsSnapshot.Current);
+
+        private static void DivRem(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, Span<ulong> r, int split, int inverseBase, int cyclicFrom,
+            SettingsSnapshot cfg)
         {
-            if (cyclicFrom <= 0) cyclicFrom = CyclicFrom;
+            if (cyclicFrom <= 0) cyclicFrom = cfg.Cyclic;
             if (split < 0) throw new ArgumentOutOfRangeException(nameof(split));
             if (inverseBase < 2) throw new ArgumentOutOfRangeException(nameof(inverseBase));
             int la = a.Length, n = b.Length;
@@ -154,7 +175,7 @@ namespace FullNumerics
             // B' = B << sigma: n words, top bit set
             var bShifted = new ulong[n + 1];
             core.ShiftLeft(b, sigma, bShifted);
-            Run(core, a, bShifted.AsSpan(1), sigma, null, split, inverseBase, cyclicFrom, q, r);
+            Run(core, a, bShifted.AsSpan(1), sigma, null, split, inverseBase, cyclicFrom, q, r, cfg);
         }
 
         /// <summary>
@@ -164,15 +185,19 @@ namespace FullNumerics
         /// error is a few units) says the truncation is exact; otherwise (about 2^-59 of the
         /// time) the whole division.
         /// </summary>
-        public static void Quotient(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q)
+        public static void Quotient(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q) =>
+            Quotient(core, a, b, q, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the settings of a snapshot.</summary>
+        public static void Quotient(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> q, SettingsSnapshot cfg)
         {
             int n = b.Length;
             int sigma = FullHelper.LeadingZeroCount(b[0]);
             var bShifted = new ulong[n + 1];
             core.ShiftLeft(b, sigma, bShifted);
             var r = new ulong[n + 2];
-            if (Run(core, a, bShifted.AsSpan(1), sigma, null, Split, InverseBase, CyclicFrom, q, r, true)) return;
-            Run(core, a, bShifted.AsSpan(1), sigma, null, Split, InverseBase, CyclicFrom, q, r);
+            if (Run(core, a, bShifted.AsSpan(1), sigma, null, cfg.Split, cfg.InverseBase, cfg.Cyclic, q, r, cfg, true)) return;
+            Run(core, a, bShifted.AsSpan(1), sigma, null, cfg.Split, cfg.InverseBase, cfg.Cyclic, q, r, cfg);
         }
 
         /// <summary>
@@ -197,14 +222,17 @@ namespace FullNumerics
         }
 
         /// <summary>B prepared for <see cref="DivRem(IFullIntCore, Span{ulong}, Prepared, Span{ulong}, Span{ulong})"/> (B without leading zero words).</summary>
-        public static Prepared Prepare(IFullIntCore core, Span<ulong> b)
+        public static Prepared Prepare(IFullIntCore core, Span<ulong> b) => Prepare(core, b, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the settings of a snapshot.</summary>
+        public static Prepared Prepare(IFullIntCore core, Span<ulong> b, SettingsSnapshot cfg)
         {
             int n = b.Length;
             int sigma = FullHelper.LeadingZeroCount(b[0]);
             var shifted = new ulong[n + 1];
             core.ShiftLeft(b, sigma, shifted);
-            var p = new Prepared(shifted, Inverse(core, shifted.AsSpan(1), InverseBase, CyclicFrom), sigma);
-            p.InverseImage = Karatsuba.NttPrepare(core, p.Inverse.AsSpan(1), 2 * n, false, n);
+            var p = new Prepared(shifted, Inverse(core, shifted.AsSpan(1), cfg.InverseBase, cfg.Cyclic, cfg), sigma);
+            p.InverseImage = Karatsuba.NttPrepare(core, p.Inverse.AsSpan(1), 2 * n, false, n, cfg);
             int m = p.InverseImage != null ? Karatsuba.NttCyclicLength(core, n) : 0;
             if (m != 0) p.DivisorImage = NttOps.Prepare(shifted.AsSpan(1), m, true);
             return p;
@@ -212,14 +240,18 @@ namespace FullNumerics
 
         /// <summary>The core.Div contract (q: a.Length - b.Length + 1 words, r: b.Length + 2) with a prepared divisor.</summary>
         public static void DivRem(IFullIntCore core, Span<ulong> a, Prepared p, Span<ulong> q, Span<ulong> r) =>
-            Run(core, a, p.Shifted.AsSpan(1), p.Sigma, p.Inverse, 1, InverseBase, CyclicFrom, q, r, false, p);
+            DivRem(core, a, p, q, r, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the settings of a snapshot.</summary>
+        public static void DivRem(IFullIntCore core, Span<ulong> a, Prepared p, Span<ulong> q, Span<ulong> r, SettingsSnapshot cfg) =>
+            Run(core, a, p.Shifted.AsSpan(1), p.Sigma, p.Inverse, 1, cfg.InverseBase, cfg.Cyclic, q, r, cfg, false, p);
 
         // the division by B' = B << sigma (n words, top bit set); inverseN: B''s whole reciprocal
         // (n + 1 words, the blocks then take n words, shorter ones truncate it), or null: one of
         // the length the split asks for, computed here. quotientOnly: the guard word scheme of
         // Quotient; false when the guard word is too close to a boundary (q then not written)
         private static bool Run(IFullIntCore core, Span<ulong> a, Span<ulong> bn, int sigma, ulong[]? inverseN, int split,
-            int inverseBase, int cyclicFrom, Span<ulong> q, Span<ulong> r, bool quotientOnly = false, Prepared? prepared = null)
+            int inverseBase, int cyclicFrom, Span<ulong> q, Span<ulong> r, SettingsSnapshot cfg, bool quotientOnly = false, Prepared? prepared = null)
         {
             int la = a.Length, n = bn.Length;
             // quotientOnly: A'·β, the quotient one guard word longer
@@ -256,13 +288,13 @@ namespace FullNumerics
                 }
                 else
                 {
-                    if (split == 0) split = qn >= 2 * n || n < SplitFrom ? 1 : Split3(n) ? 3 : 2;
+                    if (split == 0) split = qn >= 2 * n || n < cfg.SplitFrom ? 1 : Split3(n, cfg) ? 3 : 2;
                     // blocks of n / split words (k divisor lengths of quotient: of qn / (k·split)
                     // if shorter): a quotient a word or two over (the shift of A, the guard word)
                     // goes into a short first block, the others keep the even length
                     int k = Math.Max(1, qn / n);
                     s = Math.Max(1, Math.Min(n / split, qn / (k * split)));
-                    inv = Inverse(core, bn.Slice(0, s), inverseBase, cyclicFrom);   // s + 1 words
+                    inv = Inverse(core, bn.Slice(0, s), inverseBase, cyclicFrom, cfg);   // s + 1 words
                 }
 
                 int t = qn - (qn - 1) / s * s;                            // the first block: 1..s words
@@ -282,12 +314,12 @@ namespace FullNumerics
                 var tl3 = new ulong[CrtWords];
                 // two full blocks or more: the transforms of the factors every block shares made once
                 int fullBlocks = (qn - t) / s + (t == s ? 1 : 0);
-                if (prepared == null && ShareFrom > 0 && fullBlocks >= ShareFrom)
+                if (prepared == null && cfg.Share > 0 && fullBlocks >= cfg.Share)
                 {
                     if (wrap && 8 * s >= n && mw >= cyclicFrom && Karatsuba.NttCyclicLength(core, mw) == mw)
                         bImage = NttOps.Prepare(bn, mw, true);
                     int lw = Karatsuba.NttCyclicLength(core, 2 * s);   // the full product's transform: 2·(2s) digits
-                    if (lw != 0 && s >= Karatsuba.NttThreshold / 2 && 6 * (2 * s) >= 5 * lw)
+                    if (lw != 0 && s >= cfg.Ntt / 2 && 6 * (2 * s) >= 5 * lw)
                         iImage = NttOps.Prepare(inv.AsSpan(1, s), 2 * s, false);
                 }
                 for (int pos = n; pos < at.Length; pos += t, t = s)
@@ -304,7 +336,7 @@ namespace FullNumerics
                     // a t by t product, whose length stays on the transform sizes (t + 1 would not)
                     Span<ulong> p = prod.AsSpan(0, 2 * t + 1);
                     if (iImage != null && t == s) NttOps.MultiplyImage(xs.Slice(0, t), iImage, p.Slice(1));
-                    else Karatsuba.Multiply(core, xs.Slice(0, t), inv.AsSpan(1, t), p.Slice(1));
+                    else Karatsuba.Multiply(core, xs.Slice(0, t), inv.AsSpan(1, t), p.Slice(1), cfg);
                     p[0] = 0;
                     for (ulong v = inv[0]; v > 0; v--)
                         p[0] += core.Add(p.Slice(1, t), xs.Slice(0, t), p.Slice(1, t));
@@ -325,7 +357,7 @@ namespace FullNumerics
                     {
                         Karatsuba.FoldMod(core, xs, xm);
                         if (bImage != null) NttOps.MultiplyImage(qb, bImage, tm);
-                        else Karatsuba.MultiplyMod(core, bn, qb, tm, cyclicFrom);
+                        else Karatsuba.MultiplyMod(core, bn, qb, tm, cyclicFrom, cfg);
                         LowProduct(bn, qb, tl3);
                         bool negative = CrtResidue(core, xm, tm, xs.Slice(xs.Length - CrtWords), tl3, xv);   // R = X - T, |R| in xv
                         int lv = xv.Length;
@@ -350,7 +382,7 @@ namespace FullNumerics
                         // X - T is below 8·B' < β^(n+2) / 2 in size, its low n + 2 words give it back
                         int ml = n + 2;
                         Span<ulong> tl = tb.AsSpan(0, ml), xl = x.AsSpan(0, ml);
-                        Karatsuba.MultiplyLow(core, bn, qb, tl);
+                        Karatsuba.MultiplyLow(core, bn, qb, tl, cfg);
                         xs.Slice(xs.Length - ml).CopyTo(xl);       // (xl starts where xs does: a forward copy)
                         bool negative = SignedLow(core, xl, tl);   // R = X - T, |R| in xl
                         while (negative)
@@ -369,7 +401,7 @@ namespace FullNumerics
 
                     // T = q̂·B';  q̂ -= 1 while T > X;  R = X - T;  q̂ += 1 while R >= B'
                     Span<ulong> tt = tb.AsSpan(0, n + t);
-                    Karatsuba.Multiply(core, bn, qb, tt);
+                    Karatsuba.Multiply(core, bn, qb, tt, cfg);
                     while (core.Compare(tt, xs) > 0)
                     {
                         core.Sub(tt, bn, tt);
@@ -399,10 +431,13 @@ namespace FullNumerics
         /// of the floor (tests).
         /// </summary>
         public static ulong[] Inverse(IFullIntCore core, Span<ulong> d, int inverseBase) =>
-            Inverse(core, d, inverseBase, CyclicFrom);
+            Inverse(core, d, inverseBase, SettingsSnapshot.Current.Cyclic);
 
         /// <summary>Same, with the products modulo β^m - 1 from cyclicFrom words (tests).</summary>
-        public static ulong[] Inverse(IFullIntCore core, Span<ulong> d, int inverseBase, int cyclicFrom)
+        public static ulong[] Inverse(IFullIntCore core, Span<ulong> d, int inverseBase, int cyclicFrom) =>
+            Inverse(core, d, inverseBase, cyclicFrom, SettingsSnapshot.Current);
+
+        private static ulong[] Inverse(IFullIntCore core, Span<ulong> d, int inverseBase, int cyclicFrom, SettingsSnapshot cfg)
         {
             int s = d.Length;
             if (s <= inverseBase || s < 4)
@@ -417,7 +452,7 @@ namespace FullNumerics
             }
 
             int h = s / 2 + 1;
-            ulong[] ih = Inverse(core, d.Slice(0, h), inverseBase, cyclicFrom);   // h + 1 words
+            ulong[] ih = Inverse(core, d.Slice(0, h), inverseBase, cyclicFrom, cfg);   // h + 1 words
 
             // e = β^(s+h) - D·Ih  (|e| < β^(s+2))
             bool eNegative;
@@ -428,7 +463,7 @@ namespace FullNumerics
                 // (β^((s+h) mod m) there, its low words 0), |e| < β^(s+2) < β^(m+k) / 2 (CrtResidue)
                 int m = Karatsuba.MulModLength(core, s, cyclicFrom);
                 var pm = new ulong[m];
-                Karatsuba.MultiplyMod(core, d, ih, pm, cyclicFrom);
+                Karatsuba.MultiplyMod(core, d, ih, pm, cyclicFrom, cfg);
                 var xm = new ulong[m];
                 xm[m - 1 - (s + h) % m] = 1;
                 var pl = new ulong[CrtWords];
@@ -441,7 +476,7 @@ namespace FullNumerics
             else
             {
                 var p = new ulong[s + h + 1];
-                Karatsuba.Multiply(core, d, ih, p);
+                Karatsuba.Multiply(core, d, ih, p, cfg);
                 eNegative = p[0] != 0;
                 if (eNegative) p[0]--;                                    // |e| = P - β^(s+h)
                 else NegateLow(p.AsSpan(1));                              // |e| = β^(s+h) - P
@@ -455,7 +490,7 @@ namespace FullNumerics
             // Ih·e with Ih's top word v (1, or 2 for a power of two) apart: e·v·β^h + Ih'·e
             int le = et.Length;
             var c = new ulong[ih.Length + le];
-            Karatsuba.Multiply(core, ih.AsSpan(1), et, c.AsSpan(1));
+            Karatsuba.Multiply(core, ih.AsSpan(1), et, c.AsSpan(1), cfg);
             for (ulong v = ih[0]; v > 0; v--)
                 c[0] += core.Add(c.AsSpan(1, le), et, c.AsSpan(1, le));
             Span<ulong> cs = FullHelper.DeleteZeros(c.AsSpan(0, c.Length - (h + 1)));   // / β^(h+1)

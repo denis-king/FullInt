@@ -14,10 +14,12 @@ namespace FullNumerics
         /// Zen 3): 0.95 of 48 without the prepared division over 64..4096 words.
         /// </summary>
         // ARM64 narrow cores: 11 (TryTune on N1, twice: 8-11, 0.93-0.95 of 32).
-        public static int ToStringThreshold { get; set; } = ArmCpu.Narrow ? 11 : 32;
+        public static int ToStringThreshold { get => SettingsSnapshot.Current.ToStr; set => SettingsSnapshot.Set(s => s.ToStr = value); }
+        internal static readonly int DefaultToStringThreshold = ArmCpu.Narrow ? 11 : 32;
 
         /// <summary>Text above this many digits is parsed by halves; below, by the core's FromDecString.</summary>
-        public static int ParseThreshold { get; set; } = 48 * 19;
+        public static int ParseThreshold { get => SettingsSnapshot.Current.Parse; set => SettingsSnapshot.Set(s => s.Parse = value); }
+        internal static readonly int DefaultParseThreshold = 48 * 19;
 
         /// <summary>
         /// ToString divides by the powers P_k from this many words of P_k through a reciprocal
@@ -25,7 +27,8 @@ namespace FullNumerics
         /// division: the same P_k divides 2^level numbers. Below it Burnikel–Ziegler / the core's
         /// Div are faster.
         /// </summary>
-        public static int PreparedFrom { get; set; } = 128;
+        public static int PreparedFrom { get => SettingsSnapshot.Current.Prepared; set => SettingsSnapshot.Set(s => s.Prepared = value); }
+        internal static readonly int DefaultPreparedFrom = 128;
 
         /// <summary>
         /// From this many words a leaf (and a short ToString) by Knuth's fraction method when the
@@ -34,7 +37,8 @@ namespace FullNumerics
         /// two native calls still cost more than they save (1.18 of the kernel; C++: 0.94);
         /// 16 words 0.93, 32 words 0.75. Up to <see cref="FractionMaxWords"/>.
         /// </summary>
-        public static int FractionFrom { get; set; } = 12;
+        public static int FractionFrom { get => SettingsSnapshot.Current.Fraction; set => SettingsSnapshot.Set(s => s.Fraction = value); }
+        internal static readonly int DefaultFractionFrom = 12;
 
         /// <summary>The longest leaf the fraction method takes (its reciprocals are cached per length).</summary>
         public const int FractionMaxWords = 128;
@@ -50,7 +54,8 @@ namespace FullNumerics
         /// (BigInteger / FullInt 5.8 / 1.7, 13.2 / 3.4, 24 / 11.8). So 32 on ARM64 and everything that
         /// is not x86-64 / x86 / ARMv7 (the managed core's ToDecString is slower still), 0 there.
         /// </summary>
-        public static int ShortWords { get; set; } =
+        public static int ShortWords { get => SettingsSnapshot.Current.ShortWords; set => SettingsSnapshot.Set(s => s.ShortWords = value); }
+        internal static readonly int DefaultShortWords =
             System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
                 is System.Runtime.InteropServices.Architecture.X64 or System.Runtime.InteropServices.Architecture.X86
                 or System.Runtime.InteropServices.Architecture.Arm ? 0
@@ -84,11 +89,11 @@ namespace FullNumerics
         }
         private static ShiftedPower?[] _shiftedPowers = Array.Empty<ShiftedPower?>();   // [k]
 
-        private ShiftedPower ShiftedDecimalPower(int k)
+        private ShiftedPower ShiftedDecimalPower(int k, SettingsSnapshot cfg)
         {
             var shifted = Volatile.Read(ref _shiftedPowers);
             if (k < shifted.Length && shifted[k] != null) return shifted[k]!;
-            var pk = DecimalPower(k);
+            var pk = DecimalPower(k, cfg);
             lock (_decimalPowersLock)
             {
                 shifted = _shiftedPowers;
@@ -97,8 +102,8 @@ namespace FullNumerics
                 int z = 0;
                 while (z + 1 < w.Length && w[w.Length - 1 - z] == 0) z++;
                 var e = new ShiftedPower { P = new FullInt(false, w.Slice(0, w.Length - z).ToArray()), Zeros = z };
-                if (w.Length - z >= DecimalConversion.PreparedFrom)
-                    e.Prepared = NewtonDivision.Prepare(_core, e.P.value);
+                if (w.Length - z >= cfg.Prepared)
+                    e.Prepared = NewtonDivision.Prepare(_core, e.P.value, cfg);
                 var grown = new ShiftedPower?[Math.Max(shifted.Length, k + 1)];
                 Array.Copy(shifted, grown, shifted.Length);
                 grown[k] = e;
@@ -110,7 +115,7 @@ namespace FullNumerics
 
         private const double BitsPerPower0 = 63.11663380285988;   // 19·log2(10): bits of P_0; P_k has 2^k times as many
 
-        private FullInt DecimalPower(int k)
+        private FullInt DecimalPower(int k, SettingsSnapshot cfg)
         {
             var powers = Volatile.Read(ref _decimalPowers);
             if (k < powers.Length) return powers[k];
@@ -124,7 +129,7 @@ namespace FullNumerics
                 {
                     grown[i] = i == 0
                         ? new FullInt(false, new ulong[] { Pow10_19 })
-                        : mult(grown[i - 1], grown[i - 1]);
+                        : mult(grown[i - 1], grown[i - 1], cfg);
                 }
                 Volatile.Write(ref _decimalPowers, grown);
                 return grown[k];
@@ -136,7 +141,7 @@ namespace FullNumerics
 
         #region ToString
 
-        private string ToDecStringRecursive(FullInt value)
+        private string ToDecStringRecursive(FullInt value, SettingsSnapshot cfg)
         {
             var magnitude = new FullInt(false, value.value);   // read only here
             var trimmed = FullHelper.DeleteZeros(value.value);
@@ -144,19 +149,19 @@ namespace FullNumerics
             int words = trimmed.Length;
             int capacity = (int)(words * 19.27) + 2;              // 64·log10(2) = 19.266 digits per word
             var text = new char[capacity + 1];
-            int start = WriteDecimal(magnitude, text, text.Length, -1);
+            int start = WriteDecimal(magnitude, text, text.Length, -1, cfg);
             if (value.IsNegative) text[--start] = '-';
             return new string(text, start, text.Length - start);
         }
 
         // x's digits right-aligned at text[.. end); width >= 0: exactly width digits (leading
         // zeros), -1: no padding (the top part). Returns the start index.
-        private int WriteDecimal(FullInt x, char[] text, int end, int width)
+        private int WriteDecimal(FullInt x, char[] text, int end, int width, SettingsSnapshot cfg)
         {
             Span<ulong> w = FullHelper.DeleteZeros(x.value);
-            if (w.Length <= DecimalConversion.ToStringThreshold)
+            if (w.Length <= cfg.ToStr)
             {
-                int start = WriteDecimalLeaf(w, text, end);
+                int start = WriteDecimalLeaf(w, text, end, cfg);
                 if (width < 0) return start;
                 int padded = end - width;
                 for (int i = padded; i < start; i++) text[i] = '0';
@@ -166,7 +171,7 @@ namespace FullNumerics
             // P_k of about half of x's words
             int k = 0;
             while (DecimalPowerWords(k + 1) * 2 <= w.Length) k++;
-            var sp = ShiftedDecimalPower(k);
+            var sp = ShiftedDecimalPower(k, cfg);
             int z = sp.Zeros;
             Span<ulong> pw = sp.P.value, xh = w.Slice(0, w.Length - z), xl = w.Slice(w.Length - z);
             FullInt q;
@@ -177,14 +182,14 @@ namespace FullNumerics
                 // quotient and one (cyclic when long) for the remainder per division
                 var qw = new ulong[xh.Length - pw.Length + 1];
                 var rw = new ulong[pw.Length + 2];
-                NewtonDivision.DivRem(_core, xh, sp.Prepared, qw, rw);
+                NewtonDivision.DivRem(_core, xh, sp.Prepared, qw, rw, cfg);
                 q = new FullInt(false, qw);
                 rh = FullHelper.DeleteZeros(rw);
             }
             else
             {
                 var xd = z == 0 ? x : new FullInt(false, xh.ToArray());
-                q = divRem(xd, sp.P, wantQuotient: true, wantRemainder: true, out var rr)!;
+                q = divRem(xd, sp.P, wantQuotient: true, wantRemainder: true, out var rr, cfg)!;
                 rh = FullHelper.DeleteZeros(rr!.value);
             }
             // r = r'·β^z + xl
@@ -193,8 +198,8 @@ namespace FullNumerics
             xl.CopyTo(rWords.AsSpan(rh.Length));
             var r = new FullInt(false, rWords);
             int low = 19 << k;
-            WriteDecimal(r, text, end, low);
-            return WriteDecimal(q, text, end - low, width < 0 ? -1 : width - low);
+            WriteDecimal(r, text, end, low, cfg);
+            return WriteDecimal(q, text, end - low, width < 0 ? -1 : width - low, cfg);
         }
 
         // The fraction method's reciprocal for n-word numbers: m chunks of 19 digits (10^(19m) > β^n),
@@ -249,9 +254,9 @@ namespace FullNumerics
         }
 
         // the core kernel on a short number; zero writes nothing
-        private int WriteDecimalLeaf(Span<ulong> w, char[] text, int end)
+        private int WriteDecimalLeaf(Span<ulong> w, char[] text, int end, SettingsSnapshot cfg)
         {
-            if (w.Length >= DecimalConversion.FractionFrom && w.Length <= DecimalConversion.FractionMaxWords)
+            if (w.Length >= cfg.Fraction && w.Length <= DecimalConversion.FractionMaxWords)
             {
                 int fs = WriteDecimalFraction(w, text, end);
                 if (fs >= 0) return fs;
@@ -262,7 +267,7 @@ namespace FullNumerics
                 return end;
             }
 #if !NETSTANDARD2_0
-            if (w.Length <= DecimalConversion.ShortWords) return WriteDecimalShort(w, text, end);   // in C#, no native call
+            if (w.Length <= cfg.ShortWords) return WriteDecimalShort(w, text, end);   // in C#, no native call
 #endif
             int resultBytes = (int)(w.Length * 1.014 + 1) * 19 + 1;
             byte[]? rented = null;
@@ -280,21 +285,21 @@ namespace FullNumerics
         #region Parse
 
         // decimal digits (ASCII) to a non-negative number
-        private FullInt ParseDecimal(Span<byte> digits)
+        private FullInt ParseDecimal(Span<byte> digits, SettingsSnapshot cfg)
         {
-            if (digits.Length <= DecimalConversion.ParseThreshold) return ParseDecimalLeaf(digits);
+            if (digits.Length <= cfg.Parse) return ParseDecimalLeaf(digits);
 
             // the low part: the largest 19·2^k digits below the length (at least half of them)
             int k = 0;
             while ((19L << (k + 1)) < digits.Length) k++;
             int low = 19 << k;
-            var high = ParseDecimal(digits.Slice(0, digits.Length - low));
-            var lowValue = ParseDecimal(digits.Slice(digits.Length - low));
+            var high = ParseDecimal(digits.Slice(0, digits.Length - low), cfg);
+            var lowValue = ParseDecimal(digits.Slice(digits.Length - low), cfg);
             // high·P_k = (high·P')·β^z: the product with P_k without its zero low words (about 0.7
             // of its words, as the divisions of ToString)
-            var sp = ShiftedDecimalPower(k);
-            if (sp.Zeros == 0) return add(mult(high, sp.P), lowValue);
-            Span<ulong> t = FullHelper.DeleteZeros(mult(high, sp.P).value);
+            var sp = ShiftedDecimalPower(k, cfg);
+            if (sp.Zeros == 0) return add(mult(high, sp.P, cfg), lowValue);
+            Span<ulong> t = FullHelper.DeleteZeros(mult(high, sp.P, cfg).value);
             var shiftedWords = new ulong[t.Length + sp.Zeros];
             t.CopyTo(shiftedWords);
             return add(new FullInt(false, shiftedWords), lowValue);

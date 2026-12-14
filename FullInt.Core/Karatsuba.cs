@@ -31,7 +31,8 @@ namespace FullNumerics
         /// and each core call from C# still costs ~10-15 ns.
         /// </summary>
         // ARM64 narrow cores (Neoverse-N1): 16 - FullIntTuning.TryTune, twice, 0.95 of 32.
-        public static int Threshold { get; set; } = !Environment.Is64BitProcess ? 32 : ArmCpu.Narrow ? 16 : 64;
+        public static int Threshold { get => SettingsSnapshot.Current.Kara; set => SettingsSnapshot.Set(s => s.Kara = value); }
+        internal static readonly int DefaultThreshold = !Environment.Is64BitProcess ? 32 : ArmCpu.Narrow ? 16 : 64;
 
         // AArch64 with a narrow multiplier (ArmCpu; `kara` on a Neoverse-N1, the AArch64 kernels
         // through the .so, 2026-11-25): of the basecase with 64 / 32: 48 words 0.98 / 0.77, 64 0.78 /
@@ -49,7 +50,22 @@ namespace FullNumerics
 
         /// <summary>r = a · b with r.Length == a.Length + b.Length.</summary>
         public static void Multiply(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> r) =>
-            Multiply(core, a, b, r, Threshold);
+            Multiply(core, a, b, r, SettingsSnapshot.Current);
+
+        /// <summary>Same, on the thresholds of a snapshot (the operation's, taken once at its start).</summary>
+        public static void Multiply(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> r, SettingsSnapshot s)
+        {
+            if (r.Length != a.Length + b.Length) throw new ArgumentException("r.Length must be a.Length + b.Length", nameof(r));
+            ulong[] scratch = ArrayPool<ulong>.Shared.Rent(ScratchLength(a.Length, b.Length));
+            try
+            {
+                Mul(core, a, b, r, scratch, new Limits(s));
+            }
+            finally
+            {
+                ArrayPool<ulong>.Shared.Return(scratch);
+            }
+        }
 
         /// <summary>Same, with an explicit Karatsuba threshold (tests and tuning; at least 2).</summary>
         public static void Multiply(IFullIntCore core, Span<ulong> a, Span<ulong> b, Span<ulong> r, int threshold) =>
@@ -122,6 +138,7 @@ namespace FullNumerics
             {
                 Kara = kara; Toom3 = toom3; Toom4 = toom4; Toom6 = toom6; Fft = fft; SqrKara = sqrKara; Ntt = ntt;
             }
+            public Limits(SettingsSnapshot s) : this(s.Kara, s.Toom3, s.Toom4, s.Toom6, s.Fft, s.Sqr, s.Ntt) { }
         }
 
         /// <summary>
@@ -136,7 +153,8 @@ namespace FullNumerics
         /// (tests, tuning) uses that one for squares too.
         /// </summary>
         // ARM64 narrow cores: 36 (TryTune on N1, twice, 0.90 of 96).
-        public static int SqrThreshold { get; set; } = Environment.Is64BitProcess ? (ArmCpu.Narrow ? 36 : 96) : 48;
+        public static int SqrThreshold { get => SettingsSnapshot.Current.Sqr; set => SettingsSnapshot.Set(s => s.Sqr = value); }
+        internal static readonly int DefaultSqrThreshold = Environment.Is64BitProcess ? (ArmCpu.Narrow ? 36 : 96) : 48;
 
         // r = a · b, r.Length == a.Length + b.Length. The scratch is dirty on entry: everything
         // taken from it is fully written before it is read.
