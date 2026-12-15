@@ -203,7 +203,7 @@ namespace FullNumerics
         /// <summary>
         /// The quotient alone (a / b without the remainder), about a fifth cheaper than
         /// <see cref="DivRem(IFullIntCore, Span{ulong}, Span{ulong}, Span{ulong}, Span{ulong})"/>
-        /// (GMP's mpn_div_q does the same):
+        /// (an approximate quotient with a guard word):
         ///   Q̃ ≈ floor(A·β / B) within a known error E (see Approx), one guard word below the
         ///   quotient; when that word is in [E, β - 1 - E], floor(A / B) = Q̃ / β exactly,
         ///   otherwise (a chance of about 2E / 2^64) the full division.

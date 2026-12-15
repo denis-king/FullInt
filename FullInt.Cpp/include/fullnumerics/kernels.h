@@ -288,7 +288,7 @@ void Fullint64ShlIntoGeneral(void* r, const void* a, int shift);
 // work = lenA + lenB + 2 words of scratch; otherwise the contracts of the baseline Div / Div2long.
 void Fullint64Div2longWIN_recip(const uint64_t* a, uint64_t b, uint64_t* q, uint64_t* r, int lenA);
 void Fullint64DivWIN_recip(const uint64_t* a, const uint64_t* b, uint64_t* q, uint64_t* r, int lenA, int lenB, uint64_t* work);
-// the quotient alone, approximately (sbpi1_divappr_q): q = lenA - lenB + 2 words ~ floor(A*beta / B)
+// the quotient alone, approximately (a guard word below it): q = lenA - lenB + 2 words ~ floor(A*beta / B)
 // within 1 (the last word the guard; returns 0), or 1: saturated, divide exactly; r unused,
 // work = lenA + 3 words, lenB >= 3; the rest as Div
 uint64_t Fullint64DivQWIN_recip(const uint64_t* a, const uint64_t* b, uint64_t* q, uint64_t* r, int lenA, int lenB, uint64_t* work);

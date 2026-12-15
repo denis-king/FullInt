@@ -180,7 +180,7 @@ namespace FullNumerics
 #endif
         }
 
-        // A two-word divisor (GMP's mpn_divrem_2): one 3-by-2 division per quotient word with the
+        // A two-word divisor: one 3-by-2 division per quotient word with the
         // reciprocal of the normalized divisor (Moller, Granlund 2011, Algorithm 5; v as invert_pi1
         // in DivRecip.asm), the dividend shifted on the fly. a: at least 3 words, a[0] != 0;
         // b: 2 words, b[0] != 0; q: a.Length - 1 words; the remainder (rHi, rLo).

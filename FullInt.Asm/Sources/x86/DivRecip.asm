@@ -11,7 +11,7 @@
 ;
 ;  The quotient digit: 3-by-2 division with the reciprocal v of the top two divisor digits
 ;  (normalized), v = floor((b^3 - 1) / (d1 b + d0)) - b, b = 2^32 (one div r32 for the
-;  2-by-1 reciprocal of d1, adjusted for d0 as GMP's invert_pi1; checked against the exact
+;  2-by-1 reciprocal of d1, adjusted for d0 (the 3-by-2 reciprocal); checked against the exact
 ;  value on 200000 divisors).
 ; =============================================================================
 

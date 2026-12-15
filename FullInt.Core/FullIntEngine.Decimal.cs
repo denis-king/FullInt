@@ -78,7 +78,7 @@ namespace FullNumerics
         private static FullInt[] _decimalPowers = Array.Empty<FullInt>();   // [k] = P_k
         // P_k = 10^(19·2^k) = 2^(19·2^k)·5^(19·2^k): its low 19·2^k bits are zero, about 30% of its
         // words. ToString divides by P_k without its zero low words (P'), the dividend's low words go
-        // to the remainder as they are (GMP's power table does the same): x = xh·β^z + xl,
+        // to the remainder as they are: x = xh·β^z + xl,
         // xh = q·P' + r' -> x = q·P_k + (r'·β^z + xl). P' prepared for the division (its reciprocal)
         // when it is long enough.
         private sealed class ShiftedPower

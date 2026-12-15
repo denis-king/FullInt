@@ -19,7 +19,7 @@
 //  q - 1, D added back. U's top two digits equal to D's (rare): q = b - 1, the full
 //  multiply-subtract, D added back while the result is negative. The remainder: U's low nd
 //  digits >> s.
-//  DivQ (as GMP's divappr): the pass of a step on D's top min(nd, steps left + 4) digits only -
+//  DivQ (an approximate quotient): the pass of a step on D's top min(nd, steps left + 4) digits only -
 //  the digits below are owed to quotient digits under the guard word. The left-out error can
 //  bring U's top two digits up to D's: saturated (the caller's exact division).
 // =============================================================================

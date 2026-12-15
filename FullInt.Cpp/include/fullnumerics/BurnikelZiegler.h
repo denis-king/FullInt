@@ -32,7 +32,7 @@ struct BurnikelZiegler
     static void DivRem(CSpan a, CSpan b, Span q, Span r, int threshold);
 
     // The quotient alone (a / b without the remainder), about a fifth cheaper than DivRem
-    // (GMP's mpn_div_q does the same): Q̃ ~ floor(A·β / B) within a known error E (Approx),
+    // (an approximate quotient with a guard word): Q̃ ~ floor(A·β / B) within a known error E (Approx),
     // one guard word below the quotient; when that word is in [E, β - 1 - E], floor(A / B) =
     // Q̃ / β exactly, otherwise (a chance of about 2E / 2^64) the full division.
     // a and b without leading zero words, a.size() >= b.size(); q: a.size() - b.size() + 1 words.

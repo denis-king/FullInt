@@ -178,7 +178,7 @@ struct FullIntCore
     // lenB steps cut short: 2N / N about half the work) with a guard word below it -
     // floor(A*beta / B) within 1, so the words above are exact unless the guard is 0 or beta - 1
     // (an exact multiple: 0): then the true quotient is they or one less / one more, decided by
-    // q*B against A (one product, as GMP's mpn_div_q). Saturated (or without the kernel): Div.
+    // q*B against A (one product). Saturated (or without the kernel): Div.
     // below: the guard word's extra step costs more than the shorter passes save. Kernel, 2N / N
     // against Div (the kernel keeping min(lenB, steps left + 2) words of B): x64 (Zen 3) 6 words
     // 1.0, 8 0.95, 12 0.8, 16 0.77, 32 0.67; x86 6 1.03, 8 0.93, 12 0.88, 16 0.77
@@ -274,7 +274,7 @@ struct FullIntCore
     }
 
 #if FULLINT_WORD64
-    // A two-word divisor (GMP's mpn_divrem_2): one 3-by-2 division per quotient word with the
+    // A two-word divisor: one 3-by-2 division per quotient word with the
     // reciprocal of the normalized divisor (Moller, Granlund 2011, Algorithm 5; v as invert_pi1
     // in DivRecip.asm), the dividend shifted on the fly, no kernel call (its entry, copy and
     // multiply-subtract set-up cost more than the words here: 2N / N at 2 words 35 ns, GMP 24).

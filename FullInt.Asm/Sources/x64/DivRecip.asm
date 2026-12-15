@@ -118,7 +118,7 @@ ENTRY Fullint64Div2longWIN_recip
 ;    of a normalized divisor's quotient is mostly 0); negative: q^ - 1, W += B.
 ;  (n2, n1) == (d1, d0) - the only case the 3-by-2 cannot take - gives q^ = b - 1.
 ;  v = floor((b^3 - 1) / (d1 b + d0)) - b: the 2-by-1 reciprocal of d1 (one div), adjusted
-;  for d0 (GMP's invert_pi1).
+;  for d0 (the 3-by-2 reciprocal).
 ;
 ;  Registers: rsi B, rdi W (top word), r8 Q, r9 lenB, r10 steps left, cl sh (the submul loop
 ;  uses rcx too: sh is reloaded from the home slot of r8 per step), r12 d1, r13 d0, r14 v,
@@ -127,7 +127,7 @@ ENTRY Fullint64Div2longWIN_recip
 
 ;------------------------------------------------------------------------------
 ;  u64 Fullint64DivQWIN_recip(A, B, Q, R, int lenA, int lenB, u64* work)   (and _recipadx)
-;  The quotient alone, approximately (GMP's sbpi1_divappr_q): Q' ~ floor(A*beta / B), lenA -
+;  The quotient alone, approximately (a guard word below it): Q' ~ floor(A*beta / B), lenA -
 ;  lenB + 2 words (the quotient and one guard word below it), R unused, work: lenA + 2
 ;  words. U = [0, A, 0]; the window moves down as above, but the multiply-subtract pass
 ;  leaves out every word of U below index L = steps + 2 (counted from U's top; a step uses
