@@ -67,8 +67,9 @@ if (!FullIntTuning.TryEnsureProfile("fullint.profile", null, out bool tuned, out
     Console.Error.WriteLine("FullInt profile: " + error);
 ```
 
-A profile of this CPU with this library's section is loaded. Otherwise (no file, a profile of
-another CPU, or one without this section) the tuner runs on the calling thread - pinned to the
+A profile of this CPU with this library's section of this version is loaded. Otherwise (no file,
+a profile of another CPU, one without this section, or a section an older or newer version wrote -
+the thresholds move with the algorithms) the tuner runs on the calling thread - pinned to the
 strong core at high priority meanwhile, then put back - and saves the values there: about a minute
 on the first run (`Quick`: about 15 s), nothing after. A profile of another CPU is replaced (a
 machine changed under the same file); another library's section of this CPU is kept; a broken file
@@ -157,6 +158,7 @@ loading the profile at once.
 cpu = AMD Ryzen 7 7730U with Radeon Graphics
 
 [cpp-x64]
+version = 1.0.0
 kmul = auto
 kdiv = recip
 kara = 48

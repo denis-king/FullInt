@@ -345,6 +345,7 @@ bool SameCpu(const std::string& profileCpu, std::string* error)
 std::string SectionText()
 {
     std::string s = std::string("[") + Tuning::Section() + "]\n";
+    s += std::string("version = ") + Tuning::LibraryVersion() + "\n";   // another version's section is tuned again (EnsureProfile)
     for (const auto& st : settings) s += std::string(st.Name) + " = " + Tuning::Format(st, st.Value()) + "\n";
     return s;
 }
@@ -613,6 +614,22 @@ bool Tuning::EnsureProfile(const std::string& path, bool* tuned, std::string* er
     return EnsureProfile(path, TuneOptions(), tuned, error);
 }
 
+#ifndef FULLINT_VERSION_STRING
+#define FULLINT_VERSION_STRING "unknown"   // (built without the CMake project)
+#endif
+
+const char* Tuning::LibraryVersion() noexcept { return FULLINT_VERSION_STRING; }
+
+namespace {
+// written before versions were: tuned again
+bool OfThisVersion(const std::vector<std::pair<std::string, std::string>>& values)
+{
+    for (const auto& [key, value] : values)
+        if (key == "version") return value == Tuning::LibraryVersion();
+    return false;
+}
+}  // namespace
+
 // the profile at path loaded when it is this CPU's with this build's section (1); otherwise 0 -
 // replace: it is another CPU's (to be written anew) - or -1: unreadable or broken (error)
 int Tuning::LoadIfThisCpu(const std::string& path, bool& replace, std::string* error)
@@ -636,7 +653,7 @@ int Tuning::LoadIfThisCpu(const std::string& path, bool& replace, std::string* e
         return 0;
     }
     for (const auto& section : p.sections)
-        if (section.first == Section())
+        if (section.first == Section() && OfThisVersion(section.second))   // another version's: tuned again
         {
             if (LoadText(old, &why)) return 1;
             return Fail(error, path + ": " + why), -1;

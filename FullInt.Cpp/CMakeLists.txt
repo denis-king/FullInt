@@ -131,6 +131,8 @@ add_library(fullint STATIC
     src/Tuning.cpp
     src/TuningRun.cpp)
 target_link_libraries(fullint PUBLIC FullInt::kernels)
+# the version a profile's section records (Tuning::LibraryVersion: another version's is tuned again)
+set_source_files_properties(src/Tuning.cpp PROPERTIES COMPILE_DEFINITIONS "FULLINT_VERSION_STRING=\"${PROJECT_VERSION}\"")
 target_compile_features(fullint PUBLIC cxx_std_20)   # the headers need C++20 (span, concepts, <=>)
 add_library(FullInt::fullint ALIAS fullint)
 add_library(FullInt::FullInt ALIAS fullint)          # the name users link (as find_package gives it)

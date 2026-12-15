@@ -1442,6 +1442,14 @@ void TuningCheck()
             CHECK(Tuning::EnsureProfile(path, quick, &tuned, &error) && tuned, "EnsureProfile, another CPU: " + error);
             CHECK(read().find("Some Other CPU") == std::string::npos && read().find(own) != std::string::npos, "another CPU's replaced");
         }
+        // the section's version: another one's (or none: written before versions were) tuned again
+        CHECK(read().find(std::string("version = ") + Tuning::LibraryVersion()) != std::string::npos, "the section records the version");
+        for (std::string stale : { std::string(), std::string("version = 0.0.1\n") })
+        {
+            write("cpu = " + Tuning::CpuId() + "\n" + own + "\n" + stale + "kara = 40\n");
+            CHECK(Tuning::EnsureProfile(path, quick, &tuned, &error) && tuned, "EnsureProfile, another version's section: tuned " + stale + error);
+        }
+        CHECK(Tuning::EnsureProfile(path, quick, &tuned, &error) && !tuned, "EnsureProfile, this version's section: loaded " + error);
         write("cpu = " + Tuning::CpuId() + "\n[net-other]\nkara = 24\n");
         CHECK(Tuning::EnsureProfile(path, quick, &tuned, &error) && tuned, "EnsureProfile, no own section: " + error);
         CHECK(read().find("[net-other]") != std::string::npos && read().find(own) != std::string::npos, "the other section kept");

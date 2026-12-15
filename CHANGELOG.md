@@ -22,6 +22,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   keeps `auto` unless another version wins. C++: `Tuning::SetText`, `Tuning::Format`,
   `Setting::Names`; `fullint_bench_api --set kdiv=baseline`. .NET: `FullIntSetting.ValueNames`,
   `Format`, `TryParseValue`, `Check`.
+- **Added - the library's version in the profile:** each section records the version that wrote
+  it (`version = 1.0.0`); the first-run tuning (`EnsureProfile` / `TryEnsureProfile`, the background
+  ones, `FULLINT_PROFILE=auto` / `background`) tunes again when it is another version's (or none),
+  so an update re-tunes by itself; an explicit `Load` / `TryLoad` takes any version.
+  `Tuning::LibraryVersion()` / `FullIntTuning.LibraryVersion`.
 - **Added - tuning in the background:** the tuner times its operations on its own copy of the
   settings while the application computes, then the tuned thresholds replace the current ones at
   once (an operation already running finishes on the old ones); `FULLINT_PROFILE=background` (or

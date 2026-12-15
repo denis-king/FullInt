@@ -335,8 +335,8 @@ namespace FullNumerics
                 replace = true;
                 return false;
             }
-            foreach (var (name, _) in parsed.Sections)
-                if (name == Section)
+            foreach (var (name, values) in parsed.Sections)
+                if (name == Section && OfThisVersion(values))   // another version's: tuned again
                 {
                     if (TryLoadText(old!, out why)) return true;
                     error = path + ": " + why;
@@ -365,33 +365,8 @@ namespace FullNumerics
         public static bool TryEnsureProfile(string path, FullIntTuneOptions? options, out bool tuned, out string? error)
         {
             tuned = false;
-            string? old = null;
-            try { if (File.Exists(path)) old = File.ReadAllText(path); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                error = path + ": cannot read the file: " + e.Message;
-                return false;
-            }
-            bool replace = false;   // a profile of another CPU: written anew
-            if (!string.IsNullOrEmpty(old))
-            {
-                if (!TryParse(old!, out var parsed, out string? why))
-                {
-                    error = path + ": " + why;
-                    return false;
-                }
-                if (SameCpu(parsed.Cpu, out _))
-                {
-                    foreach (var (name, _) in parsed.Sections)
-                        if (name == Section)
-                        {
-                            if (TryLoadText(old!, out why)) { error = null; return true; }
-                            error = path + ": " + why;
-                            return false;
-                        }
-                }
-                else replace = true;
-            }
+            if (TryLoadIfThisCpu(path, out bool replace, out error)) return true;
+            if (error != null) return false;
             using (PinCurrentThread(StrongCore()))
                 if (!TryTune(options, out error)) return false;
             tuned = true;
@@ -899,9 +874,36 @@ namespace FullNumerics
         {
             var sb = new StringBuilder();
             sb.Append('[').Append(Section).Append("]\n");
+            sb.Append("version = ").Append(LibraryVersion).Append('\n');   // a section of another version is tuned again (TryEnsureProfile)
             foreach (var s in _settings)
                 sb.Append(s.Name).Append(" = ").Append(s.Format(s.Value)).Append('\n');
             return sb.ToString();
+        }
+
+        /// <summary>
+        /// This library's version, as a profile's section records it (1.0.0-preview.1): the
+        /// first-run tuning (<see cref="TryEnsureProfile"/>, FULLINT_PROFILE=auto / background)
+        /// tunes again when the section is another version's - the thresholds move with the
+        /// algorithms. An explicit <see cref="TryLoad"/> takes any version.
+        /// </summary>
+        public static string LibraryVersion { get; } = ReadVersion();
+
+        private static string ReadVersion()
+        {
+            var a = typeof(FullIntTuning).Assembly;
+            string? v = null;
+            foreach (var attr in a.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false))
+                v = ((System.Reflection.AssemblyInformationalVersionAttribute)attr).InformationalVersion;
+            v ??= a.GetName().Version?.ToString() ?? "unknown";
+            int plus = v.IndexOf('+');   // the build metadata (the commit) is not the version
+            return plus >= 0 ? v.Substring(0, plus) : v;
+        }
+
+        private static bool OfThisVersion(List<(string Key, string Value)> values)
+        {
+            foreach (var (key, value) in values)
+                if (key == "version") return value == LibraryVersion;
+            return false;   // (written before versions were: tuned again)
         }
 
         // one trailing newline, none before the text

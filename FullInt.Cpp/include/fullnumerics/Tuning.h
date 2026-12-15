@@ -114,6 +114,12 @@ struct Tuning
     // library uses the same file (each library its own section).
     static std::string DefaultProfilePath();
 
+    // This library's version, as a profile's section records it ("1.0.0"): the first-run tuning
+    // (EnsureProfile, EnsureProfileInBackground, FULLINT_PROFILE=auto / background) tunes again
+    // when the section is another version's - the thresholds move with the algorithms. An explicit
+    // Load takes any version.
+    static const char* LibraryVersion() noexcept;
+
     struct TuneOptions
     {
         bool Quick = false;                              // fewer candidates and rounds: a first look, noisier

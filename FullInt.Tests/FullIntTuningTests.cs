@@ -192,6 +192,17 @@ namespace FullNumerics.Tests
                     Assert.IsFalse(text.Contains("Some Other CPU"), text);
                     StringAssert.Contains(text, own);
                 }
+                // the section's version: another one's (or none: written before versions were) tuned again
+                StringAssert.Contains(File.ReadAllText(path), "version = " + FullIntTuning.LibraryVersion);
+                foreach (string stale in new[] { "", "version = 0.0.1\n" })
+                {
+                    File.WriteAllText(path, "cpu = " + FullIntTuning.CpuId + "\n" + own + "\n" + stale + "kara = 40\n");
+                    Assert.IsTrue(FullIntTuning.TryEnsureProfile(path, quick, out tuned, out error), error);
+                    Assert.IsTrue(tuned, "another version's section: tuned (" + stale.Trim() + ")");
+                    StringAssert.Contains(File.ReadAllText(path), "version = " + FullIntTuning.LibraryVersion);
+                }
+                Assert.IsTrue(FullIntTuning.TryEnsureProfile(path, quick, out tuned, out error), error);
+                Assert.IsFalse(tuned, "this version's section: loaded");
                 File.WriteAllText(path, "cpu = " + FullIntTuning.CpuId + "\n[cpp-other]\nkara = 24\n");
                 Assert.IsTrue(FullIntTuning.TryEnsureProfile(path, quick, out tuned, out error), error);
                 Assert.IsTrue(tuned, "no own section: tuned");
