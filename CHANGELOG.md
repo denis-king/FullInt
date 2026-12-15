@@ -8,6 +8,17 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ## Unreleased
 
+### Breaking changes
+
+- **C++, the threshold variables are proxies now** (`Karatsuba::Threshold`, `FullIntEngine::ToStringThreshold`,
+  `BurnikelZiegler::Threshold`, ...): they read and publish the settings snapshot. Reading one as an `int`
+  and assigning to it work as before; taking its address, binding it to `int&` or passing it to
+  `std::max` / `std::min` next to an `int` needs a cast, `(int)Karatsuba::Threshold`. .NET: no changes
+  (nothing removed or changed in the public API since 1.0.0-preview.1, checked against the published
+  package).
+
+### Added and changed
+
 - **Added - tuning to the CPU** ([docs/TUNING.md](docs/TUNING.md)): every threshold by name with
   its range, a profile file (the CPU's model, a section per library), the tuner that measures them
   on the machine and writes it, applied only when asked (`Load` / `TryLoad`, `FULLINT_PROFILE`).
