@@ -321,6 +321,13 @@ int BurnikelZiegler::Approx(CSpan a, CSpan b, Span q, int threshold, const Setti
         ExactQuotient(a, b, q, threshold, cfg);
         return 0;
     }
+    // (cut down above) a size the kernel's quotient does faster than a split: the low half of a
+    // longer quotient comes here (Zen 3, 259 / 131 words: 6.3 us against 9.1 split)
+    if (QuotientByKernel(la, n, cfg))
+    {
+        FullIntCore::Quotient(a, b, q.subspan(q.size() - qn));
+        return 0;
+    }
 
     size_t k = qn / 2;
     Span qq = q.subspan(q.size() - qn);

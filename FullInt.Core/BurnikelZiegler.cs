@@ -305,6 +305,13 @@ namespace FullNumerics
                 ExactQuotient(core, a, b, q, threshold, cfg);
                 return 0;
             }
+            // (cut down above) a size the core's quotient does faster than a split: the low half of
+            // a longer quotient comes here (C++ on Zen 3, 259 / 131 words: 6.3 us against 9.1 split)
+            if (QuotientByKernel(la, n, cfg))
+            {
+                core.Quotient(a, b, q.Slice(q.Length - qn));
+                return 0;
+            }
 
             int k = qn / 2;
             Span<ulong> qq = q.Slice(q.Length - qn);

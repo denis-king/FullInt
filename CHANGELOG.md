@@ -19,6 +19,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ### Added and changed
 
+- **Changed - the quotient alone of long numbers (a / b, C++ and .NET):** the approximate quotient's
+  recursion gives a part the kernel does faster to the kernel (the low half of a long quotient: on
+  Zen 3, 259 / 131 words 6.3 us against 9.1 split). 2N / N a / b, Zen 3: C++ 256 words 0.90 of the
+  time before (against a fat GMP 1.18 -> 1.07), .NET 256 0.90, 384 0.94, 512 0.95; a % b and other
+  sizes unchanged.
 - **Added - tuning to the CPU** ([docs/TUNING.md](docs/TUNING.md)): every threshold by name with
   its range, a profile file (the CPU's model, a section per library), the tuner that measures them
   on the machine and writes it, applied only when asked (`Load` / `TryLoad`, `FULLINT_PROFILE`).
