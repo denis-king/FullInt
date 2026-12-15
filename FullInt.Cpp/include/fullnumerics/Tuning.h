@@ -31,6 +31,8 @@
 // Changing settings is not thread-safe: do it before the threads that compute start.
 #pragma once
 
+#include <fullnumerics/Settings.h>
+
 #include <functional>
 #include <future>
 #include <span>
