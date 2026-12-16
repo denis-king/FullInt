@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 
 namespace FullNumerics
 {
@@ -31,9 +32,20 @@ namespace FullNumerics
         /// 48 as in C++ (x64, Zen 3, 2N / N, warmed: 128 words 9.7 us against the core's Div 12.9,
         /// 256 words 27.7 against 29.0 at 96, equal above). It was 96 while every core call paid
         /// the full P/Invoke transition (128-word divisions were then 10-20% slower through it).
+        /// x64 with the native core's mulx division kernel (BMI2 + ADX, its additive pass): 64
+        /// (Zen 3, 2N / N, 5 rounds, of 48: a % b 96 words 0.72, 192 0.95, 384 0.96, the rest
+        /// 0.95-1.01); higher speeds a % b to 192 words up but costs a / b at 512 1.13 (as in C++).
         /// </summary>
         public static int Threshold { get => SettingsSnapshot.Current.Bz; set => SettingsSnapshot.Set(s => s.Bz = value); }
-        internal static readonly int DefaultThreshold = 48;
+        internal static readonly int DefaultThreshold = AdxDivision() ? 64 : 48;
+
+        // the native x64 core with BMI2 + ADX and the reciprocal kernels (not under FULLINT_CPU=baseline)
+        private static bool AdxDivision()
+        {
+            if (RuntimeInformation.ProcessArchitecture != Architecture.X64) return false;
+            try { return (FullIntCoreNative64.CpuFeatures & 11) == 11; }
+            catch (Exception) { return false; }   // no native library: the managed core
+        }
 
         /// <summary>
         /// The core.Div contract: a and b without leading zero words, a.Length &gt;= b.Length;

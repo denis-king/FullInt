@@ -16,7 +16,7 @@ namespace fullnumerics {
 // values are right on any CPU (slower at worst); the snapshot of the CPU replaces it at start-up.
 struct CpuKind
 {
-    bool Narrow = false, Neon = false, Avx2 = false;
+    bool Narrow = false, Neon = false, Avx2 = false, Adx = false;   // Adx: x64 with BMI2 + ADX (the mulx division kernel)
 
     static CpuKind Detect() noexcept
     {
@@ -29,6 +29,9 @@ struct CpuKind
 #endif
 #if FULLINT_X86_FAMILY
         k.Avx2 = (Cpu::Detect() & Cpu::Avx2) != 0;
+#endif
+#if FULLINT_X64
+        k.Adx = (Cpu::Detect() & (Cpu::Bmi2 | Cpu::Adx)) == (Cpu::Bmi2 | Cpu::Adx);
 #endif
         return k;
     }

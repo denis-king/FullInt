@@ -149,7 +149,7 @@ namespace FullNumerics
         [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
         private static extern ulong Fullint64DivQWIN_recipl(IntPtr a, IntPtr b, IntPtr q, IntPtr r, int lenA, int lenB, IntPtr work);
         private static bool DivLean = CanRecip && ArmCpu.Wide;
-        // the multiply-subtract pass on mulx (recipadx) from 16 divisor words, the quotient alone always
+        // the pass on mulx / adcx / adox (recipadx) from 7 divisor words, the quotient alone always
         private static bool DivAdx = CanRecip && CanAdx;
 
         private static readonly bool Arm64 = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
@@ -204,10 +204,10 @@ namespace FullNumerics
 
         private static void DivRecipKernel(IntPtr a, IntPtr b, IntPtr q, IntPtr r, int lenA, int lenB, IntPtr work)
         {
-            // the multiply-subtract pass on mulx / adcx / adox: 1.06-1.10x from 64-word divisors,
-            // even at 16..32, slower below
+            // the pass on mulx / adcx / adox (an addition, on the divisor's complement), Zen 3, 2N / N
+            // against the mul kernel: 0.93 of its time at 7-10 words, 0.84 at 16, 0.69 at 64; 4-6 the same
             if (DivLean) Fullint64DivWIN_recipl(a, b, q, r, lenA, lenB, work);
-            else if (DivAdx && lenB >= 16) Fullint64DivWIN_recipadx(a, b, q, r, lenA, lenB, work);
+            else if (DivAdx && lenB >= 7) Fullint64DivWIN_recipadx(a, b, q, r, lenA, lenB, work);
             else Fullint64DivWIN_recip(a, b, q, r, lenA, lenB, work);
         }
 

@@ -19,6 +19,15 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ### Added and changed
 
+- **Changed - x64 long division with BMI2 + ADX (C++ and .NET):** the mulx kernel's pass is an
+  addition on the divisor's complement (W += q^·~B + q^ by mulx / adcx / adox, eight words a
+  block, no index register in an operand): on Zen 3 a mulx or adox with an indexed memory
+  operand runs one in two cycles, which held the subtracting pass at 2.45 cycles a word; now
+  1.55-1.6. The kernel, 2N / N: 0.64-0.84 of its time at 16-256 words; it now runs from 7-word
+  divisors (was 16). Burnikel–Ziegler from 64 words on these CPUs (was 48). Against a fat GMP
+  (Zen 3, C++): a / b and a % b 0.82-0.98 at 16-1024 words (were 1.00-1.15); .NET, of the time
+  before: a / b 0.76-0.94, a % b 0.66-0.97 at 64-1024 words. Without ADX or under
+  FULLINT_CPU=baseline nothing changes.
 - **Changed - the quotient alone of long numbers (a / b, C++ and .NET):** the approximate quotient's
   recursion gives a part the kernel does faster to the kernel (the low half of a long quotient: on
   Zen 3, 259 / 131 words 6.3 us against 9.1 split). 2N / N a / b, Zen 3: C++ 256 words 0.90 of the

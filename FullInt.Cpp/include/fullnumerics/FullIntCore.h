@@ -149,9 +149,10 @@ struct FullIntCore
             uint64_t stackWork[96];   // small: no thread_local lookup (a few ns at 3 words)
             uint64_t* work = words <= std::size(stackWork) ? stackWork : DivWork(words);
 #if FULLINT_X64
-            // the multiply-subtract pass on mulx / adcx / adox: 1.06-1.10x from 64-word divisors
-            // (the Burnikel–Ziegler leaves), even at 16..32, slower below (its set-up per step)
-            if (divisor.size() >= 16 && KernelChoice::DivAdx())
+            // the pass on mulx / adcx / adox (an addition, on the divisor's complement), Zen 3,
+            // 2N / N against the mul kernel: 0.93 of its time at 7-10 words, 0.87 at 12-14, 0.84 at
+            // 16, 0.77 at 32, 0.69 at 64, 0.64 at 256; 4-6 words the same
+            if (divisor.size() >= 7 && KernelChoice::DivAdx())
             {
                 Fullint64DivWIN_recipadx(dividend.data(), divisor.data(), quotient.data(), remainder.data(),
                                          (int)dividend.size(), (int)divisor.size(), work);

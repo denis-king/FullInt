@@ -16,8 +16,16 @@ struct BurnikelZiegler
     // at 96 words, 0.78-0.83 at 128, 0.85-0.96 at 256-1024; mean 0.935).
     // AArch64 narrow-multiplier cores (Neoverse-N1): 32 (24-32 alike), of GMP's time a % b at
     // 64 words 1.19 -> 1.09, a / b at 256 1.17 -> 1.09.
+    // x64 with the mulx kernel's additive pass (BMI2 + ADX; 0.64-0.84 of the old pass's time at
+    // 16-256 words): 64 (Zen 3, 2N / N, 4 rounds, of 48: a % b 96 words 0.875, 192 0.93, 768
+    // 0.95, the rest 0.97-1.02). Higher is better for a % b to 192 words but costs a / b at 512
+    // 1.10-1.13 (the quotient's recursion leaves an unbalanced block of 130 / 259 to the kernel
+    // with its remainder); fullint_tune proposed 96 with QuotientFrom 448, which is 1.63 at 384.
 #if FULLINT_ARM64
     static constexpr int DefaultThreshold(CpuKind k) noexcept { return k.Narrow ? 32 : 48; }
+    static constexpr SnapshotField<&SettingsSnapshot::Bz> Threshold{};
+#elif FULLINT_X64
+    static constexpr int DefaultThreshold(CpuKind k) noexcept { return k.Adx ? 64 : 48; }
     static constexpr SnapshotField<&SettingsSnapshot::Bz> Threshold{};
 #else
     static constexpr int DefaultThreshold([[maybe_unused]] CpuKind k) noexcept { return 48; }

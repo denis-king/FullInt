@@ -473,15 +473,23 @@ DIV_RECIP_LONG Fullint64DivQWIN_recipadxf, 1, 1
 ;  reloaded from memory. A divisor of more than DIVN_STACK words to shift goes to the kernels
 ;  above (W in memory, shifted on the fly). The same arithmetic as arm64/Div.s (DIVN_STEP).
 ;
-;  The pass, four words a block: four products (mulx: q^ in rdx; or mul: q^ in r15), the row by
-;  an adc chain (its top word, the carry, in r13), W by a sbb chain on the borrow (rbp): two
+;  The pass of the mul kernels (_recip), four words a block: four products (q^ in r15), the row
+;  by an adc chain (its top word, the carry, in r13), W by a sbb chain on the borrow (rbp): two
 ;  chains apart, short - the steps follow each other, so the pass's latency, not only its
-;  throughput, counts (Zen 3: ~0.55 ns a word, the multiplier's pace; the mulx / adcx / adox
-;  pass of the kernels above ~0.63).
+;  throughput, counts. Zen 3: 2.45 cycles a word.
 ;
-;  Frame (below the eight pushes): [rsp + DN_*] the locals, B's shifted copy from rsp + DN_FRAME.
+;  The pass of the mulx kernels (_recipadx, BMI2 + ADX) is an addition: B's copy on the stack is
+;  complemented (always a copy, a normalized B too), W += q^ * ~B + q^ by mulx / adcx / adox,
+;  eight words a block entered in the middle (no leftover loop), B and W by pointers of their
+;  own. Zen 3: 1.55-1.6 cycles a word. What held the subtracting pass at 2.45 there: mulx with
+;  an indexed memory operand ([base + index*8 + d]) runs one in two cycles (1.3 with [base + d]
+;  or a register), so does an indexed adox; and the borrow saved in a register and restored
+;  costs operations the two flags of adcx / adox do not need. 16-word blocks: no gain.
+;
+;  Frame (below the eight pushes): [rsp + DN_*] the locals, B's copy from rsp + DN_FRAME.
 ;  Registers in a step: rsi B, rdi W (its top word), r15 / rbp W[0] / W[1] (n2 n1, then r1 r0);
-;  the rest scratch (the pass takes all of them).
+;  the rest scratch (the mul pass takes all of them: r1, r0 wait in memory; the mulx pass leaves
+;  r15, rbp alone).
 ; =============================================================================
 
 DIVN_STACK equ 256
@@ -569,6 +577,19 @@ DN_FRAME equ 70h
 	mov [rdi + rcx*8 - 8], r14
 %endmacro
 
+; one word of the mulx / adcx / adox pass (B's copy complemented: W += q^*~B, the carry in q^):
+; %1 the product's high word (the next word's carry), %2 the carry in, %3 the word's offset from
+; the pointers (r14 ~B, rbx W). Two chains, CF (the row) and OF (W), neither waits for the other;
+; no index register in an operand (Zen 3: mulx with an indexed operand runs one in two cycles,
+; adox with one is slower as well)
+%macro DN_AXW 3
+	mov %1, [r14 + %3]
+	mulx %1, rax, %1
+	adcx rax, %2
+	adox rax, [rbx + %3]
+	mov [rbx + %3], rax
+%endmacro
+
 ; one step on the window at rdi (W[0], W[1] in r15, rbp); the quotient word to [DN_Q], which
 ; moves on; after it r15, rbp hold W[1], W[2] (the next window's top two). %1 appr (DivQ: the
 ; pass on the top min(n, steps left + 1) words of B; (n2 n1) above (d1 d0) or r2 = 1 after the
@@ -623,13 +644,66 @@ DN_FRAME equ 70h
 	mov [rax], rcx
 	test rcx, rcx
 	jz %%stored                         ; q^ = 0: the window below stays
+%if %2
+	; the pass on B's complemented copy, W[3 .. kept] += q^ * ~B[2 .. kept-1] + q^: with
+	; ~B = beta^m - 1 - B that is W - q^*B + q^*beta^m, so the carry out c (<= q^) leaves
+	; q^ - c owed to (r2 r1 r0). An addition: two carry chains on CF / OF (adcx / adox), eight
+	; words a block, entered at the word that leaves whole blocks ((-m) mod 8); the block's end
+	; folds OF into the carry word (dec keeps CF only). (r1 : r0) stay in r15, rbp
+	mov rdx, rcx
+	mov r13, rcx                        ; the carry in: q^ (an even entry word takes it from r13,
+	mov r10, rcx                        ;   an odd one from r10)
+	mov rcx, [DN_KEPT]
+	sub rcx, 2                          ; m words: B[2 .. kept-1] against W[3 .. kept]
+	jz %%axDone                         ; (CF = 0)
+	lea r14, [rsi + rcx*8]              ; the lowest word at [r14 + 8], [rbx + 8]
+	lea rbx, [rdi + rcx*8 + 8]
+	mov eax, ecx
+	neg eax
+	and eax, 7                          ; the entry word j: its offset is 8 - 8j
+	lea r14, [r14 + rax*8]
+	lea rbx, [rbx + rax*8]
+	add rcx, 7
+	shr rcx, 3                          ; blocks (the first one from word j)
+	lea r9, [%%axTab]
+	movsxd rax, dword [r9 + rax*4]
+	add rax, r9
+	xor r8d, r8d                        ; 0 for the fold; CF = OF = 0
+	jmp rax
+	align 16
+%%ax0:
+	DN_AXW r10, r13, 8
+%%ax1:
+	DN_AXW r13, r10, 0
+%%ax2:
+	DN_AXW r10, r13, -8
+%%ax3:
+	DN_AXW r13, r10, -16
+%%ax4:
+	DN_AXW r10, r13, -24
+%%ax5:
+	DN_AXW r13, r10, -32
+%%ax6:
+	DN_AXW r10, r13, -40
+%%ax7:
+	DN_AXW r13, r10, -48
+	lea r14, [r14 - 64]
+	lea rbx, [rbx - 64]
+	adox r13, r8                        ; OF into the carry word (it cannot overflow)
+	dec rcx
+	jnz %%ax0
+%%axDone:
+	adc r13, 0                          ; c
+	sub rdx, r13                        ; owed: q^ - c
+	mov rax, [DN_R2]
+	sub rbp, rdx                        ; (r2 r1 r0) -= it
+	sbb r15, 0
+	sbb rax, 0
+	js %%addBack
+%else
 	mov [DN_RR1], r15                   ; (r1 : r0) wait in memory: the pass takes every register
 	mov [DN_RR0], rbp
-%if %2
-	mov rdx, rcx
-%else
 	mov r15, rcx
-%endif
 	xor r13d, r13d                      ; the carry (the row's word above)
 	xor ebp, ebp                        ; the borrow
 	mov rcx, [DN_KEPT]
@@ -657,6 +731,7 @@ DN_FRAME equ 70h
 	sbb r15, 0
 	sbb rax, 0
 	js %%addBack
+%endif
 %if %1
 	jnz %3                              ; the window reached beta^n (the left-out error)
 %endif
@@ -691,6 +766,9 @@ DN_FRAME equ 70h
 	jz %%addTop
 %%addLoop:
 	mov rdx, [rsi + rcx*8 + 8]
+%if %2
+	not rdx                             ; (B's copy is complemented)
+%endif
 	adc [rdi + rcx*8 + 16], rdx
 	dec rcx
 	jnz %%addLoop
@@ -700,12 +778,18 @@ DN_FRAME equ 70h
 	adc rax, 0
 	js %%addBack
 	jmp %%stored
+%if %2
+%%axTab:                                ; the pass's entry words (offsets from here)
+	dd %%ax0 - %%axTab, %%ax1 - %%axTab, %%ax2 - %%axTab, %%ax3 - %%axTab
+	dd %%ax4 - %%axTab, %%ax5 - %%axTab, %%ax6 - %%axTab, %%ax7 - %%axTab
+%endif
 %%end:
 %endmacro
 
 ; the long division (Div: %2 = 0, DivQ: 1) on normalized B and U; %1 the name, %3 mulx,
-; %4 the kernel above for a divisor of more than DIVN_STACK words to shift
-%macro DIVN_LONG 4
+; %4 the kernel above for a divisor of more than DIVN_STACK words to shift (mulx: to copy - the
+; pass works on B's complement, a normalized B longer than that goes to %5, the mul kernel)
+%macro DIVN_LONG 4-5
 ENTRY %1
 %ifdef FULLINT_WIN64
 	mov rax, [rdx]                      ; B[0]
@@ -714,10 +798,18 @@ ENTRY %1
 	mov rax, [rsi]
 	mov r10d, r9d
 %endif
+%if %3
+	cmp r10d, DIVN_STACK                ; always a copy: B's complement
+	jbe %%go
+	test rax, rax
+	js KREF(%5)                         ; normalized, too long to copy: the mul kernel, on B itself
+	jmp KREF(%4)
+%else
 	test rax, rax
 	js %%go                             ; normalized: B itself
 	cmp r10d, DIVN_STACK
 	ja KREF(%4)
+%endif
 %%go:
 	WIN64_ARGS
 	push rbx
@@ -735,12 +827,17 @@ ENTRY %1
 	mov rax, [rsi]
 	bsr rbx, rax
 	xor ebx, 63                         ; sh
+%if %3
+	lea r12, [r11*8 + 15]               ; B's copy: n words (rounded up to 16 bytes)
+	and r12, -16
+%else
 	xor r12d, r12d                      ; B's copy: n words (rounded up to 16 bytes) when sh != 0
 	test ebx, ebx
 	jz %%noCopy
 	lea r12, [r11*8 + 15]
 	and r12, -16
 %%noCopy:
+%endif
 	lea r13, [r12 + DN_FRAME]
 	sub rsp, r13
 	mov [DN_FREE], r13
@@ -857,6 +954,17 @@ ENTRY %1
 	add rdi, 8                          ; the next window: one word down
 	dec qword [DN_STEPS]
 %%top:
+%if %3
+	lea rdx, [rsp + DN_FRAME]           ; B (itself or shifted: the copy, in place) -> ~B, the
+	mov rcx, [DN_N]                     ;   pass adds
+%%compl:
+	mov rax, [rsi + rcx*8 - 8]
+	not rax
+	mov [rdx + rcx*8 - 8], rax
+	dec rcx
+	jnz %%compl
+	mov rsi, rdx
+%endif
 	mov r15, [rdi]                      ; the window's top two words
 	mov rbp, [rdi + 8]
 	cmp qword [DN_STEPS], 0
@@ -925,9 +1033,9 @@ ENTRY %1
 %endmacro
 
 DIVN_LONG Fullint64DivWIN_recip, 0, 0, Fullint64DivWIN_recipf
-DIVN_LONG Fullint64DivWIN_recipadx, 0, 1, Fullint64DivWIN_recipadxf     ; BMI2 (mulx)
+DIVN_LONG Fullint64DivWIN_recipadx, 0, 1, Fullint64DivWIN_recipadxf, Fullint64DivWIN_recip     ; BMI2 + ADX
 DIVN_LONG Fullint64DivQWIN_recip, 1, 0, Fullint64DivQWIN_recipf
-DIVN_LONG Fullint64DivQWIN_recipadx, 1, 1, Fullint64DivQWIN_recipadxf
+DIVN_LONG Fullint64DivQWIN_recipadx, 1, 1, Fullint64DivQWIN_recipadxf, Fullint64DivQWIN_recip
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here
