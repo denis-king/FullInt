@@ -16,6 +16,7 @@
 //   shifts:    ShiftLeft r >= a + shift / 64 + 1; ShiftRight r >= max(a - shift / 64, 1), r may alias a
 #pragma once
 
+#include <bit>
 #include <fullnumerics/Cpu.h>
 #include <fullnumerics/FullHelper.h>
 
@@ -476,9 +477,25 @@ struct FullIntCore
 
     // exact division for the Toom-Cook interpolation (ToomOps.asm): q = a / d for a multiple
     // of d, d = d'·2^t with d' odd and below 2^32; q may be a (same length); returns 0 when a
-    // is a multiple. ~1.55x the speed of Div by one word.
+    // is a multiple. ~1.55x the speed of Div by one word. x64 with BMI2 + ADX: d' a divisor of
+    // 2^64 - 1 (3, 5, 15, 17, ...; Toom-3's 3, Toom-4's 12 and 15) by the product with (2^64 - 1) / d'
+    // (ToomLsh.asm's DivExactM, ~2.1 cycles a word against 7-9 on Zen 3), then the shift by t.
     static uint64_t DivExact(CSpan a, uint64_t d, Span q) noexcept
     {
+#if FULLINT_X64
+        if (KernelChoice::MulAdx() && !a.empty())
+        {
+            int t = std::countr_zero(d);
+            uint64_t odd = d >> t;
+            if (odd > 1 && ~0ull % odd == 0)
+            {
+                uint64_t low = a.back() & ((1ull << t) - 1);   // (t < 64: odd > 1)
+                uint64_t c = Fullint64DivExactMWIN_adx(a.data(), q.data(), (int64_t)a.size(), ~0ull / odd);
+                if (t > 0) ShiftRight(CSpan(q.data(), a.size()), t, Span(q.data(), a.size()));
+                return c | low;
+            }
+        }
+#endif
         return Fullint64DivExactWIN(a.data(), q.data(), (int)a.size(), d);
     }
 

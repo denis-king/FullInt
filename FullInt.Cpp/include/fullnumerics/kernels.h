@@ -257,6 +257,9 @@ void Fullint64MultWIN_adx(const uint64_t* a, const uint64_t* b, uint64_t* r, int
 // the middle of a Karatsuba level in one pass (x64/ToomLsh.asm, BMI2 + ADX; the AArch64 KaraMid's contract)
 uint64_t Fullint64KaraMidAddWIN_adx(uint64_t* p, const uint64_t* zmEnd, int64_t m, int64_t hl);
 uint64_t Fullint64KaraMidSubWIN_adx(uint64_t* p, const uint64_t* zmEnd, int64_t m, int64_t hl);
+// q = a / d, d an odd divisor of 2^64 - 1, m = (2^64 - 1) / d (x64/ToomLsh.asm, BMI2 + ADX; a a multiple of d,
+// q may be a); returns 0 when a was a multiple
+uint64_t Fullint64DivExactMWIN_adx(const uint64_t* a, uint64_t* q, int64_t len, uint64_t m);
 int  Fullint64AndWIN_avx2(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR, int signs);   // AVX2
 int  Fullint64OrWIN_avx2(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR, int signs);
 int  Fullint64XorWIN_avx2(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR, int signs);

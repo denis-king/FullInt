@@ -19,6 +19,17 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ### Added and changed
 
+- **Changed - Toom-3 on x64 with BMI2 + ADX (C++):** Toom3X on the points 0, 1, -1, 2, inf (no
+  sign at 2) on the kernels directly - equal-length AddN / SubN passes, the short operands'
+  carries by hand - where Toom-3 took generic adds and subtractions with their checks, and the
+  exact division by 3 by a new kernel (ToomLsh.asm DivExactM: q = a·m / (2^64 - 1) for a divisor
+  d of 2^64 - 1, m = (2^64 - 1) / d - a subtraction chain on top of independent products,
+  ~2.1 cycles a word on Zen 3 against the Hensel kernel's 7-9; FullIntCore::DivExact takes it
+  for 3, 5, 15, 17, ... and their multiples by a power of two, so Toom-4's 12 and 15 too). Toom-3
+  from 192 words (was 384). Core cycles on Zen 3, of the time before: 208 words 0.975, 224-240
+  0.94-0.96, 256 0.97, 288 0.93, 383 0.96; the C++ API (busy machine, 6 interleaved runs)
+  a * b 256 words 0.91-0.95, 1024 0.92-0.96.
+
 - **Changed - products of 24-383 words on x64 (C++; .NET: the multiplication kernel):**
   MultAdx.asm enters each row's first block of eight in the middle (through a table of offsets)
   instead of taking lengthA mod 8 single words first - lengths not a multiple of 8 at the blocks'

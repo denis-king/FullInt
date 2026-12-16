@@ -216,6 +216,74 @@ ENTRY Fullint64KaraMidSubWIN_adx
 	WIN64_ARGS
 	KM_BODY sub, 1
 
+; =============================================================================
+;  uint64 Fullint64DivExactMWIN_adx(const uint64* a, uint64* q, int64 len, uint64 m)   (BMI2 + ADX)
+;  q = a / d for an a known to be a multiple of d, d an odd divisor of 2^64 - 1 (3, 5, 15, 17,
+;  51, 85, 255, 257, ...), m = (2^64 - 1) / d; len >= 1 words, q may be a. a / d = a·m / (2^64 - 1),
+;  and y = a·m = q·2^64 - q gives from the low end
+;    q_i = q_(i-1) - y_i - borrow
+;  - a subtraction chain on top of the products a_i·m, none of them on it (the Hensel division
+;  by a word waits on two products a word: Fullint64DivExactWIN, 7-9 cycles a word on Zen 3;
+;  this one ~2.1). y_i = lo(a_i·m) + hi(a_(i-1)·m) on CF (adcx), q_i = q_(i-1) + ~y_i + carry
+;  on OF (adox, the carry 1 - borrow, starting at 1). Returns 0 when a was a multiple of d (the
+;  top word of y against q's: y_len = q_(len-1) - borrow).
+;  Registers: rsi a, rdi q (each past its next word), rdx m, rcx the words (singles, then
+;  steps of four), r11 the steps, r8 / r9 the high words (alternating), rax y, r10 q_i.
+; =============================================================================
+%macro DE3_WORD 3                   ; %1 the displacement, %2 the high word out, %3 the previous one
+	mulx %2, rax, [rsi + %1]
+	adcx rax, %3
+	not rax
+	adox r10, rax
+	mov [rdi + %1], r10
+%endmacro
+
+ENTRY Fullint64DivExactMWIN_adx
+	WIN64_ARGS
+	push rsi
+	push rdi
+	lea rsi, [rcx + r8*8]       ; past a's lowest word
+	lea rdi, [rdx + r8*8]
+	mov r11, r8
+	shr r11, 2                  ; the steps of four
+	mov rcx, r8
+	and ecx, 3                  ; the single words first
+	mov rdx, r9                 ; m
+	xor r8d, r8d                ; the previous high word; CF = OF = 0
+	xor r10d, r10d              ; q_(-1)
+	mov rax, -1
+	mov r9d, 1
+	adox r9, rax                ; OF = 1: no borrow into the first word
+.de3One:
+	jrcxz .de3Steps
+	DE3_WORD -8, r9, r8
+	mov r8, r9
+	lea rsi, [rsi - 8]
+	lea rdi, [rdi - 8]
+	lea rcx, [rcx - 1]
+	jmp .de3One
+.de3Steps:
+	mov rcx, r11
+.de3Step:
+	jrcxz .de3End
+	DE3_WORD -8, r9, r8
+	DE3_WORD -16, r8, r9
+	DE3_WORD -24, r9, r8
+	DE3_WORD -32, r8, r9
+	lea rsi, [rsi - 32]
+	lea rdi, [rdi - 32]
+	lea rcx, [rcx - 1]
+	jmp .de3Step
+.de3End:
+	mov eax, 0
+	adcx r8, rax                ; y's top word
+	adox r10, rax               ; q's top word + the carry
+	lea rax, [r10 - 1]
+	sub rax, r8                 ; 0 when exact
+	pop rdi
+	pop rsi
+	WRET
+
 align 8
 KaraMidOnes:
 	dq -1

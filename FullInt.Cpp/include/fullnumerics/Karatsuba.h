@@ -266,7 +266,11 @@ struct Karatsuba
     // fullint_kara_tune toom (Zen 3, 2026-11-18, the 8-way MultAdx and the Karatsuba at 48): from
     // 256 Toom-3 is 1.10 of Karatsuba alone at 256 words, from 384 1.00 there; 384 also 0.92 at
     // 768, 0.99 at 1024 (from 256: 1.00, 1.06). C# keeps 256 (its interop per kernel call).
-    static constexpr int DefaultToom3Threshold([[maybe_unused]] CpuKind k) noexcept { return 384; }
+    // With BMI2 + ADX (2026-12-16) Toom3X (Toom3.cpp: the points 0, 1, -1, 2, inf on the kernels
+    // directly, the division by 3 by DivExactM) from 192: core cycles on Zen 3, of the time from 384
+    // (Karatsuba 32) - 208 words 0.975, 224-240 0.94-0.96, 256 0.97, 288 0.93, 383 0.96, 128-192
+    // within 0.5%; from 160 it loses 8% at 160.
+    static constexpr int DefaultToom3Threshold(CpuKind k) noexcept { return k.Adx ? 192 : 384; }
     static constexpr SnapshotField<&SettingsSnapshot::Toom3> Toom3Threshold{};
 
     // From this many words in the shorter operand (operands not too unbalanced): Toom-4
@@ -451,6 +455,9 @@ private:
     static void AddAt(Span r, CSpan c, size_t upTo);
     static void MulUnbalanced(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
     static void Toom3(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
+#if FULLINT_X64
+    static void Toom3X(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
+#endif
     static void Toom4(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
     static void Toom43(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim);
     static void FftMul(CSpan a, CSpan b, Span r, const Limits& lim, int forceK);
