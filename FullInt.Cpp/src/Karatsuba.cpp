@@ -107,6 +107,84 @@ void SqrDirect(const uint64_t* a, uint64_t* r, size_t n, uint64_t* s, size_t kar
 }
 #endif
 
+#if FULLINT_X64
+// x64: Karatsuba levels down to the basecase (n x n words below Toom3Threshold) on the kernels
+// directly, as KaraDirect on AArch64 - no recursive Mul with its dispatch; with BMI2 + ADX the
+// middle in one pass (ToomLsh.asm's KaraMid), else the AddN passes of Mul. s: 8m words.
+using MultKernel = void (*)(const uint64_t*, const uint64_t*, uint64_t*, int, int, int);
+void KaraDirectX(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, uint64_t* s, size_t kara, MultKernel mult, bool fused)
+{
+    if (n < kara)
+    {
+        mult(a, b, r, (int)n, (int)n, (int)(2 * n));
+        return;
+    }
+    size_t m = (n + 1) / 2, h = n - m, len = 2 * n, hl = len - 3 * m;
+    uint64_t *da = s, *db = s + m, *zm = s + 2 * m, *rest = s + 4 * m;
+    KaraDirectX(a + h, b + h, r + len - 2 * m, m, rest, kara, mult, fused);   // z0
+    KaraDirectX(a, b, r, h, rest, kara, mult, fused);                         // z2
+    int sa = FullIntCore::Sub(CSpan(a, h), CSpan(a + h, m), Span(da, m));
+    int sb = FullIntCore::Sub(CSpan(b, h), CSpan(b + h, m), Span(db, m));
+    uint64_t* p = r + len;
+    if (fused)
+    {
+        if (sa != 0 && sb != 0) KaraDirectX(da, db, zm, m, rest, kara, mult, fused);
+        else std::memset(zm, 0, 2 * m * sizeof(uint64_t));
+        uint64_t c = (sa == sb && sa != 0 ? Fullint64KaraMidSubWIN_adx : Fullint64KaraMidAddWIN_adx)(p, zm + 2 * m, (int64_t)m, (int64_t)hl);
+        for (int k = 0; k < 2; k++)
+        {
+            int v = (int)((c >> (8 * k)) & 0xFF) - 1;
+            for (size_t i = (2 + k) * m; i < len && v != 0; i++)
+            {
+                uint64_t& w = *(p - i - 1);
+                if (v > 0) { uint64_t t = w + (uint64_t)v; v = t < w; w = t; }
+                else { v = w == 0 ? -1 : 0; w--; }
+            }
+        }
+        return;
+    }
+    if (sa != 0 && sb != 0) KaraDirectX(da, db, zm, m, rest, kara, mult, fused);
+    auto at = [&](size_t pos, size_t w) { return p - pos - w; };
+    uint64_t cH = Fullint64AddNWIN(at(m, m), at(2 * m, m), at(2 * m, m), (int64_t)m);
+    uint64_t c1 = Fullint64AddNWIN(at(0, m), at(2 * m, m), at(m, m), (int64_t)m);
+    uint64_t c2 = 0;
+    if (hl > 0)
+    {
+        c2 = Fullint64AddNWIN(at(2 * m, hl), at(3 * m, hl), at(2 * m, hl), (int64_t)hl);
+        for (size_t i = hl; i < m && c2; i++) c2 = ++*(p - 2 * m - i - 1) == 0;
+    }
+    auto carry = [&](size_t pos, uint64_t c)
+    {
+        for (size_t i = pos; i < len && c; i++)
+        {
+            uint64_t& w = *(p - i - 1);
+            uint64_t v = w + c;
+            c = v < c;
+            w = v;
+        }
+    };
+    carry(2 * m, c1 + cH);
+    carry(3 * m, c2 + cH);
+    if (sa != 0 && sb != 0)
+    {
+        uint64_t* t = at(m, 2 * m);
+        if (sa == sb)
+        {
+            uint64_t bw = Fullint64SubNWIN(t, zm, t, (int64_t)(2 * m));
+            for (size_t i = 3 * m; i < len && bw; i++) bw = (*(p - i - 1))-- == 0;
+        }
+        else
+            carry(3 * m, Fullint64AddNWIN(t, zm, t, (int64_t)(2 * m)));
+    }
+}
+
+MultKernel KaraBase() noexcept
+{
+    return KernelChoice::MulAdx() ? Fullint64MultWIN_adx : [](const uint64_t* a, const uint64_t* b, uint64_t* r, int la, int lb, int lr)
+    { Fullint64MultWIN(a, b, r, la, lb, lr); };
+}
+#endif
+
 // r = a·b (N = m + k words, k < m) from c = a·b mod β^m - 1 (the cyclic NTT on m words, a
 // transform it fills) and lo = a·b mod β^k (the low short product): with q = (r - c) / (β^m - 1),
 // r = q·β^m + c - q, so q ≡ c - lo (mod β^k); r < β^N with max(a, b) above k words puts q below
@@ -168,6 +246,19 @@ void Karatsuba::Multiply(CSpan a, CSpan b, Span r, const SettingsSnapshot& cfg)
         uint64_t s[8 * 64 + 8];
         SqrDirect(a.data(), r.data(), n, s, (size_t)cfg.Sqr);
         return;
+    }
+#endif
+#if FULLINT_X64
+    // equal lengths up to 64 words below Toom-3: KaraDirectX with its scratch on the stack (under a
+    // page: no stack probe), not the dispatch and the thread's scratch; longer ones through MulTop
+    {
+        size_t n = a.size();
+        if (n == b.size() && n >= (size_t)cfg.Kara && n < (size_t)cfg.Toom3 && n <= 64 && !Same(a, b))
+        {
+            uint64_t s[8 * 32 + 8];
+            KaraDirectX(a.data(), b.data(), r.data(), n, s, (size_t)cfg.Kara, KaraBase(), KernelChoice::MulAdx());
+            return;
+        }
     }
 #endif
     MulTop(a, b, r, Limits{ cfg.Kara, cfg.Toom3, cfg.Toom4, cfg.Toom6, cfg.Fft, cfg.Sqr, cfg.Ntt, cfg.NttBalanced, cfg.Toom8,
@@ -260,6 +351,13 @@ void Karatsuba::Mul(CSpan a, CSpan b, Span r, Span scratch, const Limits& lim)
     if (square && la < (size_t)(lim.SqrToom3 > 0 ? lim.SqrToom3 : lim.Toom3))
     {
         SqrDirect(a.data(), r.data(), la, scratch.data(), (size_t)lim.SqrKara);
+        return;
+    }
+#endif
+#if FULLINT_X64
+    if (la == lb && !square && la < (size_t)lim.Toom3)
+    {
+        KaraDirectX(a.data(), b.data(), r.data(), la, scratch.data(), (size_t)lim.Kara, KaraBase(), KernelChoice::MulAdx());
         return;
     }
 #endif

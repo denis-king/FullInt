@@ -254,7 +254,12 @@ struct Karatsuba
     // 7-22% faster than 64 at 48..96 words, below 24 it loses. 32 was the middle; with the
     // 8-way MultAdx.asm the kernel alone wins up to ~44 words (40: 603 ns against a Karatsuba
     // level's 786; 48: 856 against 778): 48.
-    static constexpr int DefaultThreshold([[maybe_unused]] CpuKind k) noexcept { return 48; }
+    // Again (2026-12-16, core cycles on Zen 3) with the Karatsuba levels on the kernels directly
+    // (KaraDirectX) and MultAdx.asm entering its blocks in the middle (lengths not a multiple of
+    // 8 at the blocks' speed): 32, of the time at 48 - 32 words 0.96, 40-44 0.87-0.88, 64 0.96,
+    // 72-80 0.90-0.92, 128 0.97, 160 0.90, 256 0.97, 320 0.90; 48 / 96 / 192 / 383 equal (28-32
+    // equal; 24: 48, 96, 192 1.08).
+    static constexpr int DefaultThreshold([[maybe_unused]] CpuKind k) noexcept { return 32; }
     static constexpr SnapshotField<&SettingsSnapshot::Kara> Threshold{};
 
     // From this many words in the shorter operand (operands not too unbalanced): Toom-3.

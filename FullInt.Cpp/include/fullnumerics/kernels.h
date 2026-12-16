@@ -254,6 +254,9 @@ int Fullint64CpuFeatures(void);
 #if FULLINT_X64
 
 void Fullint64MultWIN_adx(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR);   // BMI2 + ADX
+// the middle of a Karatsuba level in one pass (x64/ToomLsh.asm, BMI2 + ADX; the AArch64 KaraMid's contract)
+uint64_t Fullint64KaraMidAddWIN_adx(uint64_t* p, const uint64_t* zmEnd, int64_t m, int64_t hl);
+uint64_t Fullint64KaraMidSubWIN_adx(uint64_t* p, const uint64_t* zmEnd, int64_t m, int64_t hl);
 int  Fullint64AndWIN_avx2(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR, int signs);   // AVX2
 int  Fullint64OrWIN_avx2(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR, int signs);
 int  Fullint64XorWIN_avx2(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR, int signs);

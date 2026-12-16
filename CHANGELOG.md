@@ -19,6 +19,19 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ### Added and changed
 
+- **Changed - products of 24-383 words on x64 (C++; .NET: the multiplication kernel):**
+  MultAdx.asm enters each row's first block of eight in the middle (through a table of offsets)
+  instead of taking lengthA mod 8 single words first - lengths not a multiple of 8 at the blocks'
+  speed (Zen 3, the kernel alone: 12-20 words 0.84-0.85 of its time, 28-31 0.89-0.91, multiples of
+  8 unchanged; the file keeps its size). The Karatsuba levels below Toom-3 run on the kernels
+  directly (KaraDirectX, as on AArch64: no recursive dispatch), the middle of a level in one pass
+  with BMI2 + ADX (ToomLsh.asm, x64's first fused Toom kernel: 0.83 of the five passes' time at a
+  level of 32 words), and the Karatsuba threshold is 32 (was 48: with the two changes above a
+  level pays off from 32 words). In core cycles (Zen 3), a product of n x n words of its time
+  before: 32 words 0.96, 40-44 0.87, 64 0.96, 72-80 0.90-0.92, 128 0.97, 160 0.90, 256 0.97,
+  320 0.90 (with the kernel change alone, sizes like 40 or 160 0.88-0.90 already). The C++ API on
+  Windows, interleaved runs on a busy machine: a * b 0.94-0.96 at 64-256 words.
+
 - **Changed - x64 shifts with AVX2 (C++ and .NET):** ShiftAvx2.asm's kernels in the shape of the
   shifts into a result - eight words a pass, going down from the low end (the left shift went up:
   its loads waited on the stores just made when both buffers share a page offset), no word-by-word

@@ -93,58 +93,66 @@ Fullint64Mult_adx_body:
 .rows:
 	test r15, r15
 	jz .small
+	; lenA mod 8 at the speed of the blocks: every row enters its first block of eight in the middle,
+	; at the position k = -lenA mod 8 (A and R biased by 8k: the first block takes lenA mod 8 words), the
+	; blocks after it whole (were single words a pass first: Zen 3, 20 x 20 words 1.06 of mpn_mul_n, 28 1.11).
+	; Entering at k: the previous high word is r8 at an even k, r9 at an odd one - both zeroed
+	lea r15, [r11 + 7]
+	shr r15, 3                  ; the blocks: ceil(lenA / 8)
+	neg r13
+	and r13, 7                  ; k (r13 was lenA mod 8)
+	lea rcx, [rel .row0Tbl]
+	movsxd rax, dword [rcx + r13*4]
+	add rax, rcx                ; row 0's entry
+	lea rcx, [rel .rowTbl]
+	movsxd r11, dword [rcx + r13*4]
+	add r11, rcx                ; the other rows' entry (r11: lenA not needed further)
+	shl r13, 3                  ; 8k
 .row0:                          ; R[0 .. lenA] = A * b_0: stored, nothing to add (one carry chain)
 	mov rdx, [rbx]
-	mov rsi, r14
-	mov rdi, r10
-	mov rcx, r13
-	xor r8d, r8d                ; clears CF
-.word0:
-	jrcxz .quads0
-	mulx r9, rax, [rsi]
-	adcx rax, r8
-	mov [rdi], rax
-	mov r8, r9
-	lea rsi, [rsi - 8]
-	lea rdi, [rdi - 8]
-	lea rcx, [rcx - 1]
-	jmp .word0
-.quads0:
+	lea rsi, [r14 + r13]
+	lea rdi, [r10 + r13]
 	mov rcx, r15
-.quad0:
-	jrcxz .quad0Out
-	jmp .quad0Body
-.quad0Out:
-	jmp .row0End
-.quad0Body:
+	xor r8d, r8d
+	xor r9d, r9d                ; clears CF
+	jmp rax
+.q0_0:
 	mulx r9, rax, [rsi]
 	adcx rax, r8
 	mov [rdi], rax
+.q0_1:
 	mulx r8, rax, [rsi - 8]
 	adcx rax, r9
 	mov [rdi - 8], rax
+.q0_2:
 	mulx r9, rax, [rsi - 16]
 	adcx rax, r8
 	mov [rdi - 16], rax
+.q0_3:
 	mulx r8, rax, [rsi - 24]
 	adcx rax, r9
 	mov [rdi - 24], rax
+.q0_4:
 	mulx r9, rax, [rsi - 32]
 	adcx rax, r8
 	mov [rdi - 32], rax
+.q0_5:
 	mulx r8, rax, [rsi - 40]
 	adcx rax, r9
 	mov [rdi - 40], rax
+.q0_6:
 	mulx r9, rax, [rsi - 48]
 	adcx rax, r8
 	mov [rdi - 48], rax
+.q0_7:
 	mulx r8, rax, [rsi - 56]
 	adcx rax, r9
 	mov [rdi - 56], rax
 	lea rsi, [rsi - 64]
 	lea rdi, [rdi - 64]
 	lea rcx, [rcx - 1]
-	jmp .quad0
+	jrcxz .row0End
+	jmp .q0_0
 .row0End:
 	mov eax, 0
 	adcx r8, rax
@@ -156,57 +164,48 @@ Fullint64Mult_adx_body:
 
 .row:
 	mov rdx, [rbx]              ; b_j
-	mov rsi, r14
-	mov rdi, r10
-	mov rcx, r13
-	xor r8d, r8d                ; prev_hi = 0; clears CF and OF
-.word:
-	jrcxz .quads
-	mulx r9, rax, [rsi]         ; r9:rax = a_i * b_j
-	adcx rax, r8                ; + prev_hi + CF
-	adox rax, [rdi]             ; + r_(i+j) + OF
-	mov [rdi], rax
-	mov r8, r9
-	lea rsi, [rsi - 8]
-	lea rdi, [rdi - 8]
-	lea rcx, [rcx - 1]
-	jmp .word
-.quads:
+	lea rsi, [r14 + r13]
+	lea rdi, [r10 + r13]
 	mov rcx, r15
-.quad:
-	jrcxz .quadOut
-	jmp .quadBody
-.quadOut:
-	jmp .rowEnd
-.quadBody:
+	xor r8d, r8d
+	xor r9d, r9d                ; prev_hi = 0; clears CF and OF
+	jmp r11
+.q_0:
 	mulx r9, rax, [rsi]
 	adcx rax, r8
 	adox rax, [rdi]
 	mov [rdi], rax
+.q_1:
 	mulx r8, rax, [rsi - 8]
 	adcx rax, r9
 	adox rax, [rdi - 8]
 	mov [rdi - 8], rax
+.q_2:
 	mulx r9, rax, [rsi - 16]
 	adcx rax, r8
 	adox rax, [rdi - 16]
 	mov [rdi - 16], rax
+.q_3:
 	mulx r8, rax, [rsi - 24]
 	adcx rax, r9
 	adox rax, [rdi - 24]
 	mov [rdi - 24], rax
+.q_4:
 	mulx r9, rax, [rsi - 32]
 	adcx rax, r8
 	adox rax, [rdi - 32]
 	mov [rdi - 32], rax
+.q_5:
 	mulx r8, rax, [rsi - 40]
 	adcx rax, r9
 	adox rax, [rdi - 40]
 	mov [rdi - 40], rax
+.q_6:
 	mulx r9, rax, [rsi - 48]
 	adcx rax, r8
 	adox rax, [rdi - 48]
 	mov [rdi - 48], rax
+.q_7:
 	mulx r8, rax, [rsi - 56]
 	adcx rax, r9
 	adox rax, [rdi - 56]
@@ -214,7 +213,8 @@ Fullint64Mult_adx_body:
 	lea rsi, [rsi - 64]
 	lea rdi, [rdi - 64]
 	lea rcx, [rcx - 1]
-	jmp .quad
+	jrcxz .rowEnd
+	jmp .q_0
 .rowEnd:
 	mov eax, 0                  ; (mov: the flags stay)
 	adcx r8, rax                ; + CF
@@ -855,6 +855,11 @@ Fullint64Mult_adx_body:
 	mov [r10 - 96], r13
 	mov [r10 - 104], r15
 	jmp .done
+align 4
+.row0Tbl:
+	dd .q0_0 - .row0Tbl, .q0_1 - .row0Tbl, .q0_2 - .row0Tbl, .q0_3 - .row0Tbl, .q0_4 - .row0Tbl, .q0_5 - .row0Tbl, .q0_6 - .row0Tbl, .q0_7 - .row0Tbl
+.rowTbl:
+	dd .q_0 - .rowTbl, .q_1 - .rowTbl, .q_2 - .rowTbl, .q_3 - .rowTbl, .q_4 - .rowTbl, .q_5 - .rowTbl, .q_6 - .rowTbl, .q_7 - .rowTbl
 align 8
 .smallTbl:
 	dq .m1_0 - .smallTbl, 0, 0, 0, 0, 0, 0, 0
