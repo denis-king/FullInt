@@ -58,7 +58,7 @@ The table is against vcpkg's GMP: built by MSVC, generic C. A stronger GMP narro
   existing result 0.84-0.99× from 4); `Parse` of one word level (1.02-1.08×);
 - **GMP built for the CPU** (Zen 3 assembly and thresholds, GCC on Linux): behind in division at
   256-1024 words (1.04-1.19×; ahead at 8-128), `a % b` into an existing result at 4 words
-  (1.16-1.19×), shifts at 8-32 words (up to 1.1-1.2×), products at 64-256 words (up to 1.14×);
+  (1.16-1.19×), shifts at 8-16 words (up to 1.1×), products at 64-256 words (up to 1.14×);
   ahead on 1-2 words, in bitwise operations and from 4096 words.
 
 The scripts for both: `bench/gmp-fat-win.ps1` and `docker/test-linux-x64.ps1 -Bench -GmpNative`.

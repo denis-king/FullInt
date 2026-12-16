@@ -19,6 +19,16 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ### Added and changed
 
+- **Changed - x64 shifts with AVX2 (C++ and .NET):** ShiftAvx2.asm's kernels in the shape of the
+  shifts into a result - eight words a pass, going down from the low end (the left shift went up:
+  its loads waited on the stores just made when both buffers share a page offset), no word-by-word
+  tail (the right shift, which may run in place: two words and one); Shl after the kernels' block
+  (CODE_SECTION_TAIL), the file's part of the block keeps its size. Zen 3, the kernels alone:
+  0.61-0.80 of their time from 4 words (about 0.65 at 8-1024). C++ a << 13 / a >> 13 (a new
+  result): 0.85-0.96 of the time before on Windows; on Linux against GMP built for the CPU 8-32
+  words 1.04-1.23 -> 0.96-1.08, 128-256 words 0.59-1.02 -> 0.50-0.93. The Toom levels' exact
+  halvings (in place) use the same kernel.
+
 - **Changed - short division and shifts into a result on x64 (C++; .NET: the division kernels
   and QuotientWordsMin):** the long-division kernels make B's and U's normalized copies two words
   a pass with SSE2 lane shifts (they were shld / shrd by cl, ~2.5 cycles a word on Zen 3) and the
