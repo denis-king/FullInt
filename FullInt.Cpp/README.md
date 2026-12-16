@@ -54,7 +54,7 @@ from about 16 words on it is the kernels and the algorithms against GMP's.
 
 The table is against vcpkg's GMP: built by MSVC, generic C. A stronger GMP narrows it:
 - **a fat build** (MSYS2's, Zen 3 kernels at run time): FullInt still ahead in products,
-  addition, shifts and `Parse`; behind in division at 8-256 words (1.05-1.2×);
+  addition, shifts and `Parse`; behind in division at 8-256 words (1.05-1.15×);
 - **GMP built for the CPU** (Zen 3 assembly and thresholds, GCC on Linux): behind in division and
   remainder at 8-1024 words (1.1-1.35×), products at 32-256 words (up to 1.13×), `ToString` at
   64-1024 words (up to 1.18×); ahead on 1-4 words, in bitwise operations and from 4096 words.

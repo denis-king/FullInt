@@ -40,7 +40,7 @@ For values that fit in 64 or 128 bits, `long` and `Int128` beat both.
 
 The C++ library on the same kernels is compared with GMP 6.3, and the result depends on how GMP was built (x64, Ryzen 7 7730U, December 2026):
 - **a generic build** (vcpkg's, compiled by MSVC; Ubuntu's `libgmp`): FullInt is at or ahead of it almost everywhere, on x64 and x86;
-- **a fat build** (MSYS2's: Zen 3 kernels picked at run time): ahead in products, addition, shifts, bitwise operations and `Parse`; behind in division at 8–256 words (1.05–1.2×);
+- **a fat build** (MSYS2's: Zen 3 kernels picked at run time): ahead in products, addition, shifts, bitwise operations and `Parse`; behind in division at 8–256 words (1.05–1.15×);
 - **GMP built for this CPU** (its Zen 3 assembly and thresholds, GCC): behind in division and remainder at 8–1024 words (1.1–1.35×), products at 32–256 words (up to 1.13×) and `ToString` at 64–1024 words (up to 1.18×); ahead on 1–4 words, in bitwise operations and comparison, and from 4096 words.
 
 On ARM64 (Neoverse-N1, Cortex-X1, against Ubuntu's GMP) it is within a few percent of GMP in most cells (short division up to 1.15×), and on ARMv7 ahead in most operations. The November tables (against vcpkg's and Ubuntu's GMP): [docs/benchmarks/2026-11-27-all-platforms.md](docs/benchmarks/2026-11-27-all-platforms.md); the way there: [docs/HISTORY.md](docs/HISTORY.md).
