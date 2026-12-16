@@ -1,7 +1,8 @@
 ; =============================================================================
 ;  x86 (32-bit) division with a precomputed reciprocal (Moller, Granlund 2011), next to
-;  Div.asm / Div2Long.asm (the baseline, kept as is). cdecl. Plain i386 + mul / shld:
-;  any CPU; picked unless FULLINT_CPU=baseline.
+;  Div.asm / Div2Long.asm (the baseline, kept as is). cdecl. Plain i386 + mul / shld, and
+;  SSE2's 64-bit lane shifts in the word version's shifted copies (DIVN_V2; SSE2 as the C++
+;  x86 build and .NET need it anyway); picked unless FULLINT_CPU=baseline.
 ;
 ;  On x86 the 64-bit word operations are built from 32-bit ones (div r64 -> fi_div128,
 ;  ~100+ cycles; mul r64 -> four mul r32), so these kernels work in 32-bit digits, the
@@ -913,93 +914,72 @@ DIVN_STACK equ 256
 %define NA_LB   esp+FRN+40
 %define NA_W    esp+FRN+44
 
-; (0, the ebp words at esi) << (32 a + cl) -> ebp + 1 words at edi, a = [V_A] (0 / 1):
-; out[i] from X[i], X[i + 1] (X = (0, src, 0)), the current word in eax (high) : ebx (low).
-; eax, ebx, edx, esi, edi, ebp clobbered
-%macro SHLW1 1
-	xor eax, eax
-	xor ebx, ebx
-%%loop:
-	mov edx, [esi + 4]          ; next.hi
-%if %1 == 0
-	shld eax, ebx, cl
-	mov [edi + 4], eax
-	shld ebx, edx, cl
-	mov [edi], ebx
-	mov eax, edx
-	mov ebx, [esi]
-%else
-	shld ebx, edx, cl
-	mov [edi + 4], ebx
-	mov ebx, [esi]
-	mov eax, edx
-	shld edx, ebx, cl
-	mov [edi], edx
-%endif
-	add esi, 8
-	add edi, 8
-	dec ebp
-	jnz %%loop
-%if %1 == 0
-	shld eax, ebx, cl
-	shl ebx, cl
-	mov [edi + 4], eax
-	mov [edi], ebx
-%else
-	shl ebx, cl
-	mov [edi + 4], ebx
-	mov dword [edi], 0
-%endif
+; The shifted copies in the 64-bit lanes of SSE2 (psllq / psrlq by a count in a register: 64
+; gives 0, so sh = 0 .. 63 is one case), as x64/DivRecip.asm (DIVN_LONG). (shld / shrd by cl,
+; two a word: several operations each - on Zen 3 these copies were a fifth of the time of a
+; 2N / N division of 8 words.)
+
+; xmm4 = sh = 32 * [V_A] + ecx, xmm5 = 64 - sh. eax clobbered
+%macro SHCOUNTS 0
+	mov eax, [V_A]
+	shl eax, 5
+	add eax, ecx
+	movd xmm4, eax
+	neg eax
+	add eax, 64
+	movd xmm5, eax
 %endmacro
 
+; (0, the ebp words at esi) << sh -> ebp + 1 words at edi (ebp >= 2; edi: the last of them
+; after it): out[i] = X[i-1] << sh | X[i] >> (64 - sh), two words a pass, the last two in a
+; pass of their own (over the pair before when the count is even). eax, edx clobbered
 %macro SHLW 0
-	cmp dword [V_A], 0
-	jne %%a1
-	SHLW1 0
-	jmp %%done
-%%a1:
-	SHLW1 1
-%%done:
+	SHCOUNTS
+	movq xmm1, [esi]
+	psrlq xmm1, xmm5
+	movq [edi], xmm1            ; out[0]
+	mov eax, 1
+	lea edx, [ebp - 1]
+	jmp %%test
+%%loop:
+	movdqu xmm0, [esi + eax*8 - 8]
+	movdqu xmm1, [esi + eax*8]
+	psllq xmm0, xmm4
+	psrlq xmm1, xmm5
+	por xmm0, xmm1
+	movdqu [edi + eax*8], xmm0
+	add eax, 2
+%%test:
+	cmp eax, edx
+	jb %%loop
+	movdqu xmm0, [esi + edx*8 - 8]  ; X[n-2], X[n-1]
+	movq xmm1, [esi + edx*8]        ; X[n-1], 0
+	psllq xmm0, xmm4
+	psrlq xmm1, xmm5
+	por xmm0, xmm1
+	movdqu [edi + edx*8], xmm0      ; out[n-1], out[n]
+	lea edi, [edi + ebp*8]
 %endmacro
 
-; the ebp words at esi >> (32 a + cl) -> ebp words at edi, a = [V_A]: out[i] from W[i], W[i - 1]
-; (W[-1] = 0), the previous word in eax (high) : ebx (low). eax, ebx, edx, esi, edi, ebp clobbered
-%macro SHRW1 1
-	xor eax, eax
-	xor ebx, ebx
+; the ebp words at esi >> sh -> ebp words at edi: out[i] = W[i] >> sh | W[i-1] << (64 - sh)
+; (W[-1] = 0), a word a pass, its halves loaded as they were stored. eax, esi, edi, ebp clobbered
+%macro SHRW 0
+	SHCOUNTS
+	pxor xmm1, xmm1             ; the word above
 %%loop:
-%if %1 == 0
-	mov edx, [esi + 4]          ; cur.hi
-	shrd edx, ebx, cl
-	mov [edi + 4], edx
-	mov eax, [esi]
-	mov edx, [esi + 4]
-	shrd eax, edx, cl
-	mov [edi], eax
-	mov ebx, [esi]
-%else
-	mov edx, [esi + 4]          ; cur.hi
-	shrd edx, ebx, cl
-	mov [edi], edx
-	shrd ebx, eax, cl
-	mov [edi + 4], ebx
-	mov eax, [esi + 4]
-	mov ebx, [esi]
-%endif
+	movd xmm0, [esi]
+	movd xmm2, [esi + 4]
+	punpckldq xmm0, xmm2
+	psllq xmm1, xmm5
+	movdqa xmm2, xmm0
+	psrlq xmm2, xmm4
+	por xmm2, xmm1
+	movq [edi], xmm2
+	movdqa xmm1, xmm0
 	add esi, 8
 	add edi, 8
 	dec ebp
 	jnz %%loop
-%endmacro
-
-%macro SHRW 0
-	cmp dword [V_A], 0
-	jne %%a1
-	SHRW1 0
-	jmp %%done
-%%a1:
-	SHRW1 1
-%%done:
 %endmacro
 
 ; %1 the name, %2 = 1: the approximate quotient (as DIV_RECIP_V2), %3 the version above

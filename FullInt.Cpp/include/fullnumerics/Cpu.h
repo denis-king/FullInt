@@ -41,7 +41,10 @@ struct Cpu
 #if FULLINT_X64
         return Fullint64CpuFeatures() | Recip;
 #elif FULLINT_X86
-        return Fullint64CpuFeatures() | Recip;   // x86: SSE2 (x86/Cpu.asm) and the reciprocal division
+        // x86: SSE2 (x86/Cpu.asm) and the reciprocal division - with SSE2 only (DivRecip.asm's shifted
+        // copies use its 64-bit lane shifts; a CPU without it runs the baseline kernels)
+        int features = Fullint64CpuFeatures();
+        return (features & Sse2) != 0 ? features | Recip : features;
 #elif FULLINT_ARM32 && defined(__linux__)
         return Recip | ((getauxval(AT_HWCAP) & (1ul << 12)) ? Neon : 0);   // HWCAP_NEON: arm32/NttNeon.s
 #else

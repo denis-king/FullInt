@@ -693,6 +693,19 @@ void FullIntEngine::shiftRightIntoGeneral(FullInt& result, const FullInt& value,
     ShiftRightIntoBody(result, value, shift);
 }
 
+#if defined(_M_X64) && defined(_WIN32)
+}  // namespace fullnumerics
+// IntoObjAvx2.asm's ShrObj jumps here when the case is not its own (the arguments as they came):
+// straight to the general function - whatever the kernel refuses, shiftRightInto's own short
+// case refuses too (and a call of shiftRightInto from here kept the compiler from inlining it
+// into a >> b: 2-4 words 2-3 ns slower)
+extern "C" void Fullint64ShrIntoGeneral(void* r, const void* a, int shift)
+{
+    fullnumerics::FullIntEngine::shiftRightIntoGeneral(*static_cast<fullnumerics::FullInt*>(r), *static_cast<const fullnumerics::FullInt*>(a), shift);
+}
+namespace fullnumerics {
+#endif
+
 #pragma endregion
 
 #pragma region mult

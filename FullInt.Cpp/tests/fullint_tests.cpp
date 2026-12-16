@@ -859,6 +859,58 @@ void ShiftLeftIntoAll()
         }
 }
 
+// ShiftLeft / ShiftRight into a result at every length 1-75 and some longer (the object kernels'
+// eight- and four-word passes, the last four over the pass before, the short tails), shifts
+// across the word boundary, small top words (a leading zero word in the result) and full ones,
+// both signs; into a reused result, a fresh one (no room) and one that held a longer number -
+// against GMP (>> rounds toward negative infinity)
+void ShiftIntoLengths()
+{
+    static const int shifts[] = { 1, 7, 13, 31, 32, 33, 62, 63, 64, 65, 100, 128, 141 };
+    static const int longer[] = { 96, 127, 128, 129, 255, 257, 300 };
+    FullInt shared, held;
+    for (int k = 0; k < 75 + (int)std::size(longer); k++)
+    {
+        int la = k < 75 ? k + 1 : longer[k - 75];
+        for (int shift : shifts)
+            for (int shape = 0; shape < 4; shape++)
+            {
+                std::vector<uint64_t> w(la);
+                for (auto& x : w) x = rng();
+                w[0] = shape & 1 ? 1 + (rng() & 0xFF) : w[0] | 1ull << 63;
+                FullInt a((shape & 2) != 0, fullnumerics::CSpan(w));
+                Mpz ma, e;
+                ToMpz(a, ma.v);
+                std::string ctx = std::to_string(la) + " by " + std::to_string(shift) + " shape " + std::to_string(shape);
+                mpz_mul_2exp(e.v, ma.v, shift);
+                fullnumerics::ShiftLeft(shared, a, shift);
+                CHECK(Same(shared, e.v), "ShiftLeft into " + ctx);
+                FullInt fresh1;
+                fullnumerics::ShiftLeft(fresh1, a, shift);
+                CHECK(Same(fresh1, e.v), "ShiftLeft into fresh " + ctx);
+                held = a * a;
+                fullnumerics::ShiftLeft(held, a, shift);
+                CHECK(Same(held, e.v), "ShiftLeft into held " + ctx);
+                mpz_fdiv_q_2exp(e.v, ma.v, shift);
+                fullnumerics::ShiftRight(shared, a, shift);
+                CHECK(Same(shared, e.v), "ShiftRight into " + ctx);
+                FullInt fresh2;
+                fullnumerics::ShiftRight(fresh2, a, shift);
+                CHECK(Same(fresh2, e.v), "ShiftRight into fresh " + ctx);
+                held = a * a;
+                fullnumerics::ShiftRight(held, a, shift);
+                CHECK(Same(held, e.v), "ShiftRight into held " + ctx);
+            }
+    }
+    FullInt zero, r(5);   // zero stays one zero word
+    fullnumerics::ShiftRight(r, zero, 3);
+    CHECK(r == FullInt(0), "ShiftRight of zero");
+    fullnumerics::ShiftLeft(r, zero, 3);
+    CHECK(r == FullInt(0), "ShiftLeft of zero");
+    fullnumerics::ShiftRight(r, FullInt(5), 3);
+    CHECK(r == FullInt(0), "ShiftRight to zero");
+}
+
 // Add / Subtract into a reused result against GMP on the hard shapes: equal magnitudes, equal top
 // words, a = b + 1 at some word (a long borrow, the top words cancelling), carry runs (all ones),
 // zero operands; every sign pair, lengths 1-12 and some longer
@@ -1526,6 +1578,7 @@ int main()
     AndLeadingZeros();
     AddSubIntoShapes();
     ShiftLeftIntoAll();
+    ShiftIntoLengths();
     ParseShapes();
     ToStringShapes();
     DecimalByHalves();

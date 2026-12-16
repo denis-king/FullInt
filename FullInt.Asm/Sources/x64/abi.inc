@@ -52,6 +52,30 @@
     %endif
 %endmacro
 
+; Code added to the kernels later (a new file, or what an existing file has grown by): on Windows
+; the section .text$zzz, sorted after the whole block of .text$zz - so the kernels before it stay
+; where they were. Inside .text$zz the linker keeps the order in which it took the object files
+; from the library (the order of the first references, not of the file names), so a new file's
+; code would land in the middle and move every kernel after it by its size, and a file that grew
+; moves the files after it: either changes untouched kernels' places in their 4 KiB pages
+; (measured on Zen 3: IntoObjAvx2.asm in the middle, 1 KiB - a << 13 of 16-128 words, the
+; untouched ShiftAvx2.asm, 10-20% slower). A file that grew keeps its old size in .text$zz
+; (DivRecip.asm pads to it) and puts the rest here.
+; ELF (Linux): a section of its own name, fullint_tail - the linker puts a section its script
+; does not name after the sections like it, here after all of .text, so the same holds there
+; (the files' .text follow each other in the link's order; measured in Docker on Zen 3 with the
+; new code inside .text: a << 13 of 16-128 words 1.25-1.45 of its time before). Mach-O: the one
+; code section.
+%macro CODE_SECTION_TAIL 0
+    %ifdef FULLINT_WIN64
+        section .text$zzz code align=64
+    %elifdef FULLINT_MACHO
+        section .text align=64
+    %else
+        section fullint_tail progbits alloc exec nowrite align=64
+    %endif
+%endmacro
+
 ; The anchor of the kernels' block (Cpu.asm, always linked): on Windows a section .text$zy on a
 ; 4 KiB boundary, sorted just before the kernels' .text$zz, holding %1 bytes of int3 - so the
 ; block starts at the same offset in a 4 KiB page wherever the C++ code before it ends, and a

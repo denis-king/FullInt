@@ -266,6 +266,12 @@ void Fullint64FftAddSubWIN_adx(uint64_t* u, uint64_t* v, int n1);
 void Fullint64DivWIN_recipadx(const uint64_t* a, const uint64_t* b, uint64_t* q, uint64_t* r, int lenA, int lenB, uint64_t* work);
 uint64_t Fullint64DivQWIN_recipadx(const uint64_t* a, const uint64_t* b, uint64_t* q, uint64_t* r, int lenA, int lenB, uint64_t* work);
 void Fullint64FftShlModWIN_bmi2(const uint64_t* x, uint64_t* dst, int n1, int s);
+// IntoObjAvx2.asm (AVX2): the shifts by bits on the FullInt objects, any length (0: done; 1: not
+// this case, nothing written - in the C++ library on Windows a jump on to the general path)
+int  Fullint64ShlObjWIN_avx2(void* r, const void* a, int shift);
+int  Fullint64ShrObjWIN_avx2(void* r, const void* a, int shift);   // 0 < shift < 64, a not negative
+// the C++ library's general ShiftRight into, for IntoObjAvx2.asm's jump (x64 Windows)
+void Fullint64ShrIntoGeneral(void* r, const void* a, int shift);
 #elif FULLINT_X86
 void Fullint64MultWIN_adx(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR);   // x86 BMI2 + ADX
 int  Fullint64AndWIN_sse2(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR, int signs);   // x86 SSE2

@@ -195,11 +195,13 @@ namespace FullNumerics
 		}
 
 		// below: the guard word's extra step costs more than the shorter passes save. Kernel, 2N / N
-		// against Div (the kernel keeping min(lenB, steps left + 2) words of B): x64 (Zen 3) 6 words
-		// 1.0, 8 0.95, 12 0.8, 16 0.77, 32 0.67; x86 6 1.03, 8 0.93, 12 0.88, 16 0.77; AArch64
-		// (Neoverse-N1) 6 1.0, 8 0.91, 12 0.82, 16 0.76
+		// against Div (the kernel keeping min(lenB, steps left + 2) words of B): x86 6 1.03, 8 0.93,
+		// 12 0.88, 16 0.77; AArch64 (Neoverse-N1) 6 1.0, 8 0.91, 12 0.82, 16 0.76; x64 (Zen 3, the
+		// kernels' entries with the SSE2 copies; N + 2 / 3N/2 / 2N by N): 4 words 1.02-1.05,
+		// 5-6 0.95-1.03, 7 0.91 / 0.91 / 0.97, 8 0.86 / 0.87 / 0.95, 10 0.79 / 0.85 / 0.97,
+		// 12 0.74 / 0.78 / 0.89
 		protected static readonly int QuotientWordsMin =
-			IntPtr.Size == 8 && RuntimeInformation.ProcessArchitecture != Architecture.Arm64 ? 10 : 8;
+			IntPtr.Size == 8 && RuntimeInformation.ProcessArchitecture != Architecture.Arm64 ? 7 : 8;
 
 		// the approximate quotient: Q' = lenA - lenB + 2 words into qa (floor(A·β / B) within 1),
 		// work: lenA + 3 words; false: no such kernel here, or it saturated (divide exactly)

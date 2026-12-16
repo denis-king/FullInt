@@ -51,6 +51,10 @@ namespace FullNumerics
         private static readonly int CpuFeatures = DetectCpuFeatures();
         private static readonly bool CanSse2 = (CpuFeatures & 16) != 0;
 
+        // the long division by reciprocal (DivRecip.asm) makes its shifted copies with SSE2's
+        // 64-bit lane shifts: a CPU without SSE2 keeps the baseline division
+        private static readonly bool CanDivRecip = CanRecip && CanSse2;
+
         // Mult with mulx / adcx / adox in 32-bit digits (x86/MultAdx.asm): BMI2 + ADX
         private static readonly bool CanAdx = (CpuFeatures & 3) == 3;
 
@@ -58,14 +62,15 @@ namespace FullNumerics
         // readonly: a setting switches them.
         private static bool LogicSse2 = CanSse2;
         private static bool MultAdx = CanAdx;
-        private static bool DivRecip = CanRecip;
+        private static bool DivRecip = CanDivRecip;
         private static bool ToDecRecip = CanRecip;
 
         public int[] KernelOptions(int group) => group switch
         {
             KernelChoice.Mul => CanAdx ? new[] { KernelChoice.Baseline, KernelChoice.Adx } : new[] { KernelChoice.Baseline },
             KernelChoice.Logic => CanSse2 ? new[] { KernelChoice.Baseline, KernelChoice.Sse2 } : new[] { KernelChoice.Baseline },
-            KernelChoice.Div or KernelChoice.ToDec => CanRecip ? new[] { KernelChoice.Baseline, KernelChoice.Recip } : new[] { KernelChoice.Baseline },
+            KernelChoice.Div => CanDivRecip ? new[] { KernelChoice.Baseline, KernelChoice.Recip } : new[] { KernelChoice.Baseline },
+            KernelChoice.ToDec => CanRecip ? new[] { KernelChoice.Baseline, KernelChoice.Recip } : new[] { KernelChoice.Baseline },
             _ => Array.Empty<int>(),
         };
 
@@ -73,7 +78,8 @@ namespace FullNumerics
         {
             KernelChoice.Mul => CanAdx ? KernelChoice.Adx : KernelChoice.Baseline,
             KernelChoice.Logic => CanSse2 ? KernelChoice.Sse2 : KernelChoice.Baseline,
-            KernelChoice.Div or KernelChoice.ToDec => CanRecip ? KernelChoice.Recip : KernelChoice.Baseline,
+            KernelChoice.Div => CanDivRecip ? KernelChoice.Recip : KernelChoice.Baseline,
+            KernelChoice.ToDec => CanRecip ? KernelChoice.Recip : KernelChoice.Baseline,
             _ => KernelChoice.Baseline,
         };
 

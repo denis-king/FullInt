@@ -490,6 +490,9 @@ private:
     // the shifts' cases other than their short common one (FullIntEngine.cpp)
     FULLINT_NOINLINE static void shiftLeftIntoGeneral(FullInt& result, const FullInt& value, int shift);
     FULLINT_NOINLINE static void shiftRightIntoGeneral(FullInt& result, const FullInt& value, int shift);
+#if defined(_M_X64) && defined(_WIN32)
+    friend void ::Fullint64ShrIntoGeneral(void* r, const void* a, int shift);   // IntoObjAvx2.asm's way to it
+#endif
     static void ShiftRightIntoBody(FullInt& result, const FullInt& value, int shift);
     FULLINT_NOINLINE static void bitwiseIntoAliased(FullInt& result, int op, const FullInt& value1, const FullInt& value2);
     FULLINT_NOINLINE static void divRemAliased(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder);
@@ -619,16 +622,54 @@ inline void Multiply(FullInt& result, const FullInt& a, const FullInt& b) { Full
 inline void ShiftLeft(FullInt& result, const FullInt& a, int shift)
 {
 #if defined(_M_X64) && defined(_WIN32)
-    // x64 1-32 words in the kernel; anything else: the kernel jumps on to shiftLeftInto itself
+    // x64 1-32 words in the kernel (with AVX2: any length, IntoObjAvx2.asm - eight words a pass;
+    // Zen 3, a << 13 into a result against the SSE2 kernel / the C++ path behind it, cycles: 8
+    // words 21 -> 17, 16 28 -> 19, 32 42 -> 27, 33 51 -> 27, 64 63 -> 37, 128 98 -> 70; GMP 25,
+    // 30, 39, 40, 58, 92); anything else: the kernel jumps on to shiftLeftInto itself
     // (Fullint64ShlIntoGeneral) - a jump from here, no frame here
-    Fullint64ShlObjWIN(&result, &a, shift);
+    if (KernelChoice::LogicAvx2()) Fullint64ShlObjWIN_avx2(&result, &a, shift);
+    else Fullint64ShlObjWIN(&result, &a, shift);
 #elif FULLINT_GENERIC_KERNELS
     FullIntEngine::shiftLeftInto(result, a, shift);   // no object kernels here
 #else
+#if FULLINT_X64
+    // System V: a kernel's entry sets up the frame its body expects (abi.inc), more than the
+    // words cost on a few - under 8 words shiftLeftInto's own loop (Zen 3 in Docker, against
+    // GMP built for the CPU: 1-4 words 1.2 with the kernel)
+    if (a.Length() < 8)
+    {
+        FullIntEngine::shiftLeftInto(result, a, shift);
+        return;
+    }
+    if (KernelChoice::LogicAvx2())
+    {
+        if (Fullint64ShlObjWIN_avx2(&result, &a, shift) != 0) FullIntEngine::shiftLeftInto(result, a, shift);
+        return;
+    }
+#endif
     if (Fullint64ShlObjWIN(&result, &a, shift) != 0) FullIntEngine::shiftLeftInto(result, a, shift);
 #endif
 }
-inline void ShiftRight(FullInt& result, const FullInt& a, int shift) { FullIntEngine::shiftRightInto(result, a, shift); }
+// by 1-63 bits of a non-negative number into a result with room: with AVX2 one kernel on the
+// objects (IntoObjAvx2.asm; the C++ entry's loop cost 5-8 words 3 cycles a word, 1.05-1.2 of
+// GMP on Zen 3, and the kernel behind it its call and word-by-word tail: 10-32 words 1.02-1.1.
+// Zen 3, a >> 13 into a result, cycles: 4 words 24 -> 19, 8 33 -> 17, 16 35 -> 20, 32 42 -> 26,
+// 64 59 -> 36; GMP 25, 27, 32, 41, 59)
+inline void ShiftRight(FullInt& result, const FullInt& a, int shift)
+{
+#if defined(_M_X64) && defined(_WIN32)
+    if (KernelChoice::LogicAvx2())
+    {
+        Fullint64ShrObjWIN_avx2(&result, &a, shift);   // not its case: it jumps on to the general function itself
+        return;
+    }
+#elif FULLINT_X64
+    // System V: from 8 words (the kernel's entry sets up a frame; under that shiftRightInto's own
+    // loop is ahead: Zen 3 in Docker, 1-4 words 3-4 ns against 4-7 with the kernel)
+    if (a.Length() >= 8 && KernelChoice::LogicAvx2() && Fullint64ShrObjWIN_avx2(&result, &a, shift) == 0) return;
+#endif
+    FullIntEngine::shiftRightInto(result, a, shift);
+}
 // the non-negative case on the objects in one kernel (x64 / x86 IntoObj.asm), the rest in C++
 inline void And(FullInt& result, const FullInt& a, const FullInt& b)
 {

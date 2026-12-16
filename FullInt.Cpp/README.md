@@ -53,13 +53,13 @@ The large gains on 1-8 words come mostly from the inline storage (GMP allocates 
 from about 16 words on it is the kernels and the algorithms against GMP's.
 
 The table is against vcpkg's GMP: built by MSVC, generic C. A stronger GMP narrows it:
-- **a fat build** (MSYS2's, Zen 3 kernels at run time): FullInt at or ahead in every operation
-  from 16 words up, division included (0.82-0.98× at 16-1024 words); behind only in `a / b` at 8
-  words (1.05×) and in division into an existing result at 4-16 words (up to 1.34×);
+- **a fat build** (MSYS2's, Zen 3 kernels at run time): FullInt at or ahead in every operation at
+  every size measured (1-1024 words), division included (`a / b` 0.79-0.98× from 8 words, into an
+  existing result 0.84-0.99× from 4); `Parse` of one word level (1.02-1.08×);
 - **GMP built for the CPU** (Zen 3 assembly and thresholds, GCC on Linux): behind in division at
-  4-8 words (1.04-1.27×), 256 (1.06-1.08×) and 1024 words (1.14-1.16×; ahead at 16-128), products
-  at 64-256 words (up to 1.13×), `ToString` at 1024 words (1.06×); ahead on 1-2 words, in bitwise
-  operations and from 4096 words.
+  256-1024 words (1.04-1.19×; ahead at 8-128), `a % b` into an existing result at 4 words
+  (1.16-1.19×), shifts at 8-32 words (up to 1.1-1.2×), products at 64-256 words (up to 1.14×);
+  ahead on 1-2 words, in bitwise operations and from 4096 words.
 
 The scripts for both: `bench/gmp-fat-win.ps1` and `docker/test-linux-x64.ps1 -Bench -GmpNative`.
 - **x86:** at or ahead of vcpkg's GMP almost everywhere.

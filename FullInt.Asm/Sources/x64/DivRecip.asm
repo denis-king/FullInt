@@ -7,8 +7,8 @@ CODE_SECTION
 ;  Division with a precomputed reciprocal of the divisor (Moller, Granlund: "Improved division
 ;  by invariant integers", IEEE Trans. Computers 2011; GMP divides the same way).
 ;  New kernels next to Div.asm / Div2Long.asm (the baseline, kept as is). Only mul / imul /
-;  add / sub / shld - they run on any x86-64 (Core 2 included); picked at start-up unless
-;  FULLINT_CPU=baseline.
+;  add / sub / shld and SSE2's 64-bit lane shifts (the entries' shifted copies) - they run on any
+;  x86-64 (Core 2 included); picked at start-up unless FULLINT_CPU=baseline.
 ;
 ;  The divisor is the same for the whole division, so its reciprocal is computed once (one div
 ;  instruction); then every quotient word costs a multiplication or two instead of a div
@@ -465,7 +465,8 @@ DIV_RECIP_LONG Fullint64DivQWIN_recipadxf, 1, 1
 
 ; =============================================================================
 ;  The kernels above as the entries run them: B and U normalized once (B copied shifted onto the
-;  stack, U shifted as it is copied; B with its top bit set: B itself), so a step works on whole
+;  stack, U shifted as it is copied, two words a pass with SSE2 - see %%bCopy; B with its top
+;  bit set: B itself), so a step works on whole
 ;  words: the top two words of the window stay in registers (r15, rbp), the 3-by-2 estimate gives
 ;  them as its remainder (r1 : r0), and the pass W -= q^*B covers B's words below its top two only
 ;  (B[2 ..] against W[3 ..]), its carry taken from (r2 : r1 : r0). No shifts in a step, two words
@@ -479,7 +480,8 @@ DIV_RECIP_LONG Fullint64DivQWIN_recipadxf, 1, 1
 ;  throughput, counts. Zen 3: 2.45 cycles a word.
 ;
 ;  The pass of the mulx kernels (_recipadx, BMI2 + ADX) is an addition: B's copy on the stack is
-;  complemented (always a copy, a normalized B too), W += q^ * ~B + q^ by mulx / adcx / adox,
+;  complemented as it is made (always a copy, a normalized B too; the first window's compare
+;  and subtraction read the complement), W += q^ * ~B + q^ by mulx / adcx / adox,
 ;  eight words a block entered in the middle (no leftover loop), B and W by pointers of their
 ;  own. Zen 3: 1.55-1.6 cycles a word. What held the subtracting pass at 2.45 there: mulx with
 ;  an indexed memory operand ([base + index*8 + d]) runs one in two cycles (1.3 with [base + d]
@@ -847,41 +849,79 @@ ENTRY %1
 	mov [DN_KEPT], r11
 	mov [DN_SH], rbx
 	mov r8, rcx                         ; A
-	mov ecx, ebx                        ; cl = sh
+	; the shifted copies two words a pass in the 64-bit lanes of SSE2 (psllq / psrlq by a count
+	; in a register: 64 gives 0, so sh = 0 is no case of its own); the last two words in one
+	; pass of their own, over the pair before when the count is odd. (shld by cl, a word a
+	; pass: several operations each, 2.5 cycles a word on Zen 3 - 2N / N of 8 words spent a
+	; fifth of its time in these copies)
+	movd xmm4, ebx                      ; sh
+	mov eax, 64
+	sub eax, ebx
+	movd xmm5, eax                      ; 64 - sh
+%if %3
+	pcmpeqd xmm3, xmm3                  ; the copy of B complemented as it is made
+%else
 	test ebx, ebx
 	jz %%bDone
-	lea r12, [rsp + DN_FRAME]           ; B << sh onto the stack
-	mov rax, [rsi]
+%endif
+	lea r12, [rsp + DN_FRAME]           ; B << sh onto the stack: B'[i] = B[i] << sh | B[i+1] >> (64 - sh)
 	xor edx, edx
-	inc rdx
+	lea rax, [r11 - 2]
+	jmp %%bTest
 %%bCopy:
-	mov r9, [rsi + rdx*8]
-	shld rax, r9, cl
-	mov [r12 + rdx*8 - 8], rax
-	mov rax, r9
-	inc rdx
-	cmp rdx, r11
+	movdqu xmm0, [rsi + rdx*8]
+	movdqu xmm1, [rsi + rdx*8 + 8]
+	psllq xmm0, xmm4
+	psrlq xmm1, xmm5
+	por xmm0, xmm1
+%if %3
+	pxor xmm0, xmm3
+%endif
+	movdqu [r12 + rdx*8], xmm0
+	add rdx, 2
+%%bTest:
+	cmp rdx, rax
 	jb %%bCopy
-	shl rax, cl
-	mov [r12 + rdx*8 - 8], rax
+	movdqu xmm0, [rsi + rax*8]          ; B[n-2], B[n-1]
+	movq xmm1, [rsi + rax*8 + 8]        ; B[n-1], 0
+	psllq xmm0, xmm4
+	psrlq xmm1, xmm5
+	por xmm0, xmm1
+%if %3
+	pxor xmm0, xmm3
+%endif
+	movdqu [r12 + rax*8], xmm0
 	mov rsi, r12
 %%bDone:
-	xor eax, eax                        ; U = [0, A (, 0)] << sh: U[i] = A[i-1]:A[i] >> (64 - sh)
-	xor edx, edx
+	movq xmm1, [r8]                     ; U = [0, A (, 0)] << sh: U[i] = A[i-1] << sh | A[i] >> (64 - sh)
+	psrlq xmm1, xmm5
+	movq [rdi], xmm1
+	mov edx, 1
+	lea rax, [r10 - 1]
+	jmp %%uTest
 %%uCopy:
-	mov r9, [r8 + rdx*8]
-	shld rax, r9, cl
-	mov [rdi + rdx*8], rax
-	mov rax, r9
-	inc rdx
-	cmp rdx, r10
+	movdqu xmm0, [r8 + rdx*8 - 8]
+	movdqu xmm1, [r8 + rdx*8]
+	psllq xmm0, xmm4
+	psrlq xmm1, xmm5
+	por xmm0, xmm1
+	movdqu [rdi + rdx*8], xmm0
+	add rdx, 2
+%%uTest:
+	cmp rdx, rax
 	jb %%uCopy
-	shl rax, cl
-	mov [rdi + rdx*8], rax
+	movdqu xmm0, [r8 + rax*8 - 8]       ; A[lenA-2], A[lenA-1]
+	movq xmm1, [r8 + rax*8]             ; A[lenA-1], 0
+	psllq xmm0, xmm4
+	psrlq xmm1, xmm5
+	por xmm0, xmm1
+	movdqu [rdi + rax*8], xmm0          ; U[lenA-1], U[lenA]
+%if %2
+	mov qword [rdi + r10*8 + 8], 0
+%endif
 	sub r10, r11
 	inc r10                             ; steps = lenA - lenB + 1
 %if %2
-	mov qword [rdi + rdx*8 + 8], 0
 	inc r10                             ; one more: the guard word
 %endif
 	mov [DN_STEPS], r10
@@ -889,6 +929,10 @@ ENTRY %1
 	; v: 2-by-1 reciprocal of d1, then adjusted for d0 (as the kernels above)
 	mov r12, [rsi]
 	mov r13, [rsi + 8]
+%if %3
+	not r12
+	not r13
+%endif
 	mov [DN_D1], r12
 	mov [DN_D0], r13
 	mov rdx, r12
@@ -931,7 +975,13 @@ ENTRY %1
 	xor ecx, ecx
 %%cmp:
 	mov rax, [rdi + rcx*8 + 8]
+%if %3
+	mov rdx, [rsi + rcx*8]
+	not rdx
+	cmp rax, rdx
+%else
 	cmp rax, [rsi + rcx*8]
+%endif
 	jne %%cmpDone
 	inc rcx
 	cmp rcx, r11
@@ -940,10 +990,18 @@ ENTRY %1
 	mov eax, 0
 	jb %%first                          ; U[1 .. n] < B: 0
 	mov rcx, r11                        ; U[1 .. n] -= B from the low end
+%if %3
+	stc                                 ; (the complement: U += ~B + 1)
+%else
 	clc
+%endif
 %%sub1:
 	mov rax, [rsi + rcx*8 - 8]
+%if %3
+	adc [rdi + rcx*8], rax
+%else
 	sbb [rdi + rcx*8], rax
+%endif
 	dec rcx
 	jnz %%sub1
 	mov eax, 1
@@ -954,17 +1012,6 @@ ENTRY %1
 	add rdi, 8                          ; the next window: one word down
 	dec qword [DN_STEPS]
 %%top:
-%if %3
-	lea rdx, [rsp + DN_FRAME]           ; B (itself or shifted: the copy, in place) -> ~B, the
-	mov rcx, [DN_N]                     ;   pass adds
-%%compl:
-	mov rax, [rsi + rcx*8 - 8]
-	not rax
-	mov [rdx + rcx*8 - 8], rax
-	dec rcx
-	jnz %%compl
-	mov rsi, rdx
-%endif
 	mov r15, [rdi]                      ; the window's top two words
 	mov rbp, [rdi + 8]
 	cmp qword [DN_STEPS], 0
@@ -990,20 +1037,21 @@ ENTRY %1
 	; by sh -> R[2 ..]; R[0] = R[1] = 0
 	mov [rdi], r15
 	mov [rdi + 8], rbp
-	mov rcx, [DN_SH]
 	mov rdx, [DN_R]
 	mov r11, [DN_N]
 	xor eax, eax
 	mov [rdx], rax
 	mov [rdx + 8], rax
-	xor r8d, r8d                        ; the word above
+	pxor xmm1, xmm1                     ; the word above
 	xor r9d, r9d
-%%rem:
-	mov rax, [rdi + r9*8]
-	mov r10, rax
-	shrd rax, r8, cl                    ; (sh = 0: rax as it is)
-	mov [rdx + r9*8 + 16], rax
-	mov r8, r10
+%%rem:                                  ; a word a pass (each loaded as it was stored)
+	movq xmm0, [rdi + r9*8]
+	psllq xmm1, xmm5
+	movdqa xmm2, xmm0
+	psrlq xmm2, xmm4
+	por xmm2, xmm1
+	movq [rdx + r9*8 + 16], xmm2
+	movdqa xmm1, xmm0
 	inc r9
 	cmp r9, r11
 	jb %%rem
@@ -1035,6 +1083,21 @@ ENTRY %1
 DIVN_LONG Fullint64DivWIN_recip, 0, 0, Fullint64DivWIN_recipf
 DIVN_LONG Fullint64DivWIN_recipadx, 0, 1, Fullint64DivWIN_recipadxf, Fullint64DivWIN_recip     ; BMI2 + ADX
 DIVN_LONG Fullint64DivQWIN_recip, 1, 0, Fullint64DivQWIN_recipf
+
+; The file's part of the kernels' block keeps the size it had before the entries' SSE2 copies
+; (Windows 1C80h, ELF 1E00h; they made the four kernels above 448 bytes longer), so the kernels
+; linked after this file stay where they were; the fourth kernel goes after the block (abi.inc,
+; CODE_SECTION_TAIL). A change that outgrows the size fails here: move more to the tail, or
+; accept that the kernels after this file move, and measure them.
+%ifdef FULLINT_WIN64
+	times 1C80h - ($ - $$) db 0CCh
+%elifdef FULLINT_MACHO
+	align 64, int3
+%else
+	times 1E00h - ($ - $$) db 0CCh
+%endif
+
+CODE_SECTION_TAIL
 DIVN_LONG Fullint64DivQWIN_recipadx, 1, 1, Fullint64DivQWIN_recipadxf, Fullint64DivQWIN_recip
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps

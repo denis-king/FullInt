@@ -19,6 +19,22 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ### Added and changed
 
+- **Changed - short division and shifts into a result on x64 (C++; .NET: the division kernels
+  and QuotientWordsMin):** the long-division kernels make B's and U's normalized copies two words
+  a pass with SSE2 lane shifts (they were shld / shrd by cl, ~2.5 cycles a word on Zen 3) and the
+  ADX kernel complements B in the same copy: the kernel, 2N / N, 0.79-0.92 of its time at 3-64
+  words; x86 the same in SSE2 (a reciprocal division now needs SSE2 there - without it the
+  baseline kernels). C++: the quotient of a short divisor calls the Div kernel directly (no fills,
+  no call; 45-50 cycles less at 4-8 words) and the quotient-only kernel runs from 7 divisor words
+  (was 10; .NET too). New AVX2 kernels for shifts into an existing FullInt (IntoObjAvx2.asm, any
+  length, eight words a pass downward - an upward pass 4K-aliases its loads against the stores
+  when both buffers share a page offset); new kernel code goes after the kernels' block
+  (CODE_SECTION_TAIL), so untouched kernels keep their places. Against a fat GMP (Zen 3, C++):
+  a / b into a result 4-16 words 1.07-1.34 -> 0.86-0.99, a % b into a result 4-8 words 1.02-1.04
+  -> 0.84-0.90, a / b 8 words 1.05 -> 0.79, shifts into a result 8-64 words 1.06-1.15 ->
+  0.55-0.71; Parse 1.07-1.20 of its time before (code layout: its code is unchanged, still
+  0.55-0.9 of GMP from 2 words).
+
 - **Changed - x64 long division with BMI2 + ADX (C++ and .NET):** the mulx kernel's pass is an
   addition on the divisor's complement (W += q^·~B + q^ by mulx / adcx / adox, eight words a
   block, no index register in an operand): on Zen 3 a mulx or adox with an indexed memory

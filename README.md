@@ -40,8 +40,8 @@ For values that fit in 64 or 128 bits, `long` and `Int128` beat both.
 
 The C++ library on the same kernels is compared with GMP 6.3, and the result depends on how GMP was built (x64, Ryzen 7 7730U, December 2026):
 - **a generic build** (vcpkg's, compiled by MSVC; Ubuntu's `libgmp`): FullInt is at or ahead of it almost everywhere, on x64 and x86;
-- **a fat build** (MSYS2's: Zen 3 kernels picked at run time): at or ahead in every operation from 16 words up, division included (0.82–0.98× at 16–1024 words); behind only in `a / b` at 8 words (1.05×) and in division into an existing result at 4–16 words (up to 1.34×);
-- **GMP built for this CPU** (its Zen 3 assembly and thresholds, GCC): behind in division at 4–8 words (1.04–1.27×), 256 words (1.06–1.08×) and 1024 words (1.14–1.16×; ahead at 16–128), products at 64–256 words (up to 1.13×) and `ToString` at 1024 words (1.06×); ahead on 1–2 words, in bitwise operations and comparison, and from 4096 words.
+- **a fat build** (MSYS2's: Zen 3 kernels picked at run time): at or ahead in every operation at every size we measure (1–1024 words), division included (`a / b` 0.79–0.98× from 8 words, into an existing result 0.84–0.99× from 4); `Parse` of one word is level (1.02–1.08×);
+- **GMP built for this CPU** (its Zen 3 assembly and thresholds, GCC): behind in division at 256–1024 words (1.04–1.19×; ahead at 8–128), `a % b` into an existing result at 4 words (1.16–1.19×), shifts at 8–32 words (up to 1.1–1.2×) and products at 64–256 words (up to 1.14×); ahead on 1–2 words, in bitwise operations and comparison, and from 4096 words.
 
 On ARM64 (Neoverse-N1, Cortex-X1, against Ubuntu's GMP) it is within a few percent of GMP in most cells (short division up to 1.15×), and on ARMv7 ahead in most operations. The November tables (against vcpkg's and Ubuntu's GMP): [docs/benchmarks/2026-11-27-all-platforms.md](docs/benchmarks/2026-11-27-all-platforms.md); the way there: [docs/HISTORY.md](docs/HISTORY.md).
 

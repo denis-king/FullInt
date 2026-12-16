@@ -181,8 +181,10 @@ struct FullIntCore
     // (an exact multiple: 0): then the true quotient is they or one less / one more, decided by
     // q*B against A (one product). Saturated (or without the kernel): Div.
     // below: the guard word's extra step costs more than the shorter passes save. Kernel, 2N / N
-    // against Div (the kernel keeping min(lenB, steps left + 2) words of B): x64 (Zen 3) 6 words
-    // 1.0, 8 0.95, 12 0.8, 16 0.77, 32 0.67; x86 6 1.03, 8 0.93, 12 0.88, 16 0.77
+    // against Div (the kernel keeping min(lenB, steps left + 2) words of B): x86 6 1.03, 8 0.93,
+    // 12 0.88, 16 0.77; x64 (Zen 3, the kernels' entries with the SSE2 copies; N + 2 / 3N/2 / 2N
+    // by N): 4 words 1.02-1.05, 5-6 0.95-1.03, 7 0.91 / 0.91 / 0.97, 8 0.86 / 0.87 / 0.95,
+    // 10 0.79 / 0.85 / 0.97, 12 0.74 / 0.78 / 0.89
 #if FULLINT_ARM64
     // the AArch64 kernel (Neoverse-N1): 6 words 1.0, 8 0.91, 12 0.82, 16 0.76; from its least
     // divisor, 3 words, with Quotient inline in the engine's a / b (FullIntEngine::divRemT<false>),
@@ -190,7 +192,7 @@ struct FullIntCore
     // Cortex-X1 5-7 1.10-1.18 -> 1.03-1.04
     static constexpr size_t QuotientWordsMin = 3;
 #elif FULLINT_WORD64
-    static constexpr size_t QuotientWordsMin = 10;
+    static constexpr size_t QuotientWordsMin = 7;
 #else
     static constexpr size_t QuotientWordsMin = 8;
 #endif
@@ -201,10 +203,10 @@ struct FullIntCore
     FULLINT_FORCEINLINE static void Quotient(CSpan dividend, CSpan divisor, Span quotient, bool guardRoom = false) noexcept
     {
         size_t la = dividend.size(), lb = divisor.size(), lq = quotient.size();
+        uint64_t stackWork[96];
         if (lb >= QuotientWordsMin && la > lb && KernelChoice::DivRecip())
         {
             size_t words = (guardRoom ? 0 : lq + 1) + (la + 3);
-            uint64_t stackWork[96];
             uint64_t* qa = words <= std::size(stackWork) ? stackWork : DivWork(words);
             uint64_t* work = qa + (guardRoom ? 0 : lq + 1);
             if (guardRoom) qa = quotient.data();
@@ -234,6 +236,22 @@ struct FullIntCore
             return;
         }
         uint64_t r[64];
+#if FULLINT_X64
+        // a short divisor (or a saturated Q'): the Div kernel straight from here, the remainder
+        // dropped - DivRecip.asm's word kernels write every word of both results, so nothing is
+        // cleared first, and no call in between (the two fills and Div's own frame: 2N / N of
+        // 4-8 words 45-50 cycles of 270-430 on Zen 3; a / b into a result was 1.12-1.34 of GMP there)
+        if (lb >= 3 && la > lb && KernelChoice::DivRecip())   // (2 words: DivBy2, in Div)
+        {
+            size_t words = la + lb + 2;
+            uint64_t* work = words <= std::size(stackWork) ? stackWork : DivWork(words);
+            if (lb >= 7 && KernelChoice::DivAdx())
+                Fullint64DivWIN_recipadx(dividend.data(), divisor.data(), quotient.data(), r, (int)la, (int)lb, work);
+            else
+                Fullint64DivWIN_recip(dividend.data(), divisor.data(), quotient.data(), r, (int)la, (int)lb, work);
+            return;
+        }
+#endif
         std::fill(r, r + rn, 0);   // the kernels take both zeroed (as the engine leaves them)
         std::fill(quotient.begin(), quotient.end(), 0);
         Div(dividend, divisor, quotient, Span(r, rn));
