@@ -19,6 +19,9 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ### Added and changed
 
+- **Changed - C++ x64, Newton division from 1408 words (was 2048):** of Burnikel–Ziegler's time at 2N / N (Zen 3,
+  core cycles, median of 41 interleaved): a / b 1408 words 0.97, 1536 0.85, 1792 0.84; a % b 1408 0.87, 1536 0.79,
+  1792 0.77. Below 1408 Burnikel–Ziegler stays faster (a / b at 1024-1344 1.01-1.39). .NET unchanged (2048).
 - **Changed - Linux and macOS x64, the add, subtract and shift kernels without a stack frame:** the equal-length
   add / subtract (and their into-a-result forms) and the AVX2 shifts (into a new number and into a result) take
   their System V arguments in registers and return by `ret` - they built a 64-byte Win64 frame on every call.

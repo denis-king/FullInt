@@ -20,8 +20,13 @@ struct NewtonDivision
     // Burnikel–Ziegler: a % b (2 blocks) 2048 0.94 / 1.03, 4096 0.87 / 1.08, 8192 0.81 / 0.97;
     // a / b (Quotient: 1 block, no remainder) 2048 1.05 / 1.20, 4096 0.90 / 1.23, 8192 0.82 /
     // 1.27 (at 1024 Burnikel–Ziegler stays ahead: % 1.09 / 1.35, / 1.16 / 1.22).
+    // From 1408 since 2026-12-17 (Zen 3, core cycles, Newton / Burnikel–Ziegler at 2N / N, median of
+    // 41 interleaved, two runs): a / b 1408 0.97, 1536 0.85-0.86, 1792 0.84-0.85; a % b 1408 0.87-0.88,
+    // 1536 0.79-0.80, 1792 0.77; below it Burnikel–Ziegler: 1344 1.01-1.03 / 0.92-0.93, 1280 1.06-1.07
+    // / 0.96-0.97, 1152 1.18-1.30 / 1.03-1.05, 1024 1.37-1.39 / 1.18-1.22 (warm, one setting a run,
+    // 1024 0.97 / 0.89 but 1152 1.12 / 1.04).
 #if FULLINT_X64
-    static constexpr int DefaultThreshold([[maybe_unused]] CpuKind k) noexcept { return 2048; }
+    static constexpr int DefaultThreshold([[maybe_unused]] CpuKind k) noexcept { return 1408; }
     static constexpr SnapshotField<&SettingsSnapshot::Newton> Threshold{};
     static constexpr int DefaultLongQuotientThreshold([[maybe_unused]] CpuKind k) noexcept { return 2048; }
     static constexpr SnapshotField<&SettingsSnapshot::NewtonLong> LongQuotientThreshold{};

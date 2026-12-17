@@ -45,7 +45,7 @@ Karatsuba and the Toom levels are written in the upper layer (C# / C++) over the
 | divisor of one word | reciprocal per word (Möller–Granlund) | O(n) |
 | short divisor or short quotient | long division in assembly: the digit estimated from the top words, at most a couple of corrections | O(n·m) |
 | divisor and quotient both from 96 words | **Burnikel–Ziegler** (block size 48), over the fast multiplication | O(M(n)·log n) |
-| divisor from 2048 words | **Newton reciprocal**, then the quotient in blocks (Barrett style): about 2.5–4.5 products in all | O(M(n)) |
+| divisor from 2048 words (C++ on x64 from 1408) | **Newton reciprocal**, then the quotient in blocks (Barrett style): about 2.5–4.5 products in all | O(M(n)) |
 | quotient only (`/` without the remainder) | an approximate quotient from the top words, corrected by one multiplication | saves the remainder's product |
 
 ### Decimal text
