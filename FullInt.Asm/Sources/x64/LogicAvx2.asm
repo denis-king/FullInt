@@ -32,16 +32,24 @@ EXTERNK Fullint64XorWIN
 %macro BITWISE_AVX2 4 ; %1 name, %2 vector op, %3 scalar op, %4 1: the longer operand's other words are copied (OR, XOR), 0: zero (AND)
 ENTRY Fullint64%1WIN_avx2
 %ifndef FULLINT_WIN64
-	cmp dword [rsp+8], 0        ; System V: signs (argument 7) before the frame
+	cmp dword [rsp+8], 0        ; System V: signs (argument 7), on the stack
 	jne KREF(Fullint64%1WIN)          ; a negative operand: the baseline kernel (its own entry)
 %endif
-	WIN64_ARGS
+	SAVE56                      ; System V: lenB, lenR in r10 / r11
+	ARGS4
+%ifdef FULLINT_WIN64
 	cmp dword [rsp+38h], 0      ; signs
 	jne KREF(Fullint64%1WIN)          ; a negative operand: the baseline kernel
+%endif
 
 	movsxd r9, r9d              ; lenA
+%ifdef FULLINT_WIN64
 	movsxd r10, dword [rsp+28h] ; lenB
 	movsxd r11, dword [rsp+30h] ; lenR
+%else
+	movsxd r10, r10d
+	movsxd r11, r11d
+%endif
 	lea rcx, [rcx + r9*8]       ; ends (one past the lowest word)
 	lea rdx, [rdx + r10*8]
 	lea r8, [r8 + r11*8]
@@ -131,7 +139,7 @@ ENTRY Fullint64%1WIN_avx2
 	vzeroupper
 	pop rsi
 	xor eax, eax                ; non-negative result
-	WRET
+	ret
 %endmacro
 
 BITWISE_AVX2 And, vpand, and, 0
@@ -141,3 +149,7 @@ BITWISE_AVX2 Xor, vpxor, xor, 1
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here
 	align 64, int3
+%ifndef FULLINT_WIN64
+	times 128 int3              ; System V: the frame-free entries shortened the file by 128 bytes -
+                            ; padded back, so the kernels after it stay in place
+%endif

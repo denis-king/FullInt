@@ -25,7 +25,7 @@ CODE_SECTION
 ; =============================================================================
 
 ENTRY Fullint64ToDecFracWIN
-	WIN64_ARGS
+	ARGS4
 	push rbx
 	push rsi
 	push rdi
@@ -113,7 +113,7 @@ ENTRY Fullint64ToDecFracWIN
 	pop rdi
 	pop rsi
 	pop rbx
-	WRET
+	ret
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here

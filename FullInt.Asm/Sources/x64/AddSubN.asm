@@ -23,17 +23,8 @@ CODE_SECTION
 ;  loop entered in its middle (12-1024 words 3-8% faster than one register pair in turn).
 ; =============================================================================
 
-; System V: the Win64 registers from System V's, no stack, no frame (WIN64_ARGS's frame cost a
-; few-word add into a result about 1 ns on Linux); the header pointer in rdi there (volatile, free
+; System V: ARGS4 (abi.inc), no stack, no frame; the header pointer in rdi there (volatile, free
 ; in the loops), in the home area on Windows
-%macro ARGS4 0
-	%ifndef FULLINT_WIN64
-	mov r8, rdx
-	mov r9, rcx
-	mov rcx, rdi
-	mov rdx, rsi
-	%endif
-%endmacro
 %macro HDR_KEEP 1
 	%ifdef FULLINT_WIN64
 	mov [rsp + 8], %1

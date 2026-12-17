@@ -33,7 +33,7 @@ CODE_SECTION
 ;  rdx a_i, r8 prev_hi, r9 hi, rax lo.
 ; =============================================================================
 ENTRY Fullint64SqrWIN_adx
-	WIN64_ARGS
+	ARGS4
 	push rbx                    ; Win64 non-volatile, used by the body
 	push rsi
 	push rdi
@@ -170,7 +170,7 @@ ENTRY Fullint64SqrWIN_adx
 	pop rdi
 	pop rsi
 	pop rbx
-	WRET
+	ret
 
 	; n < 8: the triangle T in registers (rows as in .row, the words being added in a window that rotates
 	; through W[p mod n]; positions 2i+1, 2i+2 are final after row i: stored, then zeroed - mov keeps the
@@ -5894,3 +5894,7 @@ align 8
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here
 	align 64, int3
+%ifndef FULLINT_WIN64
+	times 64 int3               ; System V: the frame-free entry shortened the file by 64 bytes -
+                            ; padded back, so the kernels after it stay in place
+%endif

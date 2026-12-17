@@ -20,7 +20,7 @@ CODE_SECTION
 ;  rbx a_i, rsi a_j, rdi r_(i+j), rcx words left, r8 the carry word, rdx:rax the product.
 ; =============================================================================
 ENTRY Fullint64SqrWIN
-	WIN64_ARGS
+	ARGS4
 	push rbx                    ; Win64 non-volatile, used by the body
 	push rsi
 	push rdi
@@ -109,8 +109,12 @@ ENTRY Fullint64SqrWIN
 	pop rdi
 	pop rsi
 	pop rbx
-	WRET
+	ret
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here
 	align 64, int3
+%ifndef FULLINT_WIN64
+	times 64 int3               ; System V: the frame-free entry shortened the file by 64 bytes -
+                            ; padded back, so the kernels after it stay in place
+%endif

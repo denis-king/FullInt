@@ -24,7 +24,8 @@ CODE_SECTION
 ;  left in the row, r15 the row's groups of four, r8 prev_hi, r9 hi, rax lo, rdx b_j for mulx.
 ; =============================================================================
 ENTRY Fullint64MulLoWIN_adx
-	WIN64_ARGS
+	SAVE56                      ; System V: lenB, n in r10 / r11
+	ARGS4
 	push rbx
 	push rbp
 	push rsi
@@ -33,9 +34,14 @@ ENTRY Fullint64MulLoWIN_adx
 	push r13
 	push r14
 	push r15
-	movsxd r11, r9d             ; lenA
+%ifdef FULLINT_WIN64
 	movsxd r12, dword [rsp + 104]   ; lenB (5th argument: rsp + 40 at entry, 8 pushes)
 	movsxd rbp, dword [rsp + 112]   ; n (6th)
+%else
+	movsxd r12, r10d
+	movsxd rbp, r11d
+%endif
+	movsxd r11, r9d             ; lenA
 	mov rsi, rcx                ; A
 	mov r13, rdx                ; B
 	mov r10, r8                 ; R
@@ -125,7 +131,7 @@ ENTRY Fullint64MulLoWIN_adx
 	pop rsi
 	pop rbp
 	pop rbx
-	WRET
+	ret
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here

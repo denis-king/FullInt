@@ -26,10 +26,10 @@ CODE_SECTION
 EXTERNK Fullint64CompareWIN
 ENTRY Fullint64CompareWIN_avx2
 %ifndef FULLINT_WIN64
-	cmp edx, ecx                ; System V: the lengths (arguments 3, 4) before the frame
+	cmp edx, ecx                ; System V: the lengths (arguments 3, 4) before ARGS4
 	jne KREF(Fullint64CompareWIN)     ; different lengths: the baseline kernel (its own entry)
 %endif
-	WIN64_ARGS
+	ARGS4
 	cmp r8d, r9d
 	jne KREF(Fullint64CompareWIN)     ; different lengths: the baseline kernel
 
@@ -51,7 +51,7 @@ ENTRY Fullint64CompareWIN_avx2
 	jnz .top4
 	xor r9d, 15
 	jnz .bottom4
-	WRET                        ; eax = 0: equal
+	ret                        ; eax = 0: equal
 .bottom4:
 	bsf r9d, r9d
 	shr r10, 3
@@ -64,7 +64,7 @@ ENTRY Fullint64CompareWIN_avx2
 	cmp r10, [rdx + r9*8]
 	sbb eax, eax                ; -1 when A < B
 	or eax, 1
-	WRET
+	ret
 .short:                         ; 1-3 words
 	xor r9d, r9d
 .sw:
@@ -75,11 +75,11 @@ ENTRY Fullint64CompareWIN_avx2
 	cmp r9, r8
 	jne .sw
 	xor eax, eax
-	WRET
+	ret
 .sdecide:
 	sbb eax, eax                ; -1 when A < B
 	or eax, 1
-	WRET
+	ret
 .long:
 	xor r9d, r9d                ; index from the top
 	align 32                    ; the loop on a line of its own (abi.inc)
@@ -117,12 +117,16 @@ ENTRY Fullint64CompareWIN_avx2
 	cmp r10, r11
 	cmovb eax, r9d
 	vzeroupper
-	WRET
+	ret
 .equal:
 	xor eax, eax
 	vzeroupper
-	WRET
+	ret
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here
 	align 64, int3
+%ifndef FULLINT_WIN64
+	times 64 int3               ; System V: the frame-free entry shortened the file by 64 bytes -
+                            ; padded back, so the kernels after it stay in place
+%endif

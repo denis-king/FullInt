@@ -57,13 +57,18 @@ CODE_SECTION
 	add r8, 8
 %endmacro
 ENTRY Fullint64Div2longWIN_recip
-	WIN64_ARGS
+	SAVE56                      ; System V: lenA in r10
+	ARGS4
 	push rbx
 	push rsi
 	push rdi
 	push r12
 	push r13
+%ifdef FULLINT_WIN64
 	movsxd r10, dword [rsp+50h] ; lenA (28h + 5 pushes)
+%else
+	movsxd r10, r10d
+%endif
 	mov r11, rcx                ; A
 
 	bsr rcx, rdx
@@ -100,7 +105,7 @@ ENTRY Fullint64Div2longWIN_recip
 	pop rdi
 	pop rsi
 	pop rbx
-	WRET
+	ret
 
 
 ; =============================================================================
@@ -149,7 +154,9 @@ ENTRY Fullint64Div2longWIN_recip
 ; %3 = 1: the approximate quotient (above)
 %macro DIV_RECIP_LONG 3
 ENTRY %1
-	WIN64_ARGS
+	SAVE56                      ; System V: lenA, lenB in r10 / r11
+	ARGS4
+	HOME_ENTER                  ; System V: room for the home slots below (sh, R)
 	push rbx
 	push rbp
 	push rsi
@@ -159,9 +166,14 @@ ENTRY %1
 	push r14
 	push r15
 	mov [rsp+60h], r9           ; R (home slot of r9: 20h + 8 pushes)
+%ifdef FULLINT_WIN64
 	movsxd r10, dword [rsp+68h] ; lenA
 	movsxd r9, dword [rsp+70h]  ; lenB
-	mov rdi, [rsp+78h]          ; work
+%else
+	movsxd r10, r10d
+	movsxd r9, r11d
+%endif
+	mov rdi, [rsp+78h]          ; work (System V: 8 + 48 + 8 pushes, the same place)
 	mov rsi, rdx                ; B
 
 	; U = [0, A]
@@ -412,7 +424,7 @@ ENTRY %1
 	pop rsi
 	pop rbp
 	pop rbx
-	WRET
+	HOME_RET
 
 ;------------------------------------------------------------------------------
 ; cold paths
@@ -813,7 +825,8 @@ ENTRY %1
 	ja KREF(%4)
 %endif
 %%go:
-	WIN64_ARGS
+	SAVE56                              ; System V: lenA, lenB in r10 / r11
+	ARGS4
 	push rbx
 	push rbp
 	push rsi
@@ -822,9 +835,15 @@ ENTRY %1
 	push r13
 	push r14
 	push r15
+%ifdef FULLINT_WIN64
 	movsxd r10, dword [rsp + 68h]       ; lenA (28h + 8 pushes)
 	movsxd r11, dword [rsp + 70h]       ; n = lenB
 	mov rdi, [rsp + 78h]                ; work
+%else
+	movsxd r10, r10d
+	movsxd r11, r11d
+	mov rdi, [rsp + 48h]                ; work (argument 7: 8 + 8 pushes)
+%endif
 	mov rsi, rdx                        ; B
 	mov rax, [rsi]
 	bsr rbx, rax
@@ -1065,7 +1084,7 @@ ENTRY %1
 	pop rsi
 	pop rbp
 	pop rbx
-	WRET
+	ret
 %if %2
 %%sat:                                  ; saturated: the rest of Q' (this word on) beta - 1
 	mov rdx, [DN_Q]

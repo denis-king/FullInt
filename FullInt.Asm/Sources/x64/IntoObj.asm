@@ -38,7 +38,7 @@ CODE_SECTION
 %define OBJ_INLINE 8
 
 ENTRY Fullint64AndObjWIN
-	WIN64_ARGS
+	ARGS4
 	cmp rcx, rdx
 	je .no
 	cmp rcx, r8
@@ -141,10 +141,10 @@ ENTRY Fullint64AndObjWIN
 	sub [r11 + OBJ_SIZE], ecx
 	mov byte [r11 + OBJ_NEG], 0
 	xor eax, eax
-	WRET
+	ret
 .no:
 	mov eax, 1
-	WRET
+	ret
 
 %ifdef FULLINT_CPP
 %ifdef FULLINT_WIN64
@@ -153,7 +153,7 @@ ENTRY Fullint64AndObjWIN
 %endif
 
 ENTRY Fullint64ShlObjWIN
-	WIN64_ARGS
+	ARGS4
 	cmp rcx, rdx                  ; (rcx r, rdx a, r8 shift kept until every check has passed)
 	je .shlNo
 	test r8d, r8d
@@ -246,7 +246,7 @@ ENTRY Fullint64ShlObjWIN
 	mov [r11 + OBJ_OFF], eax
 	sub [r11 + OBJ_SIZE], eax
 	xor eax, eax
-	WRET
+	ret
 .shlNo:                           ; not this case: the arguments untouched
 %ifdef FULLINT_CPP
 %ifdef FULLINT_WIN64
@@ -254,8 +254,12 @@ ENTRY Fullint64ShlObjWIN
 %endif
 %endif
 	mov eax, 1
-	WRET
+	ret
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here
 	align 64, int3
+%ifndef FULLINT_WIN64
+	times 128 int3              ; System V: the frame-free entries shortened the file by 128 bytes -
+                            ; padded back, so the kernels after it stay in place
+%endif

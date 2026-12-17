@@ -20,7 +20,8 @@ CODE_SECTION
 ;  r13 = v (1/10^19 reciprocal); r15 remainder (u1) in the word loop; r14 u0; rbx quotient word.
 ; =============================================================================
 ENTRY Fullint64ToDecStringWIN_recip
-	WIN64_ARGS
+	SAVE56                      ; System V: the result length's address in r10
+	ARGS4
 	push rdi
 	push rsi
 	push rbx
@@ -32,7 +33,11 @@ ENTRY Fullint64ToDecStringWIN_recip
 	mov rsi, rdx ;temp value buff
 	mov rcx, r8 ;result buf
 	movsxd rdx, r9d ;value length (int)
+%ifdef FULLINT_WIN64
 	mov r8, [rsp+60h] ;result length addr (28h + 7 pushes)
+%else
+	mov r8, r10
+%endif
 
 	xor rbx, rbx
 	mov r11, 10000000000000000000 ;max ulong dec capacity
@@ -214,7 +219,7 @@ ENTRY Fullint64ToDecStringWIN_recip
 	pop rbx
 	pop rsi
 	pop rdi
-	WRET
+	ret
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here

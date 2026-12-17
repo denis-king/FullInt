@@ -24,6 +24,9 @@
 ;  builds what a Win64 body expects - arguments 1-4 in rcx, rdx, r8, r9 and a Win64 frame on
 ;  the stack (the 32-byte home area, arguments 5+ above it) - and every return is WRET, which
 ;  on System V also drops that frame (ret 64). The bodies themselves are untouched.
+;  The short ones (add / subtract, compare, logic, shifts, squaring, division, decimal
+;  conversion, the low half of a product) skip that frame on System V: ARGS4 / SAVE56 /
+;  HOME_ENTER below, every return a plain ret.
 ; =============================================================================
 
 %ifndef FULLINT_ABI_INC
@@ -219,6 +222,43 @@ _%1:
     %else
         ret FI_WFRAME
     %endif
+%endmacro
+
+; ---- Win64 bodies without the frame (System V) -------------------------------------------------
+; WIN64_ARGS's frame costs a short call about 1 ns on Linux (Zen 3: the return address copied and
+; the arguments stored, then read back past the pushes - a plain sub rsp, n costs nothing). A body
+; that reads no Win64 stack slot takes its arguments by ARGS4 and returns by ret; arguments 5 and 6
+; are in r8 / r9 on System V: SAVE56 keeps them in r10 / r11 before ARGS4 moves r8 / r9 (the body
+; reads them there in place of [rsp + 28h / 30h]); a body that spills to its home slots gets
+; HOME_ENTER (48 bytes below the return address: the home slots after the pushes, the stack 16-byte
+; parity of the Win64 frame kept) and HOME_RET. Windows: no code.
+%macro ARGS4 0
+    %ifndef FULLINT_WIN64
+        mov r8, rdx
+        mov r9, rcx
+        mov rcx, rdi
+        mov rdx, rsi
+    %endif
+%endmacro
+
+%macro SAVE56 0
+    %ifndef FULLINT_WIN64
+        mov r10, r8
+        mov r11, r9
+    %endif
+%endmacro
+
+%macro HOME_ENTER 0
+    %ifndef FULLINT_WIN64
+        sub rsp, 48
+    %endif
+%endmacro
+
+%macro HOME_RET 0
+    %ifndef FULLINT_WIN64
+        add rsp, 48
+    %endif
+        ret
 %endmacro
 
 %endif

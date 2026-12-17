@@ -22,6 +22,18 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 - **Changed - C++ x64, Newton division from 1408 words (was 2048):** of Burnikel–Ziegler's time at 2N / N (Zen 3,
   core cycles, median of 41 interleaved): a / b 1408 words 0.97, 1536 0.85, 1792 0.84; a % b 1408 0.87, 1536 0.79,
   1792 0.77. Below 1408 Burnikel–Ziegler stays faster (a / b at 1024-1344 1.01-1.39). .NET unchanged (2048).
+- **Changed - Linux and macOS x64, the other short kernels without the stack frame too:** squaring (both kernels),
+  division (the reciprocal kernels: 2-by-1, the long ones and the in-register-window ones), bitwise AND / OR / XOR
+  (AVX2) and AND into a result, the decimal conversion kernels, the low half of a product and the AVX2 compare
+  take their System V arguments in registers (arguments 5 and 6 from r8 / r9, the 7th read from the stack in
+  place) and return by `ret` - no Win64 frame built on every call. Measured on Zen 3 (a loop of calls): the
+  frame cost about 0.9 ns with the pushes of a long kernel - the return address copied and the arguments
+  stored, then read back past the pushes; a plain `sub rsp` costs nothing, so the one kernel that spills to its
+  home slots (the long reciprocal division) takes 48 bytes that way. Against the previous commit (Linux,
+  Docker, median of 4-6 interleaved runs): AND into a result 1-64 words 0.82-0.95 of its time, division and
+  remainder 4-16 words 0.95-0.98, the rest within noise. Windows unchanged (the same bytes, two loads of the
+  low-half product reordered); the ELF files keep their size. The FFT / NTT / Toom kernels keep the frame
+  (calls of hundreds of nanoseconds and more).
 - **Changed - Linux and macOS x64, the add, subtract and shift kernels without a stack frame:** the equal-length
   add / subtract (and their into-a-result forms) and the AVX2 shifts (into a new number and into a result) take
   their System V arguments in registers and return by `ret` - they built a 64-byte Win64 frame on every call.
