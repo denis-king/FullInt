@@ -19,6 +19,17 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ### Added and changed
 
+- **Changed - C++ Parse, compare and the middle products on x64:** Parse checks the text in place
+  (it copied it into a `std::string` first: past the short-string buffer at 20 digits, a heap
+  allocation a call) - against GMP built for the CPU (Linux) 1 word 1.19 -> 0.72, 2 words 1.05 -> 0.77,
+  4 words 0.86 -> 0.68; `"+-5"` and the like stay rejected. The compare kernels (CompareN.asm) on
+  System V take their arguments in registers (the Win64 frame of the other kernels cost a 1-word
+  compare ~1 ns on Linux): 1-8 words 1.08-1.21 -> 0.85-1.08 of GMP's time. A Karatsuba level of an
+  odd length subtracts its halves on the equal-length path (the general kernel before: a level
+  20-110 core cycles less at 32-87 words), and Toom-4 from 320 words with BMI2 + ADX (was 512;
+  core cycles on Zen 3: 352 words 0.95, 384 0.97, 320 and 416-448 0.98-0.99, 480 1.01). Products
+  against GMP built for the CPU (Linux, 3 interleaved runs): 43-86 words 1.075-1.083 -> 1.05,
+  256 1.11 -> 1.09, 320-384 1.135-1.144 -> 1.10-1.11, 448 1.24 -> 1.19.
 - **Changed - Toom-3 on x64 with BMI2 + ADX (C++):** Toom3X on the points 0, 1, -1, 2, inf (no
   sign at 2) on the kernels directly - equal-length AddN / SubN passes, the short operands'
   carries by hand - where Toom-3 took generic adds and subtractions with their checks, and the

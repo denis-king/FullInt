@@ -1243,42 +1243,39 @@ FullInt::FullInt(bool negative, CSpan magnitude)
 FullInt::FullInt(std::string_view text) : FullInt(Parse(text)) {}
 
 // as C# TryNormalize: white space trimmed, a '+' dropped, the digits of the form checked; the
-// text for ToFullInt into out (a '-' kept)
-static bool NormalizeNumber(std::string_view text, std::string& out)
+// text for ToFullInt into out (a '-' kept) - a view into text, no copy (a copy of 20 digits is
+// past the short-string buffer: a heap allocation, ~5 of a 1-word Parse's 50 ns)
+static bool NormalizeNumber(std::string_view text, std::string_view& out)
 {
     auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; };
     while (!text.empty() && space(text.front())) text.remove_prefix(1);
     while (!text.empty() && space(text.back())) text.remove_suffix(1);
-    bool negative = false;
-    if (!text.empty() && (text[0] == '-' || text[0] == '+'))
-    {
-        negative = text[0] == '-';
-        text.remove_prefix(1);
-    }
-    bool hex = text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
+    std::string_view body = text;   // one sign at most: "+-5" is no number
+    if (!text.empty() && text[0] == '+') text.remove_prefix(1), body = text;
+    else if (!text.empty() && text[0] == '-') body.remove_prefix(1);
+    out = text;
+    bool hex = body.size() >= 2 && body[0] == '0' && (body[1] == 'x' || body[1] == 'X');
     size_t from = hex ? 2 : 0;
-    if (from >= text.size()) return false;
-    for (size_t k = from; k < text.size(); k++)
+    if (from >= body.size()) return false;
+    for (size_t k = from; k < body.size(); k++)
     {
-        char c = text[k];
+        char c = body[k];
         bool ok = hex ? (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') : c >= '0' && c <= '9';
         if (!ok) return false;
     }
-    out.assign(negative ? "-" : "");
-    out.append(text);
     return true;
 }
 
 FullInt FullInt::Parse(std::string_view text)
 {
-    std::string normalized;
+    std::string_view normalized;
     if (!NormalizeNumber(text, normalized)) throw std::invalid_argument("FullInt: not an integer");
     return FullIntEngine::ToFullInt(normalized);
 }
 
 bool FullInt::TryParse(std::string_view text, FullInt& result)
 {
-    std::string normalized;
+    std::string_view normalized;
     if (NormalizeNumber(text, normalized))
     {
         try

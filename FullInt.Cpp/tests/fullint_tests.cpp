@@ -1306,7 +1306,7 @@ void ApiChecks()
 
     // Parse / TryParse
     CHECK(FullInt::Parse("  +42 ") == FullInt(42) && FullInt::Parse("-0xff") == FullInt(-255), "Parse forms");
-    for (const char* bad : { "", " ", "-", "+", "12a", "1 2", "0x", "0xG", "--1", "1.5", "1e5", "x1f" })
+    for (const char* bad : { "", " ", "-", "+", "12a", "1 2", "0x", "0xG", "--1", "+-1", "-+1", "++1", "- 1", "1.5", "1e5", "x1f" })
     {
         FullInt r(7);
         CHECK(!FullInt::TryParse(bad, r) && r.IsZero(), std::string("TryParse rejects '") + bad + "'");

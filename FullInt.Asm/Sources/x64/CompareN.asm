@@ -21,7 +21,11 @@ CODE_SECTION
 ; =============================================================================
 
 ENTRY Fullint64CmpNWIN
-	WIN64_ARGS
+%ifndef FULLINT_WIN64             ; System V: the registers only - no stack, no frame (WIN64_ARGS's
+	mov r8, rdx                   ; frame cost a 1-word compare ~1 ns on Linux)
+	mov rcx, rdi
+	mov rdx, rsi
+%endif
 fi_cmpn_body:                     ; rcx A, rdx B, r8 n (Win64 registers): CmpObj comes in here
 	cmp r8, 3
 	jb .words
@@ -39,7 +43,7 @@ fi_cmpn_body:                     ; rcx A, rdx B, r8 n (Win64 registers): CmpObj
 	cmp eax, 0FFFFh
 	jne .find
 	xor eax, eax
-	WRET
+	ret
 .four:
 	cmp r8, 8
 	ja .eights
@@ -64,7 +68,7 @@ fi_cmpn_body:                     ; rcx A, rdx B, r8 n (Win64 registers): CmpObj
 	cmp eax, 0FFFFh
 	jne .find
 	xor eax, eax
-	WRET
+	ret
 
 	align 16
 .eights:                          ; while more than 8 words are left: eight a pass
@@ -110,11 +114,11 @@ fi_cmpn_body:                     ; rcx A, rdx B, r8 n (Win64 registers): CmpObj
 	cmp r9, r8
 	jne .word
 	xor eax, eax
-	WRET
+	ret
 .decide:                          ; CF = A < B
 	sbb eax, eax
 	or eax, 1
-	WRET
+	ret
 
 ;
 ;    int Fullint64CmpObjWIN(const FullInt* a, const FullInt* b)   -> -1, 0, 1  (a vs b, signed)
@@ -124,7 +128,10 @@ fi_cmpn_body:                     ; rcx A, rdx B, r8 n (Win64 registers): CmpObj
 ;      nothing around it in the caller (the inline compare's frame and branches cost 4 words
 ;      1.3x GMP).
 ENTRY Fullint64CmpObjWIN
-	WIN64_ARGS
+%ifndef FULLINT_WIN64             ; System V: as above
+	mov rcx, rdi
+	mov rdx, rsi
+%endif
 	movzx eax, byte [rcx + 4Ch]   ; a's sign
 	movzx r8d, byte [rdx + 4Ch]
 	cmp eax, r8d
@@ -163,7 +170,7 @@ ENTRY Fullint64CmpObjWIN
 	jne .oFind
 .oEqual:
 	xor eax, eax
-	WRET
+	ret
 .oLonger:                         ; 5+: the unsigned compare above (a jump, its return is this one's);
 	test r9d, r9d                 ; both negative: |b| against |a| is the signed answer
 	jz fi_cmpn_body
@@ -183,11 +190,11 @@ ENTRY Fullint64CmpObjWIN
 	neg r9d
 	xor eax, r9d
 	sub eax, r9d
-	WRET
+	ret
 .signs:                           ; different signs: the negative one is smaller
 	neg eax
 	lea eax, [rax*2 + 1]          ; a negative: -1, else 1
-	WRET
+	ret
 .lengths:                         ; CF = la < lb; the longer is larger in magnitude
 	sbb r8d, r8d
 	or r8d, 1
@@ -195,8 +202,11 @@ ENTRY Fullint64CmpObjWIN
 	xor r8d, eax
 	sub r8d, eax
 	mov eax, r8d
-	WRET
+	ret
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here
 	align 64, int3
+%ifndef FULLINT_WIN64
+	times 64 int3                 ; System V: the frame-free entries shortened the file by 64 bytes -
+%endif                            ; the old size (2C0h), so the kernels after it stay in place

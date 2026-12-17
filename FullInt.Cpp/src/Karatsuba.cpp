@@ -112,6 +112,22 @@ void SqrDirect(const uint64_t* a, uint64_t* r, size_t n, uint64_t* s, size_t kar
 // directly, as KaraDirect on AArch64 - no recursive Mul with its dispatch; with BMI2 + ADX the
 // middle in one pass (ToomLsh.asm's KaraMid), else the AddN passes of Mul. s: 8m words.
 using MultKernel = void (*)(const uint64_t*, const uint64_t*, uint64_t*, int, int, int);
+
+// d = |hi - lo| (m words), the sign of hi - lo; hi h words, lo m words (big-endian), h = m or
+// m - 1. An odd n's halves (h = m - 1) went to the general Fullint64SubWIN: here lo's extra top
+// word apart and the rest on the equal-length path (a level 20-110 core cycles less at 32-87 words)
+FULLINT_FORCEINLINE int KaraDiff(const uint64_t* hi, const uint64_t* lo, uint64_t* d, size_t m, size_t h)
+{
+    if (h == m) return FullIntCore::Sub(CSpan(hi, h), CSpan(lo, m), Span(d, m));
+    if (lo[0] != 0)   // lo > hi: lo - hi
+    {
+        d[0] = lo[0] - Fullint64SubNWIN(lo + 1, hi, d + 1, (int64_t)h);
+        return -1;
+    }
+    d[0] = 0;
+    return FullIntCore::Sub(CSpan(hi, h), CSpan(lo + 1, h), Span(d + 1, h));
+}
+
 void KaraDirectX(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, uint64_t* s, size_t kara, MultKernel mult, bool fused)
 {
     if (n < kara)
@@ -123,8 +139,8 @@ void KaraDirectX(const uint64_t* a, const uint64_t* b, uint64_t* r, size_t n, ui
     uint64_t *da = s, *db = s + m, *zm = s + 2 * m, *rest = s + 4 * m;
     KaraDirectX(a + h, b + h, r + len - 2 * m, m, rest, kara, mult, fused);   // z0
     KaraDirectX(a, b, r, h, rest, kara, mult, fused);                         // z2
-    int sa = FullIntCore::Sub(CSpan(a, h), CSpan(a + h, m), Span(da, m));
-    int sb = FullIntCore::Sub(CSpan(b, h), CSpan(b + h, m), Span(db, m));
+    int sa = KaraDiff(a, a + h, da, m, h);
+    int sb = KaraDiff(b, b + h, db, m, h);
     uint64_t* p = r + len;
     if (fused)
     {

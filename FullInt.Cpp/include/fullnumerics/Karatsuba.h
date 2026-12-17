@@ -274,8 +274,10 @@ struct Karatsuba
     static constexpr SnapshotField<&SettingsSnapshot::Toom3> Toom3Threshold{};
 
     // From this many words in the shorter operand (operands not too unbalanced): Toom-4
-    // (C#: Toom4Threshold, the same value).
-    static constexpr int DefaultToom4Threshold([[maybe_unused]] CpuKind k) noexcept { return 512; }
+    // (C#: Toom4Threshold, 512). With BMI2 + ADX (Toom-3 from 192, 2026-12-17) from 320: core
+    // cycles on Zen 3, of the time from 512 - 320 words 0.985, 352 0.95, 384 0.97, 416-448 0.98-0.99,
+    // 480 1.01; from 256 equal at 256-288 (from 192-224: 192-240 1.05).
+    static constexpr int DefaultToom4Threshold(CpuKind k) noexcept { return k.Adx ? 320 : 512; }
     static constexpr SnapshotField<&SettingsSnapshot::Toom4> Toom4Threshold{};
 
     // From this many words in the shorter operand (operands not too unbalanced): Toom-6 (Toom6.cpp).
