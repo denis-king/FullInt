@@ -23,6 +23,32 @@ CODE_SECTION
 ;  loop entered in its middle (12-1024 words 3-8% faster than one register pair in turn).
 ; =============================================================================
 
+; System V: the Win64 registers from System V's, no stack, no frame (WIN64_ARGS's frame cost a
+; few-word add into a result about 1 ns on Linux); the header pointer in rdi there (volatile, free
+; in the loops), in the home area on Windows
+%macro ARGS4 0
+	%ifndef FULLINT_WIN64
+	mov r8, rdx
+	mov r9, rcx
+	mov rcx, rdi
+	mov rdx, rsi
+	%endif
+%endmacro
+%macro HDR_KEEP 1
+	%ifdef FULLINT_WIN64
+	mov [rsp + 8], %1
+	%else
+	mov rdi, %1
+	%endif
+%endmacro
+%macro HDR_GET 0                ; rcx = the header
+	%ifdef FULLINT_WIN64
+	mov rcx, [rsp + 8]
+	%else
+	mov rcx, rdi
+	%endif
+%endmacro
+
 %macro ADDSUBN 2                ; %1 adc / sbb, %2 the exit (CF the carry, r8 the top word written)
 	lea r10, [rcx + r9*8]       ; past A's lowest word
 	lea r11, [rdx + r9*8]
@@ -86,27 +112,27 @@ CODE_SECTION
 %macro EXIT_CARRY 0             ; returns the carry
 	setc al
 	movzx eax, al
-	WRET
+	ret
 %endmacro
 
 %macro EXIT_HDR_ADD 0           ; the header (in the home area) and the carry word above the sum
 	setc al
 	movzx eax, al
-	mov rcx, [rsp + 8]
+	HDR_GET
 	mov [r8 - 8], rax           ; R[0] = the carry
 	add [rcx + 4], eax          ; size = n + carry
 	xor eax, 1
 	mov [rcx], eax              ; off = 1 - carry
-	WRET
+	ret
 %endmacro
 
 	align 32
 ENTRY Fullint64AddNWIN
-	WIN64_ARGS
+	ARGS4
 	ADDSUBN adc, EXIT_CARRY
 	align 32
 ENTRY Fullint64SubNWIN
-	WIN64_ARGS
+	ARGS4
 fi_subn_body:                   ; (SubCmpNHdr's fast path continues here)
 	ADDSUBN sbb, EXIT_CARRY
 
@@ -126,8 +152,8 @@ fi_subn_body:                   ; (SubCmpNHdr's fast path continues here)
 ; =============================================================================
 	align 32
 ENTRY Fullint64AddNHdrWIN
-	WIN64_ARGS
-	mov [rsp + 8], r9           ; the header
+	ARGS4
+	HDR_KEEP r9                 ; the header
 	mov r9d, [r9 + 4]           ; n
 	add r8, 8                   ; the sum from R[1]
 	ADDSUBN adc, EXIT_HDR_ADD
@@ -223,34 +249,34 @@ ENTRY Fullint64AddNHdrWIN
 
 %macro EXIT_EQ_OFF 0
 	mov rax, r9                 ; off = n
-	WRET
+	ret
 %endmacro
 %macro EXIT_OFF 0
 	mov rax, rdx
-	WRET
+	ret
 %endmacro
 %macro EXIT_EQ_HDR 0            ; zero: R[0] = 0, off 0, size 1, neg false
-	mov rcx, [rsp + 8]
+	HDR_GET
 	mov qword [r8], 0
 	mov dword [rcx], 0
 	mov dword [rcx + 4], 1
 	mov byte [rcx + 8], 0
-	WRET
+	ret
 %endmacro
 %macro EXIT_HDR_SUB 0
-	mov rcx, [rsp + 8]
+	HDR_GET
 	mov [rcx], edx              ; off
 	mov eax, [rcx + 4]
 	sub eax, edx
 	mov [rcx + 4], eax          ; size = n - off
 	shr rdx, 63
 	xor [rcx + 8], dl           ; neg ^= swap
-	WRET
+	ret
 %endmacro
 
 	align 32
 ENTRY Fullint64SubCmpNWIN
-	WIN64_ARGS
+	ARGS4
 	SUBCMPN EXIT_EQ_OFF, EXIT_OFF
 ; SubCmpNHdr: the length is known before the subtraction unless the first differing words differ
 ; by one (only then can the difference's top word vanish). So the common case writes the header
@@ -260,7 +286,7 @@ ENTRY Fullint64SubCmpNWIN
 ;  header, rax the top words' difference.
 	align 32
 ENTRY Fullint64SubCmpNHdrWIN
-	WIN64_ARGS
+	ARGS4
 	mov r11, r9                 ; the header
 	mov r9d, [r9 + 4]           ; n
 	xor r10d, r10d              ; i
@@ -275,7 +301,7 @@ ENTRY Fullint64SubCmpNHdrWIN
 	mov dword [r11], 0
 	mov dword [r11 + 4], 1
 	mov byte [r11 + 8], 0
-	WRET
+	ret
 .diff:
 	jc .swapped
 	cmp rax, 1                  ; A[i] - B[i] = 1: the top word may vanish
@@ -301,10 +327,14 @@ ENTRY Fullint64SubCmpNHdrWIN
 .full:
 	mov r9, r11
 fi_subcmpn_hdr_full:
-	mov [rsp + 8], r9           ; the header (the rare case only)
+	HDR_KEEP r9                 ; the header (the rare case only)
 	mov r9d, [r9 + 4]           ; n
 	SUBCMPN EXIT_EQ_HDR, EXIT_HDR_SUB
 
 ; the file's code a multiple of 64 bytes: the kernels linked after it keep their alignment whatever
 ; changes here (a 200-byte change once cost addto 8 words 6.3 -> 9.5 ns through the layout alone)
 	align 64, int3
+%ifndef FULLINT_WIN64
+	times 256 int3                ; System V: the frame-free entries shortened the file by 256 bytes -
+                              ; padded back, so the kernels after it stay in place
+%endif

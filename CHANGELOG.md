@@ -19,6 +19,13 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ### Added and changed
 
+- **Changed - Linux and macOS x64, the add, subtract and shift kernels without a stack frame:** the equal-length
+  add / subtract (and their into-a-result forms) and the AVX2 shifts (into a new number and into a result) take
+  their System V arguments in registers and return by `ret` - they built a 64-byte Win64 frame on every call.
+  Against GMP built for the CPU (Linux, Docker, median of 4 interleaved runs): add into a result 4-32 words
+  1.06-1.09 -> 0.99-1.07, subtract into a result 4-16 words 0.96-1.00 -> 0.89-0.92, a shift into a result at 16
+  words 6.4 -> 5.4 ns (left) and 5.6 -> 4.9 ns (right), `a << 13` / `a >> 13` 2-64 words 2-9% faster. Windows
+  unchanged (the same bytes); the files keep their size on ELF, so the kernels after them stay in place.
 - **Changed - C++ Parse, compare and the middle products on x64:** Parse checks the text in place
   (it copied it into a `std::string` first: past the short-string buffer at 20 digits, a heap
   allocation a call) - against GMP built for the CPU (Linux) 1 word 1.19 -> 0.72, 2 words 1.05 -> 0.77,

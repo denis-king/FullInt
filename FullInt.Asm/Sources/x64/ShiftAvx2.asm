@@ -124,11 +124,24 @@ CODE_SECTION
 %%done:
 %endmacro
 
-ENTRY Fullint64ShrWIN_avx2
-	WIN64_ARGS
+; System V: the Win64 registers from System V's and the shift (the fifth argument, r8 there) in
+; eax - no stack, no frame (WIN64_ARGS's frame cost a short shift about 1 ns on Linux)
+%macro SHIFT_ARGS 0
+%ifdef FULLINT_WIN64
 	movsxd r8, r8d              ; lenA
 	movsxd r9, r9d              ; lenR
 	mov eax, [rsp+28h]          ; shift
+%else
+	mov eax, r8d                ; shift
+	movsxd r8, edx              ; lenA
+	movsxd r9, ecx              ; lenR
+	mov rcx, rdi
+	mov rdx, rsi
+%endif
+%endmacro
+
+ENTRY Fullint64ShrWIN_avx2
+	SHIFT_ARGS
 	mov r10, rax
 	shr r10, 6                  ; ws
 	and eax, 63                 ; s
@@ -154,13 +167,13 @@ ENTRY Fullint64ShrWIN_avx2
 	vpxor ymm3, ymm3, ymm3
 	ZERO_UP r11, r10            ; lead zeros, after every read of A
 	vzeroupper
-	WRET
+	ret
 
 .allZero:                       ; lenA <= ws: everything shifted out
 	vpxor ymm3, ymm3, ymm3
 	ZERO_UP rdx, r9
 	vzeroupper
-	WRET
+	ret
 
 ; The file's part of the kernels' block keeps the size it had before these passes (Windows 240h,
 ; ELF 280h), so the kernels linked after this file stay where they were; Shl goes after the
@@ -177,10 +190,7 @@ ENTRY Fullint64ShrWIN_avx2
 ;------------------------------------------------------------------------------
 CODE_SECTION_TAIL
 ENTRY Fullint64ShlWIN_avx2
-	WIN64_ARGS
-	movsxd r8, r8d              ; lenA
-	movsxd r9, r9d              ; lenR
-	mov eax, [rsp+28h]          ; shift
+	SHIFT_ARGS
 	mov r10, rax
 	shr r10, 6                  ; ws
 	and eax, 63                 ; s
@@ -213,7 +223,7 @@ ENTRY Fullint64ShlWIN_avx2
 .shlTop:
 	mov [r9], r8
 	vzeroupper
-	WRET
+	ret
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here

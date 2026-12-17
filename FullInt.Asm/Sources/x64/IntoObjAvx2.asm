@@ -114,8 +114,18 @@ CODE_SECTION_TAIL               ; a file added later: after the kernels' block (
 %endif
 %endif
 
+; System V: the Win64 registers from System V's - no stack, no frame (WIN64_ARGS's frame cost a
+; short shift into a result about 1 ns on Linux)
+%macro OBJ_ARGS 0
+%ifndef FULLINT_WIN64
+	mov r8, rdx
+	mov rcx, rdi
+	mov rdx, rsi
+%endif
+%endmacro
+
 ENTRY Fullint64ShlObjWIN_avx2
-	WIN64_ARGS
+	OBJ_ARGS
 	cmp rcx, rdx                  ; (rcx r, rdx a, r8 shift kept until every check has passed)
 	je .shlNo
 	test r8d, r8d
@@ -181,7 +191,7 @@ ENTRY Fullint64ShlObjWIN_avx2
 	sub [r11 + OBJ_SIZE], eax
 	xor eax, eax
 	vzeroupper
-	WRET
+	ret
 .shlNo:                           ; not this case: the arguments untouched
 %ifdef FULLINT_CPP
 %ifdef FULLINT_WIN64
@@ -189,11 +199,11 @@ ENTRY Fullint64ShlObjWIN_avx2
 %endif
 %endif
 	mov eax, 1
-	WRET
+	ret
 
 	align 64
 ENTRY Fullint64ShrObjWIN_avx2
-	WIN64_ARGS
+	OBJ_ARGS
 	cmp rcx, rdx                  ; (rcx r, rdx a, r8 shift kept until every check has passed)
 	je .shrNo
 	lea eax, [r8 - 1]
@@ -234,14 +244,14 @@ ENTRY Fullint64ShrObjWIN_avx2
 	mov byte [r11 + OBJ_NEG], 0
 	xor eax, eax
 	vzeroupper
-	WRET
+	ret
 .shrOne:                          ; one word: it stays, zero or not
 	mov [r9], r8
 	mov dword [r11 + OBJ_OFF], 0
 	mov dword [r11 + OBJ_SIZE], 1
 	mov byte [r11 + OBJ_NEG], 0
 	xor eax, eax
-	WRET
+	ret
 .shrNo:                           ; not this case: the arguments untouched
 %ifdef FULLINT_CPP
 %ifdef FULLINT_WIN64
@@ -249,8 +259,12 @@ ENTRY Fullint64ShrObjWIN_avx2
 %endif
 %endif
 	mov eax, 1
-	WRET
+	ret
 
 ; the file ends on a 64-byte boundary (the section align=64): the code linked after it keeps
 ; its alignment whatever changes here
 	align 64, int3
+%ifndef FULLINT_WIN64
+	times 128 int3                ; System V: the frame-free entries shortened the file by 128 bytes -
+                              ; padded back, so the kernels after it stay in place
+%endif
