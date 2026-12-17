@@ -50,6 +50,7 @@ namespace FullNumerics
             if (Environment.GetEnvironmentVariable("FULLINT_CPU") == "baseline") return 0;
             try { return Fullint64CpuFeatures() | 8; }
             catch (EntryPointNotFoundException) { return 0; }   // an older native DLL
+            catch (DllNotFoundException) { return 0; }   // no native library: the managed core
         }
 
         // mulx / adcx / adox (MultAdx.asm): BMI2 + ADX

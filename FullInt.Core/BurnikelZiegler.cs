@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
 
 namespace FullNumerics
 {
@@ -43,9 +44,14 @@ namespace FullNumerics
         private static bool AdxDivision()
         {
             if (RuntimeInformation.ProcessArchitecture != Architecture.X64) return false;
-            try { return (FullIntCoreNative64.CpuFeatures & 11) == 11; }
+            try { return NativeFeatures() == 11; }
             catch (Exception) { return false; }   // no native library: the managed core
         }
+
+        // apart: Mono (iOS, Android) runs FullIntCoreNative64's type initializer when it compiles a
+        // method that names the class - before the try above, out of its reach
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int NativeFeatures() => FullIntCoreNative64.CpuFeatures & 11;
 
         /// <summary>
         /// The core.Div contract: a and b without leading zero words, a.Length &gt;= b.Length;
