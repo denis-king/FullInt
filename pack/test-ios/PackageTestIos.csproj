@@ -12,7 +12,7 @@
     <ApplicationTitle>FullInt package test</ApplicationTitle>
     <ApplicationVersion>1</ApplicationVersion>
     <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
-    <FullIntVersion Condition="'$(FullIntVersion)' == ''">1.0.0-preview.1</FullIntVersion>
+    <FullIntVersion Condition="'$(FullIntVersion)' == ''">1.0.0-preview.2</FullIntVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="FullInt" Version="$(FullIntVersion)" />

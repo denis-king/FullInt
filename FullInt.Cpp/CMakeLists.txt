@@ -9,6 +9,10 @@ cmake_minimum_required(VERSION 3.21)
 #   or add_subdirectory(<repo>/FullInt.Cpp) / FetchContent (SOURCE_SUBDIR FullInt.Cpp)
 #   and in every case                              target_link_libraries(app PRIVATE FullInt::FullInt)
 project(FullInt VERSION 1.0.0 LANGUAGES CXX)
+# the pre-release part of this version ("" for a release): PROJECT_VERSION and it make the version
+# of CHANGELOG.md's "## <version>", the NuGet package's (FullInt.Core.csproj) and the one a tuning
+# profile records - the publish workflow checks that the three agree
+set(FULLINT_VERSION_SUFFIX "-preview.2")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -132,7 +136,7 @@ add_library(fullint STATIC
     src/TuningRun.cpp)
 target_link_libraries(fullint PUBLIC FullInt::kernels)
 # the version a profile's section records (Tuning::LibraryVersion: another version's is tuned again)
-set_source_files_properties(src/Tuning.cpp PROPERTIES COMPILE_DEFINITIONS "FULLINT_VERSION_STRING=\"${PROJECT_VERSION}\"")
+set_source_files_properties(src/Tuning.cpp PROPERTIES COMPILE_DEFINITIONS "FULLINT_VERSION_STRING=\"${PROJECT_VERSION}${FULLINT_VERSION_SUFFIX}\"")
 target_compile_features(fullint PUBLIC cxx_std_20)   # the headers need C++20 (span, concepts, <=>)
 add_library(FullInt::fullint ALIAS fullint)
 add_library(FullInt::FullInt ALIAS fullint)          # the name users link (as find_package gives it)

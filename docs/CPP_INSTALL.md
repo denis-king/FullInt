@@ -42,7 +42,7 @@ files, the license) and was checked before upload: a consumer built against it i
 configurations and run. Unpack it anywhere and point `CMAKE_PREFIX_PATH` at the folder:
 
 ```sh
-cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/FullInt-cpp-1.0.0-preview.1-linux-x64
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/FullInt-cpp-1.0.0-preview.2-linux-x64
 ```
 
 ```cmake
@@ -142,7 +142,7 @@ add_subdirectory(third_party/FullInt/FullInt.Cpp)
 include(FetchContent)
 FetchContent_Declare(FullInt
     GIT_REPOSITORY https://github.com/denis-king/FullInt
-    GIT_TAG        v1.0.0-preview.1  # a release tag (master: the newest)
+    GIT_TAG        v1.0.0-preview.2  # a release tag (master: the newest)
     GIT_SHALLOW    TRUE
     SOURCE_SUBDIR  FullInt.Cpp)
 FetchContent_MakeAvailable(FullInt)

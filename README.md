@@ -4,15 +4,15 @@
 
 Fast arbitrary-precision integers for .NET and C++. In .NET, `FullInt` is an alternative to `System.Numerics.BigInteger` with the same API and a faster engine: 64-bit limbs, hand-written assembly kernels for x64, x86, ARM64 and ARMv7, and sub-quadratic algorithms. In C++, `fullnumerics::FullInt` runs on the same kernels.
 
-> **Status: preview before 1.0.** The first preview, `1.0.0-preview.1`, is out: the [NuGet package](https://www.nuget.org/packages/FullInt) and the C++ library ([release archives](https://github.com/denis-king/FullInt/releases), a vcpkg registry). The API is settled and tested against `BigInteger` and GMP; previews may still change it. For C++ start at [FullInt.Cpp](FullInt.Cpp/README.md).
+> **Status: preview before 1.0.** The current preview is `1.0.0-preview.2` ([what changed since the first](docs/benchmarks/2026-12-18-preview2.md)): the [NuGet package](https://www.nuget.org/packages/FullInt) and the C++ library ([release archives](https://github.com/denis-king/FullInt/releases), a vcpkg registry). The API is settled and tested against `BigInteger` and GMP; previews may still change it. For C++ start at [FullInt.Cpp](FullInt.Cpp/README.md).
 
 ## Why not BigInteger
 
 `BigInteger` is fine for small numbers and slow for big ones:
 - it uses 32-bit words and plain C#;
-- its multiplication and decimal conversion slow down much faster than the numbers grow: at 4096 words on .NET 10, a product takes 5.8 ms against FullInt's 0.3 ms, and `ToString` 65 ms against 2.3 ms.
+- its multiplication and decimal conversion slow down much faster than the numbers grow: at 4096 words on .NET 10, a product takes 6.1 ms against FullInt's 0.32 ms, and `ToString` 63 ms against 1.7 ms.
 
-.NET 10 made its division much faster than .NET 8's, but FullInt is still 11–23× faster on large numbers.
+.NET 10 made its division much faster than .NET 8's, but FullInt is still 8–27× faster on large numbers (1024–16384 words).
 
 FullInt keeps the API and replaces the engine:
 
@@ -24,26 +24,26 @@ FullInt keeps the API and replaces the engine:
 | Decimal text | divide and conquer, both ways |
 | Loops without allocation | `FullInt.Add(result, a, b)` and its siblings |
 
-How many times faster than `BigInteger` on .NET 10 (Windows x64, Ryzen 7 7730U; a word is 64 bits; above 1 means FullInt is faster):
+How many times faster than `BigInteger` on .NET 10 (Windows x64, Ryzen 7 7730U, `1.0.0-preview.2`; a word is 64 bits; above 1 means FullInt is faster):
 
 | Operation | 1 word | 4 | 16 | 64 | 256 | 1024 | 4096 | 16384 |
 |---|---|---|---|---|---|---|---|---|
-| `a * b` | 1.8 | 2.7 | 4.4 | 5.0 | 4.8 | 8.5 | 18 | 35 |
-| `c / b` | 1.9 | 1.6 | 4.6 | 6.8 | 5.2 | 6.9 | 11 | 23 |
-| `ToString()` | 2.4 | 1.1 | 1.5 | 2.9 | 7.1 | 14 | 28 | 97 |
-| `Parse` | 1.7 | 2.1 | 2.6 | 2.8 | 3.9 | 4.7 | 6.9 | 10 |
-| `a + b` | 1.5 | 1.4 | 2.3 | 2.4 | 3.7 | 3.4 | 2.7 | 2.6 |
+| `a * b` | 1.8 | 2.9 | 4.6 | 5.0 | 5.1 | 9.6 | 19 | 37 |
+| `c / b` | 2.0 | 1.9 | 6.3 | 10 | 7.0 | 7.7 | 14 | 27 |
+| `ToString()` | 2.0 | 1.0 | 1.5 | 3.2 | 8.3 | 17 | 37 | 99 |
+| `Parse` | 1.9 | 2.6 | 3.2 | 3.5 | 4.7 | 5.6 | 7.3 | 11 |
+| `a + b` | 1.4 | 1.5 | 2.1 | 3.3 | 3.6 | 3.2 | 4.1 | 2.7 |
 
-FullInt is at least as fast in every measured cell, from a single word up. The gain grows with the size, because the algorithms differ in complexity. Against .NET 8's `BigInteger` the division gains are far larger (219× at 4096 words), because .NET 10 sped its division up. On ARM64 (Neoverse-N1, .NET 10) the gains are smaller: multiplication 1.2–25×, division 1.1–15×, `ToString` up to 53×; a few operations on 2–4 words are on par (0.96–1.0). On 32-bit ARM (ARMv7) multiplication is 3–20× and division 3–11× faster than `BigInteger` from 8 words, but operations on 1–8 words that allocate their result are slower (0.34–0.8), because the runtime allocates 64-bit arrays slowly there. The full tables, the other operations and the raw times: [docs/benchmarks/2026-11-26-net-vs-biginteger.md](docs/benchmarks/2026-11-26-net-vs-biginteger.md) (.NET 8 and .NET 10) and [docs/benchmarks/2026-11-27-all-platforms.md](docs/benchmarks/2026-11-27-all-platforms.md) (every platform, C++ and .NET).
+FullInt is faster in every measured cell but `ToString` of 2–4 words, which is level with `BigInteger` (0.9–1.1 between runs). The gain grows with the size, because the algorithms differ in complexity. Against .NET 8's `BigInteger` the division gains are far larger (219× at 4096 words), because .NET 10 sped its division up. On ARM64 (Neoverse-N1, .NET 10) the gains are smaller: multiplication 1.2–25×, division 1.1–15×, `ToString` up to 53×; a few operations on 2–4 words are on par (0.96–1.0). On 32-bit ARM (ARMv7) multiplication is 3–20× and division 3–11× faster than `BigInteger` from 8 words, but operations on 1–8 words that allocate their result are slower (0.34–0.8), because the runtime allocates 64-bit arrays slowly there. The full tables for preview.2 against preview.1: [docs/benchmarks/2026-12-18-preview2.md](docs/benchmarks/2026-12-18-preview2.md); the first preview's, with .NET 8 and the raw times: [docs/benchmarks/2026-11-26-net-vs-biginteger.md](docs/benchmarks/2026-11-26-net-vs-biginteger.md) (.NET 8 and .NET 10) and [docs/benchmarks/2026-11-27-all-platforms.md](docs/benchmarks/2026-11-27-all-platforms.md) (every platform, C++ and .NET).
 
 For values that fit in 64 or 128 bits, `long` and `Int128` beat both.
 
-The C++ library on the same kernels is compared with GMP 6.3, and the result depends on how GMP was built (x64, Ryzen 7 7730U, December 2026):
-- **a generic build** (vcpkg's, compiled by MSVC; Ubuntu's `libgmp`): FullInt is at or ahead of it almost everywhere, on x64 and x86;
-- **a fat build** (MSYS2's: Zen 3 kernels picked at run time): at or ahead in every operation at every size we measure (1–1024 words), division included (`a / b` 0.79–0.98× from 8 words, into an existing result 0.84–0.99× from 4); `Parse` of one word is level (1.02–1.08×);
-- **GMP built for this CPU** (its Zen 3 assembly and thresholds, GCC): behind in division at 256–1024 words (1.04–1.19×; ahead at 8–128), `a % b` into an existing result at 4 words (1.16–1.19×), shifts at 8–16 words (up to 1.1×) and products at 64–256 words (up to 1.14×); ahead on 1–2 words, in bitwise operations and comparison, and from 4096 words.
+The C++ library on the same kernels is compared with GMP 6.3, and the result depends on how GMP was built (`1.0.0-preview.2`, 1–16384 words, December 2026):
+- **a generic build** (vcpkg's, compiled by MSVC; Ubuntu's `libgmp`): at or ahead of it in all but a few cells (Windows x64: 15 of 228, Linux x64: 9), none by more than 8% (add / subtract into an existing result, `a % b` into one at 4 words);
+- **a fat build** (MSYS2's: Zen 3 kernels picked at run time): at or ahead in every operation at every size but add / subtract into an existing result at 4096 words (1.02–1.06×);
+- **GMP built for this CPU** (its Zen 3 assembly and thresholds, GCC): at or ahead in most cells up to 128 words and from 4096; behind in products at 256 words (1.08–1.09×), `a % b` at 256 (1.06×), division at 1024 (1.11–1.14×) and `a % b` into a result at 4 words (1.11×).
 
-On ARM64 (Neoverse-N1, Cortex-X1, against Ubuntu's GMP) it is within a few percent of GMP in most cells (short division up to 1.15×), and on ARMv7 ahead in most operations. The November tables (against vcpkg's and Ubuntu's GMP): [docs/benchmarks/2026-11-27-all-platforms.md](docs/benchmarks/2026-11-27-all-platforms.md); the way there: [docs/HISTORY.md](docs/HISTORY.md).
+On ARM64 (Neoverse-N1, against Ubuntu's GMP) it is at or ahead in most cells, ahead from 1024 words in products, division and `ToString`; behind in the into-a-result shifts, AND and subtraction at 4–64 words (up to 1.18×), products at 128–256 words (1.04–1.07×) and division at 8–256 (1.02–1.07×). On ARMv7 it was ahead in most operations in November. Every table, preview.1 against preview.2: [docs/benchmarks/2026-12-18-preview2.md](docs/benchmarks/2026-12-18-preview2.md); the November tables (every platform): [docs/benchmarks/2026-11-27-all-platforms.md](docs/benchmarks/2026-11-27-all-platforms.md); the way there: [docs/HISTORY.md](docs/HISTORY.md).
 
 ## Quick start
 
@@ -98,7 +98,7 @@ Every CI run packs the package from all five native libraries and installs it on
 - a ready-built archive from a [GitHub Release](https://github.com/denis-king/FullInt/releases) (Windows x64 / x86, Linux x64 / ARM64 / ARMv7, macOS Apple Silicon) and `find_package(FullInt)`;
 - `cmake --install` and then `find_package(FullInt)`;
 - `add_subdirectory`;
-- `FetchContent` from this repository at a release tag (`v1.0.0-preview.1`).
+- `FetchContent` from this repository at a release tag (`v1.0.0-preview.2`).
 
 In every case the project links `FullInt::FullInt`.
 
@@ -180,10 +180,10 @@ docs/                documentation
 
 ## Roadmap
 
-- **Done:** `1.0.0-preview.1` on NuGet, the C++ release archives, a vcpkg registry in this repository.
+- **Done:** `1.0.0-preview.1` on NuGet, the C++ release archives, a vcpkg registry in this repository; `1.0.0-preview.2`: per-CPU tuning of the thresholds and kernel versions (in the background too), and the speed work of December (division, `Parse`, `ToString`, products; [docs/benchmarks/2026-12-18-preview2.md](docs/benchmarks/2026-12-18-preview2.md)).
 - **Next previews:**
   - `ModPow`, `GreatestCommonDivisor`, `Sqrt`;
-  - per-CPU self-tuning of the thresholds and kernels;
+  - kernels in several loop shapes per hot path, the tuner choosing among them on each CPU (what GMP built for one CPU still has over us);
   - closing the ARM64 gaps to GMP;
   - NativeAOT for .NET;
   - .NET native kernels on macOS (Apple Silicon) and Windows ARM64.

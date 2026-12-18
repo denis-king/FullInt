@@ -881,7 +881,7 @@ namespace FullNumerics
         }
 
         /// <summary>
-        /// This library's version, as a profile's section records it (1.0.0-preview.1): the
+        /// This library's version, as a profile's section records it (1.0.0-preview.2): the
         /// first-run tuning (<see cref="TryEnsureProfile"/>, FULLINT_PROFILE=auto / background)
         /// tunes again when the section is another version's - the thresholds move with the
         /// algorithms. An explicit <see cref="TryLoad"/> takes any version.

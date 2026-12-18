@@ -6,7 +6,7 @@
     <TargetFrameworks>net8.0;net48</TargetFrameworks>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
-    <FullIntVersion Condition="'$(FullIntVersion)' == ''">1.0.0-preview.1</FullIntVersion>
+    <FullIntVersion Condition="'$(FullIntVersion)' == ''">1.0.0-preview.2</FullIntVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="FullInt" Version="$(FullIntVersion)" />

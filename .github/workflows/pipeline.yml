@@ -248,11 +248,14 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "the package version: $v"
       - name: The release notes (the version's CHANGELOG.md section, when it has one)
+        # the section up to its "### Added and changed (in detail)" (the summary and the breaking
+        # changes; the details stay in CHANGELOG.md and the GitHub Release - nuget.org shows the
+        # notes on the package's page)
         run: |
           V="${{ steps.version.outputs.version }}"
-          awk -v h="## $V" '$0 == h {f=1; next} /^## /{f=0} f' CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          awk -v h="## $V" '$0 == h {f=1; next} /^## / || /^### Added and changed \(in detail\)/ {f=0} f' CHANGELOG.md | sed -e '/./,$!d' > notes.md
           if [ -s notes.md ]; then
-            printf '\nAll changes: https://github.com/denis-king/FullInt/blob/master/CHANGELOG.md\n' >> notes.md
+            printf '\nAll changes, in detail: https://github.com/denis-king/FullInt/blob/master/CHANGELOG.md\n' >> notes.md
             echo "FULLINT_NOTES=$PWD/notes.md" >> "$GITHUB_ENV"; cat notes.md
           else
             echo "no CHANGELOG section for $V: the project's release notes"
@@ -399,13 +402,14 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl install "$udid" "$APP"
           # the app's console now and then reaches no one on a freshly booted simulator (the app ran,
-          # nothing printed): up to three launches until it prints
+          # nothing printed), or breaks off after the first lines (2026-12-18: the core's line, then
+          # nothing): up to three launches until the run's last line, OK, arrives
           for attempt in 1 2 3; do
             set +e
             xcrun simctl launch --console-pty --terminate-running-process "$udid" com.fullint.packagetest 2>&1 | tee run.log
             set -e
-            grep -q "process Arm64" run.log && break
-            echo "::warning::launch $attempt: no output from the app"
+            grep -qE '(^|\] )OK\s*$' run.log && break
+            echo "::warning::launch $attempt: no OK from the app (its output broken off, or a check failed)"
           done
           if ! grep -q "process Arm64" run.log; then   # the crash report, if there is one
             r=$(ls -t ~/Library/Logs/DiagnosticReports/PackageTestIos* 2>/dev/null | head -1)

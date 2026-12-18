@@ -6,7 +6,49 @@ Release. Within a section: **Breaking changes** first (before 1.0.0 allowed in a
 it only in a new major version, an API first marked `[Obsolete]` in a minor one), then Added,
 Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has none).
 
-## Unreleased
+## 1.0.0-preview.2
+
+The second preview (2026-12-18): faster than preview.1 in most operations on every platform, and
+the library now tunes its thresholds and kernel versions to the CPU it runs on - by hand, on the
+first run, or in the background. Both previews measured side by side on the same machines, every
+table: [docs/benchmarks/2026-12-18-preview2.md](docs/benchmarks/2026-12-18-preview2.md).
+
+### In short
+
+**Speed against preview.1** - how many times as fast (preview.1's time / preview.2's, the geometric
+mean over the sizes):
+
+| | Windows x64, C++ | Linux x64, C++ | ARM64 (Neoverse-N1), C++ | .NET 10, Windows x64 |
+|---|---|---|---|---|
+| `c / b`, 4-256 words | 1.43 | 1.49 | 1.20 | 1.39 |
+| `c / b`, 1024-16384 words | 1.21 | 1.14 | 1.50 | 1.18 |
+| `c % b`, 4-256 / 1024-16384 words | 1.34 / 1.30 | 1.24 / 1.17 | 1.11 / 1.67 | 1.32 / 1.29 |
+| `Parse`, 1-2 / 4-256 / 1024+ words | 2.11 / 1.38 / 1.21 | 1.54 / 1.39 / 1.19 | 1.75 / 1.22 / 1.30 | 1.07 / 1.21 / 1.13 |
+| `ToString()`, 4-256 / 1024+ words | 1.07 / 1.13 | 1.04 / 1.18 | 1.54 / 1.30 | 1.06 / 1.13 |
+| `a * b`, 1024-16384 words | 1.05 | 1.07 | 1.30 | 1.09 |
+| shifts into a result, 4-256 words | 1.36-1.56 | 1.14-1.24 | 1.0 | 1.07 |
+| add, subtract, AND, compare, short products | 1.0 | 1.0 (compare 1.2-1.3) | 1.0 | 1.0 |
+
+**The race with GMP 6.3** (C++, Zen 3 and Neoverse-N1, 1-16384 words; cells slower than GMP out of
+228, preview.1 -> preview.2):
+- GMP as Windows, Linux distributions and vcpkg ship it: vcpkg's (MSVC, generic) 22 -> 15, the fat
+  build (MSYS2) about 41 -> 2, Ubuntu's 50 -> 9; none of preview.2's by more than 8% (add / subtract
+  into a result, remainder into a result at 4 words).
+- GMP built for this CPU (Zen 3): 99 -> 30 (by more than 5%: 73 -> 10) - behind in products at 256
+  words (1.08-1.09), division and remainder at 1024 (1.11-1.14), remainder at 256 (1.06).
+- ARM64 against Ubuntu's GMP: 96 -> 63 (by more than 5%: 74 -> 23) - the into-a-result shifts / AND /
+  subtraction at 4-64 words (up to 1.18), products at 128-256 words (1.04-1.07), division at 8-256
+  (1.02-1.07); ahead from 1024 words in products, division and `ToString`.
+
+**.NET against BigInteger** (.NET 10, Windows x64): 1.3-99x faster in every cell but `ToString` of 2-4 words, division 6-10x
+at 16-128 words (was 4.5-7x), 27x at 16384; `ToString` of 2-4 words is level (0.9-1.1).
+
+**New:** tuning to the CPU (`fullint_tune`, `FullInt.Benchmarks tune`, a profile per CPU, kernel
+versions as settings, the strong core, `EnsureProfile` / `FULLINT_PROFILE=auto` on the first run,
+`TuneInBackground` / `FULLINT_PROFILE=background`; docs/TUNING.md), the library's version in the
+profile. **Breaking (C++ only):** the threshold variables are proxies of the settings snapshot
+(below). **Fixed:** the managed core on Mono (iOS, Android) without the native library, a C++
+`FullInt` before `main`, `fullint_tune` taking hours on x64 / x86, the tuner on fast operations.
 
 ### Breaking changes
 
@@ -17,7 +59,7 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
   (nothing removed or changed in the public API since 1.0.0-preview.1, checked against the published
   package).
 
-### Added and changed
+### Added and changed (in detail)
 
 - **Changed - C++ x64, Newton division from 1408 words (was 2048):** of Burnikel–Ziegler's time at 2N / N (Zen 3,
   core cycles, median of 41 interleaved): a / b 1408 words 0.97, 1536 0.85, 1792 0.84; a % b 1408 0.87, 1536 0.79,
