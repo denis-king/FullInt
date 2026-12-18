@@ -25,7 +25,8 @@ int DecimalPowerWords(int k) { return (int)std::ceil(BitsPerPower0 * (double)(1L
 
 // constinit: ready before any dynamic initializer (a FullInt may be used before main)
 constinit std::mutex powersLock;
-constinit std::vector<std::unique_ptr<FullInt>> powers;   // [k] = P_k; the objects never move
+// the tables: a function's static, made when first reached (before main too) (a vector / string cannot be constinit with GCC 11's library or MSVC's Debug one)
+std::vector<std::unique_ptr<FullInt>>& Powers() { static std::vector<std::unique_ptr<FullInt>> v; return v; }   // [k] = P_k; the objects never move
 
 // P_k = 10^(19·2^k) = 2^(19·2^k)·5^(19·2^k): its low 19·2^k bits are zero, about 30% of its words.
 // The divisions divide by P_k without its zero low words (P'), the dividend's low words go to the
@@ -39,11 +40,12 @@ struct ShiftedPower
     std::unique_ptr<NewtonDivision::Prepared> prepared;
 };
 constinit std::mutex shiftedLock;
-constinit std::vector<std::unique_ptr<ShiftedPower>> shifted;
+std::vector<std::unique_ptr<ShiftedPower>>& Shifted() { static std::vector<std::unique_ptr<ShiftedPower>> v; return v; }
 
 const ShiftedPower& ShiftedDecimalPower(int k, const FullInt& pk, const SettingsSnapshot& cfg)
 {
     std::lock_guard<std::mutex> guard(shiftedLock);
+    auto& shifted = Shifted();
     if ((int)shifted.size() <= k) shifted.resize(k + 1);
     if (!shifted[k])
     {
@@ -121,6 +123,7 @@ size_t FullIntEngine::WriteDecimalFraction(CSpan w, char* text, size_t end)
 const FullInt& FullIntEngine::DecimalPower(int k)
 {
     std::lock_guard<std::mutex> guard(powersLock);
+    auto& powers = Powers();
     while ((int)powers.size() <= k)
     {
         if (powers.empty())

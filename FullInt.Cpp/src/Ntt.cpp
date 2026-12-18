@@ -138,7 +138,8 @@ struct Tables
 // used before main
 constinit std::atomic<const Tables*> current[3];
 constinit std::mutex gate;
-constinit std::vector<std::unique_ptr<Tables>> built;
+// a function's static, made when first reached (a vector / string cannot be constinit with GCC 11's library or MSVC's Debug one)
+std::vector<std::unique_ptr<Tables>>& Built() { static std::vector<std::unique_ptr<Tables>> v; return v; }
 
 const Tables& Get(int k, size_t size)
 {
@@ -150,8 +151,8 @@ const Tables& Get(int k, size_t size)
     {
         size_t s = std::max(size, Block);
         if (t) s = std::max(s, std::min(2 * t->size, size_t(1) << MaxLog));
-        built.push_back(std::make_unique<Tables>(k, s));
-        t = built.back().get();
+        Built().push_back(std::make_unique<Tables>(k, s));
+        t = Built().back().get();
         current[k].store(t, std::memory_order_release);
     }
     return *t;

@@ -409,7 +409,8 @@ bool ApplyFamilyValues()
     return false;
 }
 
-constinit std::string environmentError;
+// a function's static, made when first reached (a vector / string cannot be constinit with GCC 11's library or MSVC's Debug one)
+std::string& EnvErrorText() { static std::string s; return s; }
 constinit bool environmentTuned = false;
 std::shared_future<bool> environmentTuning;
 
@@ -436,7 +437,7 @@ bool ApplyEnvironmentProfile()
         std::string path = v.size() > mode.size() + 1 ? std::string(v.substr(mode.size() + 1)) : Tuning::DefaultProfilePath();
         if (path.empty())
         {
-            environmentError = mode + ": no place for the profile (no LOCALAPPDATA / HOME): give " + mode + ":<path>";
+            EnvErrorText() = mode + ": no place for the profile (no LOCALAPPDATA / HOME): give " + mode + ":<path>";
             return false;
         }
         std::error_code ec;
@@ -448,17 +449,17 @@ bool ApplyEnvironmentProfile()
         {
             // (the failure's line; the progress lines go nowhere)
             options.Log = [path](const std::string& line) {
-                if (line.starts_with("tuning in the background failed") || line.starts_with(path)) environmentError = line;
+                if (line.starts_with("tuning in the background failed") || line.starts_with(path)) EnvErrorText() = line;
             };
             environmentTuning = Tuning::EnsureProfileInBackground(path, options).share();
             return true;
         }
         if (Tuning::EnsureProfile(path, options, &environmentTuned, &error)) return true;
-        environmentError = path + ": " + error;
+        EnvErrorText() = path + ": " + error;
         return false;
     }
     if (Tuning::Load(value, &error)) return true;
-    environmentError = std::string(value) + ": " + error;
+    EnvErrorText() = std::string(value) + ": " + error;
     return false;
 }
 
@@ -907,7 +908,7 @@ bool Tuning::Save(const std::string& path, std::string* error)
 const std::string& Tuning::EnvironmentError()
 {
     (void)environmentApplied;
-    return environmentError;
+    return EnvErrorText();
 }
 
 std::shared_future<bool> Tuning::EnvironmentTuning()
