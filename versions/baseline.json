@@ -1,7 +1,7 @@
 {
   "default": {
     "fullint": {
-      "baseline": "1.0.0-preview.1",
+      "baseline": "1.0.0-preview.2",
       "port-version": 0
     }
   }
