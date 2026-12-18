@@ -1,6 +1,6 @@
 {
   "name": "fullint",
-  "version-semver": "1.0.0-preview.1",
+  "version-semver": "1.0.0-preview.2",
   "description": "Fast arbitrary-precision integers: hand-written assembly kernels (x64, x86, ARM64, ARMv7) and sub-quadratic algorithms (Toom-Cook, NTT, Newton and Burnikel-Ziegler division).",
   "homepage": "https://github.com/denis-king/FullInt",
   "license": "MIT",
