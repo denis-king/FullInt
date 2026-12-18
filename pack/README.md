@@ -13,20 +13,21 @@ Fast arbitrary-precision integers for .NET. `FullInt` follows the API of `System
   - Multiplication: Karatsuba, Toom-Cook and NTT.
   - Division: Newton and Burnikel–Ziegler.
   - Fast decimal conversion both ways.
+- **Tuned to the CPU.** The thresholds and kernel versions can be tuned to the machine the code runs on: by hand, on the first run, or in the background (`FULLINT_PROFILE=auto` / `background`). Details: https://github.com/denis-king/FullInt/blob/master/docs/TUNING.md
 - **In-place API.** `FullInt.Add(result, a, b)` and its siblings do not allocate in loops.
-- **The C++ version** runs on the same kernels, on par with GMP on x64 and x86.
+- **The C++ version** runs on the same kernels, ahead of GMP as Windows, Linux distributions and vcpkg ship it, on x64 and x86.
 
 How many times faster than `BigInteger` on .NET 10 (Windows x64, Ryzen 7 7730U; a word is 64 bits):
 
 | Operation | 1 word | 4 | 16 | 64 | 256 | 1024 | 4096 | 16384 |
 |---|---|---|---|---|---|---|---|---|
-| `a * b` | 1.8 | 2.7 | 4.4 | 5.0 | 4.8 | 8.5 | 18 | 35 |
-| `c / b` | 1.9 | 1.6 | 4.6 | 6.8 | 5.2 | 6.9 | 11 | 23 |
-| `ToString()` | 2.4 | 1.1 | 1.5 | 2.9 | 7.1 | 14 | 28 | 97 |
-| `Parse` | 1.7 | 2.1 | 2.6 | 2.8 | 3.9 | 4.7 | 6.9 | 10 |
-| `a + b` | 1.5 | 1.4 | 2.3 | 2.4 | 3.7 | 3.4 | 2.7 | 2.6 |
+| `a * b` | 1.8 | 2.9 | 4.6 | 5.0 | 5.1 | 9.6 | 19 | 37 |
+| `c / b` | 2.0 | 1.9 | 6.3 | 10 | 7.0 | 7.7 | 14 | 27 |
+| `ToString()` | 2.0 | 1.0 | 1.5 | 3.2 | 8.3 | 17 | 37 | 99 |
+| `Parse` | 1.9 | 2.6 | 3.2 | 3.5 | 4.7 | 5.6 | 7.3 | 11 |
+| `a + b` | 1.4 | 1.5 | 2.1 | 3.3 | 3.6 | 3.2 | 4.1 | 2.7 |
 
-FullInt is at least as fast in every measured cell, from a single word up, and the gain grows with the size. On ARM64 the gains are smaller, and a few operations on 2–4 words are on par. On 32-bit ARM multiplication and division are 3–20× faster from 8 words, but operations on 1–8 words are slower there (the runtime allocates 64-bit arrays slowly on 32-bit ARM). For values that fit in 64 or 128 bits, `long` and `Int128` beat both. Details: https://github.com/denis-king/FullInt/blob/master/docs/benchmarks/2026-11-27-all-platforms.md
+FullInt is faster in every measured cell but `ToString` of 2–4 words, which is level (0.9–1.1 between runs), and the gain grows with the size. On ARM64 the gains are smaller, and a few operations on 2–4 words are on par. On 32-bit ARM multiplication and division are 3–20× faster from 8 words, but operations on 1–8 words are slower there (the runtime allocates 64-bit arrays slowly on 32-bit ARM). For values that fit in 64 or 128 bits, `long` and `Int128` beat both. Details: https://github.com/denis-king/FullInt/blob/master/docs/benchmarks/2026-12-18-preview2.md (this version against preview.1 and GMP) and https://github.com/denis-king/FullInt/blob/master/docs/benchmarks/2026-11-27-all-platforms.md (ARM64 and ARMv7).
 
 Typical uses:
 - cryptography experiments and number theory;
