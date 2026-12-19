@@ -256,7 +256,7 @@ namespace FullNumerics
             return (_value.Length - 1 - top) * 8 + bytes;
         }
 
-        /// <summary>The number of bytes <see cref="ToByteArray"/> returns.</summary>
+        /// <summary>The number of bytes <see cref="ToByteArray(bool, bool)"/> returns.</summary>
         public int GetByteCount(bool isUnsigned = false)
         {
             int top = Top();
@@ -290,7 +290,7 @@ namespace FullNumerics
         }
 
         /// <summary>
-        /// Writes the bytes of <see cref="ToByteArray"/>; false (nothing written) when
+        /// Writes the bytes of <see cref="ToByteArray(bool, bool)"/>; false (nothing written) when
         /// <paramref name="destination"/> is too short.
         /// </summary>
         public bool TryWriteBytes(Span<byte> destination, out int bytesWritten, bool isUnsigned = false, bool isBigEndian = false)
@@ -486,8 +486,9 @@ namespace FullNumerics
         }
 
         public static int Compare(FullInt left, FullInt right) => _engine.Compare(left, right);
-        public static FullInt Max(FullInt left, FullInt right) => _engine.Compare(left, right) >= 0 ? left : right;
-        public static FullInt Min(FullInt left, FullInt right) => _engine.Compare(left, right) <= 0 ? left : right;
+        // copies, not the argument objects: FullInt is mutable through the in-place API
+        public static FullInt Max(FullInt left, FullInt right) => new FullInt(_engine.Compare(left, right) >= 0 ? left : right);
+        public static FullInt Min(FullInt left, FullInt right) => new FullInt(_engine.Compare(left, right) <= 0 ? left : right);
 
         // ---- arithmetic ----
 
@@ -498,7 +499,7 @@ namespace FullNumerics
             return result;
         }
 
-        public static FullInt Abs(FullInt value) => value.IsNegative ? Negate(value) : value;
+        public static FullInt Abs(FullInt value) => value.IsNegative ? Negate(value) : new FullInt(value);
 
         /// <summary><paramref name="value"/> to the power <paramref name="exponent"/> (at least 0).</summary>
         public static FullInt Pow(FullInt value, int exponent)
@@ -524,7 +525,7 @@ namespace FullNumerics
         public static FullInt operator ++(FullInt a) => _engine.add(a, 1);
         public static FullInt operator --(FullInt a) => _engine.sub(a, 1);
         public static FullInt operator -(FullInt a) => Negate(a);
-        public static FullInt operator +(FullInt a) => a;
+        public static FullInt operator +(FullInt a) => new FullInt(a);
 
         public static bool operator >(FullInt a, FullInt b) => _engine.IsABiggerB(a, b);
         public static bool operator <(FullInt a, FullInt b) => _engine.IsABiggerB(b, a);
@@ -629,20 +630,20 @@ namespace FullNumerics
         }
 
         // ---- GMP style: into an existing result ----
-        // result = a op b. The result object's word array is reused when this API made it and it
-        // is long enough (no allocation in a loop). result may be a or b.
+        // result = left op right. The result object's word array is reused when this API made it and it
+        // is long enough (no allocation in a loop). result may be left or right.
 
-        public static void Add(FullInt result, FullInt a, FullInt b) => _engine.addInto(result, a, b, negate2: false);
-        public static void Subtract(FullInt result, FullInt a, FullInt b) => _engine.addInto(result, a, b, negate2: true);
-        public static void Multiply(FullInt result, FullInt a, FullInt b) => _engine.multInto(result, a, b);
-        public static void ShiftLeft(FullInt result, FullInt a, int shift) => _engine.shiftLeftInto(result, a, shift);
-        public static void ShiftRight(FullInt result, FullInt a, int shift) => _engine.shiftRightInto(result, a, shift);
-        public static void And(FullInt result, FullInt a, FullInt b) => _engine.bitwiseInto(result, 0, a, b);
-        public static void Or(FullInt result, FullInt a, FullInt b) => _engine.bitwiseInto(result, 1, a, b);
-        public static void Xor(FullInt result, FullInt a, FullInt b) => _engine.bitwiseInto(result, 2, a, b);
+        public static void Add(FullInt result, FullInt left, FullInt right) => _engine.addInto(result, left, right, negate2: false);
+        public static void Subtract(FullInt result, FullInt left, FullInt right) => _engine.addInto(result, left, right, negate2: true);
+        public static void Multiply(FullInt result, FullInt left, FullInt right) => _engine.multInto(result, left, right);
+        public static void ShiftLeft(FullInt result, FullInt value, int shift) => _engine.shiftLeftInto(result, value, shift);
+        public static void ShiftRight(FullInt result, FullInt value, int shift) => _engine.shiftRightInto(result, value, shift);
+        public static void And(FullInt result, FullInt left, FullInt right) => _engine.bitwiseInto(result, 0, left, right);
+        public static void Or(FullInt result, FullInt left, FullInt right) => _engine.bitwiseInto(result, 1, left, right);
+        public static void Xor(FullInt result, FullInt left, FullInt right) => _engine.bitwiseInto(result, 2, left, right);
         // truncating, as / and %
-        public static void Divide(FullInt result, FullInt a, FullInt b) => result.Assign(_engine.div(a, b));
-        public static void Remainder(FullInt result, FullInt a, FullInt b) => result.Assign(_engine.mod(a, b));
+        public static void Divide(FullInt result, FullInt left, FullInt right) => result.Assign(_engine.div(left, right));
+        public static void Remainder(FullInt result, FullInt left, FullInt right) => result.Assign(_engine.mod(left, right));
     }
 
 #if NET5_0_OR_GREATER

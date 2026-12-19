@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <charconv>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <ostream>
 #include <stdexcept>
@@ -1522,6 +1523,62 @@ int64_t FullInt::GetBitLength() const
     FullInt m1 = -*this - FullInt(1);   // -m needs the bits of m - 1
     return MagnitudeBitLength(m1.Words());
 }
+
+bool FullInt::IsPowerOfTwo() const noexcept
+{
+    if (neg_ || IsZero()) return false;
+    const uint64_t* w = Data();   // most significant first, no leading zero words
+    if ((w[0] & (w[0] - 1)) != 0) return false;
+    for (uint32_t i = 1; i < size_; i++)
+        if (w[i] != 0) return false;
+    return true;
+}
+
+double Log(const FullInt& value) { return Log(value, std::exp(1.0)); }
+double Log10(const FullInt& value) { return Log(value, 10.0); }
+
+double Log(const FullInt& value, double baseValue)
+{
+    if (value.IsNegative() || baseValue == 1.0) return std::numeric_limits<double>::quiet_NaN();
+    if (baseValue == std::numeric_limits<double>::infinity()) return value.IsOne() ? 0.0 : std::numeric_limits<double>::quiet_NaN();
+    if (baseValue == 0.0 && !value.IsOne()) return std::numeric_limits<double>::quiet_NaN();
+    int64_t scale;
+    int64_t top = MagnitudeTop63Sticky(value.Words(), scale);   // value ~ top · 2^scale
+    if (scale == 0) return std::log((double)top) / std::log(baseValue);
+    return (std::log((double)top) + (double)scale * std::log(2.0)) / std::log(baseValue);
+}
+
+int64_t Log2(const FullInt& value)
+{
+    if (value.IsNegative()) throw std::out_of_range("Log2 of a negative value.");
+    int64_t bits = MagnitudeBitLength(value.Words());
+    return bits == 0 ? 0 : bits - 1;
+}
+
+FullInt Clamp(const FullInt& value, const FullInt& min, const FullInt& max)
+{
+    if (FullIntEngine::Compare(min, max) > 0) throw std::invalid_argument("Clamp: min is greater than max.");
+    if (FullIntEngine::Compare(value, min) < 0) return min;
+    if (FullIntEngine::Compare(value, max) > 0) return max;
+    return value;
+}
+
+FullInt CopySign(const FullInt& value, const FullInt& sign)
+{
+    FullInt m = Abs(value);
+    return sign.IsNegative() ? -m : m;
+}
+
+// |x| vs |y|; equal magnitudes: the positive one is the larger
+static int CompareMagnitude(const FullInt& x, const FullInt& y)
+{
+    int c = FullIntEngine::Compare(Abs(x), Abs(y));
+    if (c != 0) return c;
+    return x.IsNegative() == y.IsNegative() ? 0 : x.IsNegative() ? -1 : 1;
+}
+
+FullInt MaxMagnitude(const FullInt& x, const FullInt& y) { return CompareMagnitude(x, y) >= 0 ? x : y; }
+FullInt MinMagnitude(const FullInt& x, const FullInt& y) { return CompareMagnitude(x, y) <= 0 ? x : y; }
 
 std::ostream& operator<<(std::ostream& os, const FullInt& value) { return os << value.ToString(); }
 

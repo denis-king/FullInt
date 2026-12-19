@@ -191,6 +191,9 @@ public:
     bool IsOne() const noexcept { return !neg_ && size_ == 1 && Data()[0] == 1; }
     bool IsEven() const noexcept { return (Data()[size_ - 1] & 1) == 0; }
     int Sign() const noexcept { return IsZero() ? 0 : neg_ ? -1 : 1; }
+    bool IsPowerOfTwo() const noexcept;   // a positive power of two
+    // the decimal digits of the magnitude (1 for 0, the sign not counted) - preview.3
+    int64_t GetDecimalDigitCount() const;
 
     // as C#: to double / float rounded to nearest (ties to even), beyond the range an infinity;
     // from double truncated toward zero, std::overflow_error for NaN and the infinities
@@ -728,6 +731,48 @@ inline FullInt DivRem(const FullInt& dividend, const FullInt& divisor, FullInt& 
 {
     return FullIntEngine::div(dividend, divisor, remainder);
 }
+
+// as C#: Max / Min / Clamp / CopySign / the magnitudes return values (copies); Clamp throws
+// std::invalid_argument for min > max
+inline FullInt Max(const FullInt& a, const FullInt& b) { return FullIntEngine::Compare(a, b) >= 0 ? a : b; }
+inline FullInt Min(const FullInt& a, const FullInt& b) { return FullIntEngine::Compare(a, b) <= 0 ? a : b; }
+FullInt Clamp(const FullInt& value, const FullInt& min, const FullInt& max);
+FullInt CopySign(const FullInt& value, const FullInt& sign);   // a zero sign counts as positive
+FullInt MaxMagnitude(const FullInt& x, const FullInt& y);      // equal magnitudes: the positive one
+FullInt MinMagnitude(const FullInt& x, const FullInt& y);      // equal magnitudes: the negative one
+
+// logarithms as double (approximate), C#'s / BigInteger's special cases: NaN for a negative value,
+// -infinity for 0; Log2: floor(log2), std::out_of_range for a negative value, 0 for 0
+double Log(const FullInt& value);
+double Log(const FullInt& value, double baseValue);
+double Log10(const FullInt& value);
+int64_t Log2(const FullInt& value);
+
+// ---- number theory, exact integer roots (the API of 1.0; the bodies come in preview.3 - until
+// then std::logic_error; the arguments are checked already) ----
+// floor(sqrt(value)); std::out_of_range for a negative value
+FullInt IntegerSqrt(const FullInt& value);
+FullInt IntegerSqrtRem(const FullInt& value, FullInt& remainder);   // value = root^2 + remainder
+// the degree-th root truncated toward zero (a negative value with an odd degree); std::out_of_range
+// for degree <= 0 or a negative value with an even degree
+FullInt IntegerRoot(const FullInt& value, int degree);
+FullInt IntegerRootRem(const FullInt& value, int degree, FullInt& remainder);   // the sign of value
+bool IsPerfectSquare(const FullInt& value);
+bool IsPerfectPower(const FullInt& value);
+FullInt GreatestCommonDivisor(const FullInt& left, const FullInt& right);   // >= 0; (0, 0) gives 0
+FullInt LeastCommonMultiple(const FullInt& left, const FullInt& right);     // >= 0; 0 when either is 0
+FullInt ExtendedGcd(const FullInt& left, const FullInt& right, FullInt& x, FullInt& y);   // left·x + right·y = gcd
+// as C# / BigInteger: the sign of value; std::out_of_range for a negative exponent,
+// std::domain_error for modulus 0
+FullInt ModPow(const FullInt& value, const FullInt& exponent, const FullInt& modulus);
+// in [0, |modulus|); std::domain_error for modulus 0 or no inverse (TryModInverse: false)
+FullInt ModInverse(const FullInt& value, const FullInt& modulus);
+bool TryModInverse(const FullInt& value, const FullInt& modulus, FullInt& result);
+int JacobiSymbol(const FullInt& a, const FullInt& n);   // std::invalid_argument unless n is odd and positive
+FullInt Factorial(int n);                               // std::out_of_range for n < 0
+FullInt Binomial(const FullInt& n, int k);              // 0 for k < 0 or k > n; std::out_of_range for n < 0
+bool IsProbablePrime(const FullInt& value, int rounds = 0);
+FullInt NextProbablePrime(const FullInt& value);
 
 std::ostream& operator<<(std::ostream& os, const FullInt& value);
 

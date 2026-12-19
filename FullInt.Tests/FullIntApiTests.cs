@@ -200,7 +200,7 @@ namespace FullNumerics.Tests
                 string sign = v.Sign < 0 ? "-" : "";
                 Assert.AreEqual(v.ToString(), f.ToString());
                 Assert.AreEqual(v.ToString(), f.ToString("D"));
-                Assert.AreEqual(v.ToString(), f.ToString(null));
+                Assert.AreEqual(v.ToString(), f.ToString((string?)null));
                 Assert.AreEqual(sign + abs.ToString("D40"), f.ToString("D40"));
 
                 // BigInteger "X" writes a leading 0 for a positive with the top bit set: trim it

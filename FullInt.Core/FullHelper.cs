@@ -364,6 +364,30 @@ namespace FullNumerics
 #endif
         }
 
+        public static int TrailingZeroCount(ulong x)
+        {
+#if NET5_0_OR_GREATER
+            return System.Numerics.BitOperations.TrailingZeroCount(x);
+#else
+            if (x == 0) return 64;
+            int n = 0;
+            while ((x & 1) == 0) { x >>= 1; n++; }
+            return n;
+#endif
+        }
+
+        public static int PopCount(ulong x)
+        {
+#if NET5_0_OR_GREATER
+            return System.Numerics.BitOperations.PopCount(x);
+#else
+            x -= (x >> 1) & 0x5555_5555_5555_5555UL;
+            x = (x & 0x3333_3333_3333_3333UL) + ((x >> 2) & 0x3333_3333_3333_3333UL);
+            x = (x + (x >> 4)) & 0x0F0F_0F0F_0F0F_0F0FUL;
+            return (int)((x * 0x0101_0101_0101_0101UL) >> 56);
+#endif
+        }
+
         /// <summary>
         /// A word array the caller writes in full: from 2048 words not zeroed on .NET 5+
         /// (GC.AllocateUninitializedArray) - a + b on 4096 words: 0.88-0.90; below it the call is the

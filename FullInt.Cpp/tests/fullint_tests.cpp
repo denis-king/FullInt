@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -165,6 +166,52 @@ void CheckSingle(const FullInt& a)
         CHECK(Same(a >> s, e.v), "shr " + std::to_string(s));
         CHECK(Same(a << -s, e.v), "shl negative " + std::to_string(s));
     }
+}
+
+// the BigInteger-parity helpers (as C#): Max / Min / Clamp / CopySign / the magnitudes, the
+// logarithms against <cmath> on values that are exact doubles, IsPowerOfTwo, Log2; the number
+// theory stubs check their arguments already
+void ParityHelpers()
+{
+    using namespace fullnumerics;
+    const long long v[] = { 0, 1, -1, 2, -2, 5, -5, 255, -256, 1LL << 40, -(1LL << 40) };
+    for (long long x : v)
+        for (long long y : v)
+        {
+            FullInt fx(x), fy(y);
+            CHECK(Max(fx, fy) == FullInt(std::max(x, y)), "Max");
+            CHECK(Min(fx, fy) == FullInt(std::min(x, y)), "Min");
+            long long lo = std::min(x, y), hi = std::max(x, y);
+            for (long long t : { lo - 1, lo, hi, hi + 1, (lo + hi) / 2 })
+                CHECK(Clamp(FullInt(t), FullInt(lo), FullInt(hi)) == FullInt(std::clamp(t, lo, hi)), "Clamp");
+            long long ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+            CHECK(CopySign(fx, fy) == FullInt(y < 0 ? -ax : ax), "CopySign");
+            long long mx = ax > ay ? x : ay > ax ? y : (x >= 0 ? x : y);
+            long long mn = ax < ay ? x : ay < ax ? y : (x < 0 ? x : y);
+            CHECK(MaxMagnitude(fx, fy) == FullInt(mx), "MaxMagnitude");
+            CHECK(MinMagnitude(fx, fy) == FullInt(mn), "MinMagnitude");
+        }
+    bool threw = false;
+    try { (void)Clamp(FullInt(1), FullInt(5), FullInt(4)); } catch (const std::invalid_argument&) { threw = true; }
+    CHECK(threw, "Clamp min > max");
+    for (long long x : { 1LL, 2LL, 10LL, 1000LL, 123456789LL, 1LL << 50 })
+    {
+        CHECK(std::fabs(Log(FullInt(x)) - std::log((double)x)) <= 1e-12 * std::max(1.0, std::log((double)x)), "Log");
+        CHECK(std::fabs(Log10(FullInt(x)) - std::log10((double)x)) <= 1e-12 * std::max(1.0, std::log10((double)x)), "Log10");
+    }
+    FullInt big = Pow(FullInt(3), 5000);
+    CHECK(std::fabs(Log(big) - 5000 * std::log(3.0)) <= 1e-9 * 5000 * std::log(3.0), "Log(3^5000)");
+    CHECK(std::isnan(Log(FullInt(-1))) && std::isinf(Log(FullInt(0))) && Log(FullInt(0)) < 0, "Log special");
+    CHECK(std::isnan(Log(FullInt(5), 1.0)) && Log(FullInt(1), std::numeric_limits<double>::infinity()) == 0.0, "Log base special");
+    CHECK(Log2(FullInt(1000)) == 9 && Log2(FullInt(0)) == 0 && Log2(Pow(FullInt(2), 300)) == 300, "Log2");
+    CHECK(FullInt(1).IsPowerOfTwo() && Pow(FullInt(2), 200).IsPowerOfTwo() && !FullInt(0).IsPowerOfTwo()
+          && !FullInt(-4).IsPowerOfTwo() && !(Pow(FullInt(2), 200) + FullInt(1)).IsPowerOfTwo(), "IsPowerOfTwo");
+    threw = false;
+    try { (void)IntegerSqrt(FullInt(-1)); } catch (const std::out_of_range&) { threw = true; }
+    CHECK(threw, "IntegerSqrt of a negative value");
+    threw = false;
+    try { (void)ModPow(FullInt(2), FullInt(3), FullInt(0)); } catch (const std::domain_error&) { threw = true; }
+    CHECK(threw, "ModPow modulus 0");
 }
 
 void EdgeCases()
@@ -1560,6 +1607,7 @@ int main()
     const int sizes[] = { 1, 2, 3, 4, 5, 8, 17, 63, 64, 65, 100, 255, 256, 300, 700, 1500 };
 
     EdgeCases();
+    ParityHelpers();
     SubCmpNKernel();
     CompareKernels();
     MultiplyThresholds();

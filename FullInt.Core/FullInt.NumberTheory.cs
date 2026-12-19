@@ -1,0 +1,145 @@
+using System;
+
+namespace FullNumerics
+{
+    // Number theory and exact integer roots: the results are integers (the fractional versions -
+    // Sqrt, RootN, Log of a real - belong to FullDecimal). The API is fixed for 1.0; the bodies
+    // come in preview.3 (until then NotImplementedException). Arguments are checked already.
+    public sealed partial class FullInt
+    {
+        private static Exception NotYet(string name) => new NotImplementedException($"FullInt.{name}: coming in 1.0.0-preview.3.");
+
+        // ---- roots ----
+
+        /// <summary>floor(sqrt(value)); ArgumentOutOfRangeException for a negative value.</summary>
+        public static FullInt IntegerSqrt(FullInt value)
+        {
+            if (value.IsNegative) throw new ArgumentOutOfRangeException(nameof(value), "The square root of a negative value.");
+            throw NotYet(nameof(IntegerSqrt));
+        }
+
+        /// <summary>floor(sqrt(value)) and value - Root²; ArgumentOutOfRangeException for a negative value.</summary>
+        public static (FullInt Root, FullInt Remainder) IntegerSqrtRem(FullInt value)
+        {
+            if (value.IsNegative) throw new ArgumentOutOfRangeException(nameof(value), "The square root of a negative value.");
+            throw NotYet(nameof(IntegerSqrtRem));
+        }
+
+        /// <summary>
+        /// The degree-th root truncated toward zero; a negative value only for an odd degree.
+        /// ArgumentOutOfRangeException for degree &lt;= 0 or a negative value with an even degree.
+        /// </summary>
+        public static FullInt IntegerRoot(FullInt value, int degree)
+        {
+            CheckRoot(value, degree);
+            throw NotYet(nameof(IntegerRoot));
+        }
+
+        /// <summary>The root of <see cref="IntegerRoot"/> and value - Root^degree (the sign of value).</summary>
+        public static (FullInt Root, FullInt Remainder) IntegerRootRem(FullInt value, int degree)
+        {
+            CheckRoot(value, degree);
+            throw NotYet(nameof(IntegerRootRem));
+        }
+
+        private static void CheckRoot(FullInt value, int degree)
+        {
+            if (degree <= 0) throw new ArgumentOutOfRangeException(nameof(degree), "The degree must be positive.");
+            if (value.IsNegative && (degree & 1) == 0) throw new ArgumentOutOfRangeException(nameof(value), "An even root of a negative value.");
+        }
+
+        /// <summary>True when value = a² for an integer a (0 and 1 too); false for a negative value.</summary>
+        public static bool IsPerfectSquare(FullInt value)
+        {
+            if (value.IsNegative) return false;
+            throw NotYet(nameof(IsPerfectSquare));
+        }
+
+        /// <summary>True when value = a^k for integers a and k &gt;= 2 (0, 1 and -1 too).</summary>
+        public static bool IsPerfectPower(FullInt value) => throw NotYet(nameof(IsPerfectPower));
+
+        // ---- divisors ----
+
+        /// <summary>The greatest common divisor, at least 0; GreatestCommonDivisor(0, 0) is 0 (as BigInteger).</summary>
+        public static FullInt GreatestCommonDivisor(FullInt left, FullInt right) => throw NotYet(nameof(GreatestCommonDivisor));
+
+        /// <summary>The least common multiple, at least 0; 0 when either is 0.</summary>
+        public static FullInt LeastCommonMultiple(FullInt left, FullInt right) => throw NotYet(nameof(LeastCommonMultiple));
+
+        /// <summary>Gcd (at least 0) and X, Y with left·X + right·Y = Gcd (the minimal pair).</summary>
+        public static (FullInt Gcd, FullInt X, FullInt Y) ExtendedGcd(FullInt left, FullInt right) => throw NotYet(nameof(ExtendedGcd));
+
+        // ---- modular ----
+
+        /// <summary>
+        /// value^exponent mod modulus, as BigInteger.ModPow: the result has the sign of value;
+        /// ArgumentOutOfRangeException for a negative exponent, DivideByZeroException for modulus 0.
+        /// </summary>
+        public static FullInt ModPow(FullInt value, FullInt exponent, FullInt modulus)
+        {
+            if (exponent.IsNegative) throw new ArgumentOutOfRangeException(nameof(exponent), "The exponent must be non-negative.");
+            if (modulus.IsZero) throw new DivideByZeroException();
+            throw NotYet(nameof(ModPow));
+        }
+
+        /// <summary>
+        /// x in [0, |modulus|) with value·x ≡ 1 (mod modulus); ArithmeticException when there is
+        /// none (gcd ≠ 1), DivideByZeroException for modulus 0.
+        /// </summary>
+        public static FullInt ModInverse(FullInt value, FullInt modulus)
+        {
+            if (modulus.IsZero) throw new DivideByZeroException();
+            throw NotYet(nameof(ModInverse));
+        }
+
+        /// <summary>The inverse of <see cref="ModInverse"/>; false when there is none. DivideByZeroException for modulus 0.</summary>
+        public static bool TryModInverse(FullInt value, FullInt modulus, out FullInt result)
+        {
+            if (modulus.IsZero) throw new DivideByZeroException();
+            throw NotYet(nameof(TryModInverse));
+        }
+
+        /// <summary>The Jacobi symbol (a/n): -1, 0 or 1; ArgumentException unless n is odd and positive.</summary>
+        public static int JacobiSymbol(FullInt a, FullInt n)
+        {
+            if (n.IsNegative || n.IsZero || n.IsEven) throw new ArgumentException("n must be odd and positive.", nameof(n));
+            throw NotYet(nameof(JacobiSymbol));
+        }
+
+        // ---- combinatorics ----
+
+        /// <summary>n!; ArgumentOutOfRangeException for n &lt; 0.</summary>
+        public static FullInt Factorial(int n)
+        {
+            if (n < 0) throw new ArgumentOutOfRangeException(nameof(n), "n must be non-negative.");
+            throw NotYet(nameof(Factorial));
+        }
+
+        /// <summary>The binomial coefficient C(n, k); 0 for k &lt; 0 or k &gt; n; ArgumentOutOfRangeException for n &lt; 0.</summary>
+        public static FullInt Binomial(FullInt n, int k)
+        {
+            if (n.IsNegative) throw new ArgumentOutOfRangeException(nameof(n), "n must be non-negative.");
+            throw NotYet(nameof(Binomial));
+        }
+
+        // ---- primes ----
+
+        /// <summary>True when value is a probable prime (false below 2); the test and its bound are documented with the implementation.</summary>
+        public static bool IsProbablePrime(FullInt value) => throw NotYet(nameof(IsProbablePrime));
+
+        /// <summary><see cref="IsProbablePrime(FullInt)"/> with extra random-base rounds; ArgumentOutOfRangeException for rounds &lt; 0.</summary>
+        public static bool IsProbablePrime(FullInt value, int rounds)
+        {
+            if (rounds < 0) throw new ArgumentOutOfRangeException(nameof(rounds), "rounds must be non-negative.");
+            throw NotYet(nameof(IsProbablePrime));
+        }
+
+        /// <summary>The smallest probable prime above value.</summary>
+        public static FullInt NextProbablePrime(FullInt value) => throw NotYet(nameof(NextProbablePrime));
+
+        // ---- size ----
+
+        /// <summary>The number of decimal digits of the magnitude (1 for 0; the sign not counted).</summary>
+        public long GetDecimalDigitCount() => throw NotYet(nameof(GetDecimalDigitCount));
+    }
+}

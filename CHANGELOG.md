@@ -6,6 +6,27 @@ Release. Within a section: **Breaking changes** first (before 1.0.0 allowed in a
 it only in a new major version, an API first marked `[Obsolete]` in a minor one), then Added,
 Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has none).
 
+## Unreleased
+
+### Breaking changes
+
+- .NET: `ToString(null)` no longer compiles - it is ambiguous between `ToString(string?)` and the new `ToString(IFormatProvider?)`, as with `BigInteger`. Write `ToString()` or cast the `null`.
+- .NET: `Max`, `Min`, `Abs` and unary `+` return a copy instead of the argument object (see Fixed). Code comparing the result with `ReferenceEquals` sees a new object.
+- .NET: the in-place methods name their parameters `(result, left, right)` (`ShiftLeft` / `ShiftRight`: `(result, value, shift)`); calls with named arguments `a:` / `b:` need the new names.
+
+### Added
+
+- .NET, `BigInteger` parity: comparisons, `CompareTo` and `Equals` with `long` and `ulong` (no `FullInt` made for them); the static `Add`, `Subtract`, `Multiply`, `Divide`, `Remainder`; `Clamp`, `CopySign`, `MaxMagnitude`, `MinMagnitude`; `Log`, `Log(x, base)`, `Log10` (double); `IsPowerOfTwo`; the static `IsEvenInteger`, `IsOddInteger`, `IsPositive` and - with C# 14 - `IsNegative` (an extension next to the instance property); constructors from `double`, `float`, `decimal`, `byte[]`; conversions from `char`, `nint`, `nuint`, `Complex` and to `byte`, `sbyte`, `short`, `ushort`, `char`, `nint`, `nuint`; `ToByteArray()`, `ToString(IFormatProvider)`, `Parse(string, NumberStyles)`, `TryParse(ReadOnlySpan<char>, out)`.
+- .NET: the `netstandard2.0` build (.NET Framework) has the same members as `net8.0`: `IsPow2`, `Log2`, `PopCount`, `TrailingZeroCount`, `LeadingZeroCount`, the rotations, `>>>`, the `DivRem` tuple, `Parse` / `TryParse` with `NumberStyles` and a provider, `TryFormat` used to be .NET 7+ only.
+- The API of number theory and exact integer roots, fixed for 1.0 and declared (C# and C++; the arguments are checked, the bodies follow in this version): `IntegerSqrt`, `IntegerSqrtRem`, `IntegerRoot`, `IntegerRootRem`, `IsPerfectSquare`, `IsPerfectPower`, `GreatestCommonDivisor`, `LeastCommonMultiple`, `ExtendedGcd`, `ModPow`, `ModInverse`, `TryModInverse`, `JacobiSymbol`, `Factorial`, `Binomial`, `IsProbablePrime`, `NextProbablePrime`, `GetDecimalDigitCount`.
+- C++: `Max`, `Min`, `Clamp`, `CopySign`, `MaxMagnitude`, `MinMagnitude`, `Log`, `Log10`, `Log2`, `IsPowerOfTwo()`.
+- docs/OPERATIONS.md: "Coming from `BigInteger`" - `FullInt` is a class (`default` and array elements are `null`), the in-place API, the other differences.
+- CI: the C++ release archives are built on every push as a release builds them (GCC 11, MSVC, Debug and Release); a clang job.
+
+### Fixed
+
+- .NET: `Max`, `Min`, `Abs`, unary `+`, the rotation by 0 and the magnitudes handed back an argument object; written later by the in-place API (`FullInt.Add(m, m, 1)`), it changed the argument too. They return copies now (the storage is shared until one is written).
+
 ## 1.0.0-preview.2
 
 The second preview (2026-12-18): faster than preview.1 in most operations on every platform, and
