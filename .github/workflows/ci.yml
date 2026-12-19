@@ -3,6 +3,9 @@
 # pipeline.yml: the library's tests on every platform, the NuGet package packed from the five native
 # libraries, and the package installed and checked on every platform. Nothing is published here
 # (publish.yml, by hand); the package of a run is its artifact "nuget-package" (90 days).
+# cpp-release.yml: the C++ release archives built exactly as a release builds them (GCC 11 on Ubuntu
+# 22.04, MSVC, Debug and Release, find_package checked) - kept as artifacts, uploaded nowhere; a
+# release once failed there only (2026-12-18: constinit with GCC 11's and MSVC Debug's libraries).
 name: CI
 
 on:
@@ -21,3 +24,10 @@ concurrency:
 jobs:
   pipeline:
     uses: ./.github/workflows/pipeline.yml
+  cpp-archives:
+    uses: ./.github/workflows/cpp-release.yml
+    permissions:
+      contents: write   # what the called workflow asks for; with upload: false nothing is written
+    with:
+      tag: ''
+      upload: false

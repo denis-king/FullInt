@@ -18,11 +18,11 @@ on:
         description: Upload the archives to the tag's GitHub Release
         type: boolean
         default: false
-  workflow_call:   # publish.yml, after the Release is made
+  workflow_call:   # publish.yml, after the Release is made; ci.yml, with no tag and no upload
     inputs:
       tag:
         type: string
-        required: true
+        default: ''
       upload:
         type: boolean
         default: true

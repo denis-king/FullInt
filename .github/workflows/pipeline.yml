@@ -131,6 +131,27 @@ jobs:
           FULLINT_GIT_TAG: ${{ github.sha }}
         run: bash FullInt.Cpp/tests/package/run.sh
 
+  # clang (with GNU's library), Debug and Release: the other compilers build Release only here
+  linux-clang:
+    name: Linux x64 clang
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm ninja-build libgmp-dev clang
+          clang++ --version | head -1
+      - name: C++ (clang), Debug and Release, tests against GMP
+        run: |
+          for c in Debug Release; do
+            echo "== $c"
+            cmake -S FullInt.Cpp -B build-$c -G Ninja -DCMAKE_BUILD_TYPE=$c -DFULLINT_WITH_GMP=ON \
+              -DCMAKE_CXX_COMPILER=clang++ > /dev/null
+            cmake --build build-$c --target fullint_tests
+            ./build-$c/fullint_tests | tail -3
+          done
+          FULLINT_CPU=baseline ./build-Release/fullint_tests | tail -3
+
   # GitHub has no 32-bit ARM machine: an armhf container on the ARM64 runner - natively when its CPU
   # runs AArch32 code (lscpu: "32-bit, 64-bit"), under QEMU otherwise. .NET's JIT does not survive
   # QEMU (an assertion in its Thumb translator): the .NET suite runs only natively; ARMv7 .NET is
