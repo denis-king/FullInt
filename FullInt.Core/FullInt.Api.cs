@@ -234,13 +234,13 @@ namespace FullNumerics
         /// <summary>A rotation of the shortest two's complement form in 64-bit words, read back as signed.</summary>
         public static FullInt RotateLeft(FullInt value, int rotateAmount) => Rotate(value, rotateAmount);
         /// <summary>A rotation of the shortest two's complement form in 64-bit words, read back as signed.</summary>
-        public static FullInt RotateRight(FullInt value, int rotateAmount) => Rotate(value, -rotateAmount);
+        public static FullInt RotateRight(FullInt value, int rotateAmount) => Rotate(value, -(long)rotateAmount);   // long: -int.MinValue
 
-        private static FullInt Rotate(FullInt value, int amount)
+        private static FullInt Rotate(FullInt value, long rotateAmount)
         {
             var w = value.TwosComplementWords();
             int bits = w.Length * 64;
-            amount %= bits;
+            int amount = (int)(rotateAmount % bits);
             if (amount < 0) amount += bits;
             if (amount == 0) return new FullInt(value);
             var r = new ulong[w.Length];
@@ -299,91 +299,12 @@ namespace FullNumerics
             return (nuint)(ulong)value;
         }
 
-        // ---- bytes, text (BigInteger's overloads) ----
+        // ---- bytes (BigInteger's) ----
 
         /// <summary>Two's complement bytes, least significant first, the fewest (as BigInteger.ToByteArray()).</summary>
         public byte[] ToByteArray() => ToByteArray(false, false);
 
-        public string ToString(IFormatProvider? provider) => ToString(null, provider);
-
-        public static FullInt Parse(string value, NumberStyles style) => Parse(value, style, null);
-        public static FullInt Parse(string s, IFormatProvider? provider) => Parse(NotNull(s).AsSpan(), NumberStyles.Integer, provider);
-        public static FullInt Parse(string s, NumberStyles style, IFormatProvider? provider) => Parse(NotNull(s).AsSpan(), style, provider);
-        private static string NotNull(string s) => s ?? throw new ArgumentNullException(nameof(s));
-        public static FullInt Parse(ReadOnlySpan<char> s, IFormatProvider? provider) => Parse(s, NumberStyles.Integer, provider);
-
-        public static FullInt Parse(ReadOnlySpan<char> s, NumberStyles style = NumberStyles.Integer, IFormatProvider? provider = null)
-        {
-            if (!TryParse(s, style, provider, out var result)) throw new FormatException("The value could not be parsed as an integer.");
-            return result;
-        }
-
-        public static bool TryParse(ReadOnlySpan<char> value, out FullInt result) => TryParse(value, NumberStyles.Integer, null, out result);
-        public static bool TryParse(string? s, IFormatProvider? provider, out FullInt result) => TryParse(s.AsSpan(), NumberStyles.Integer, provider, out result);
-        public static bool TryParse(string? s, NumberStyles style, IFormatProvider? provider, out FullInt result) => TryParse(s.AsSpan(), style, provider, out result);
-        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out FullInt result) => TryParse(s, NumberStyles.Integer, provider, out result);
-
-        private const NumberStyles SupportedStyles = NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite
-            | NumberStyles.AllowLeadingSign | NumberStyles.AllowHexSpecifier;
-
-        private static bool IsDigit(char c) => c >= '0' && c <= '9';
-        private static bool IsHexDigit(char c) => IsDigit(c) || ((c | 0x20) >= 'a' && (c | 0x20) <= 'f');
-
-        /// <summary>
-        /// NumberStyles.Integer (white space, a sign from the provider, decimal digits) and
-        /// NumberStyles.HexNumber (hex digits as two's complement, as BigInteger: "FF" is -1,
-        /// "0FF" is 255). Other styles: ArgumentException.
-        /// </summary>
-        public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider? provider, out FullInt result)
-        {
-            if ((style & ~SupportedStyles) != 0)
-                throw new ArgumentException("Supported: NumberStyles.Integer, NumberStyles.HexNumber and their parts.", nameof(style));
-            result = new FullInt();
-            if ((style & NumberStyles.AllowLeadingWhite) != 0) s = s.TrimStart();
-            if ((style & NumberStyles.AllowTrailingWhite) != 0) s = s.TrimEnd();
-            bool hex = (style & NumberStyles.AllowHexSpecifier) != 0;
-            bool negative = false;
-            if (!hex && (style & NumberStyles.AllowLeadingSign) != 0)
-            {
-                var nfi = NumberFormatInfo.GetInstance(provider);
-                if (s.StartsWith(nfi.NegativeSign.AsSpan(), StringComparison.Ordinal)) { negative = true; s = s.Slice(nfi.NegativeSign.Length); }
-                else if (s.StartsWith(nfi.PositiveSign.AsSpan(), StringComparison.Ordinal)) s = s.Slice(nfi.PositiveSign.Length);
-            }
-            if (s.IsEmpty) return false;
-            foreach (char c in s)
-            {
-                if (!(hex ? IsHexDigit(c) : IsDigit(c))) return false;
-            }
-            if (!hex)
-            {
-                // decimal: the engine's text form (its "0x" prefix cannot occur: digits only)
-                var digits = s.TrimStart('0');
-                if (digits.IsEmpty) return true;
-                result = _engine.ToFullInt((negative ? "-" : "") + digits.ToString());
-                return true;
-            }
-            // hex: two's complement of 4 bits a digit, as BigInteger
-            var magnitude = _engine.ToFullInt("0x" + s.ToString());
-            if (HexValue(s[0]) >= 8)   // the top digit's high bit: the sign
-                magnitude -= One << (4 * s.Length);
-            result = magnitude;
-            return true;
-        }
-
-        private static int HexValue(char c) => c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10;
-
-        public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider? provider = null)
-        {
-            string text = ToString(format.IsEmpty ? null : format.ToString(), provider);
-            if (text.Length > destination.Length)
-            {
-                charsWritten = 0;
-                return false;
-            }
-            text.AsSpan().CopyTo(destination);
-            charsWritten = text.Length;
-            return true;
-        }
+        // text (ToString, Parse, TryParse, TryFormat): FullInt.Text.cs
     }
 
     /// <summary>

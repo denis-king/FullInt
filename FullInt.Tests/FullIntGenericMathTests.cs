@@ -215,7 +215,8 @@ namespace FullNumerics.Tests
             Assert.AreEqual("255", FullInt.Parse("0FF", NumberStyles.HexNumber, null).ToString());
             Assert.AreEqual("17", FullInt.Parse("017", CultureInfo.InvariantCulture).ToString(), "decimal: no octal in the NumberStyles path");
             Assert.IsFalse(FullInt.TryParse("1,000", NumberStyles.Integer, null, out _));
-            Assert.ThrowsException<ArgumentException>(() => FullInt.Parse("1", NumberStyles.Float, null));
+            Assert.AreEqual("1000", FullInt.Parse("1e3", NumberStyles.Float, CultureInfo.InvariantCulture).ToString());
+            Assert.ThrowsException<ArgumentException>(() => FullInt.Parse("1", NumberStyles.HexNumber | NumberStyles.AllowLeadingSign, null));
             Assert.AreEqual("12", $"{(FullInt)12}");
             Assert.AreEqual("12", string.Create(CultureInfo.InvariantCulture, $"{(FullInt)12}"));
         }

@@ -39,6 +39,9 @@ namespace FullNumerics
 
         static FullInt INumberBase<FullInt>.MaxMagnitudeNumber(FullInt x, FullInt y) => MaxMagnitude(x, y);
         static FullInt INumberBase<FullInt>.MinMagnitudeNumber(FullInt x, FullInt y) => MinMagnitude(x, y);
+        // the interface defaults hand back an argument object: copies, as Max and Min
+        static FullInt INumber<FullInt>.MaxNumber(FullInt x, FullInt y) => Max(x, y);
+        static FullInt INumber<FullInt>.MinNumber(FullInt x, FullInt y) => Min(x, y);
 
         // ---- bytes (IBinaryInteger) ----
 
@@ -133,7 +136,8 @@ namespace FullNumerics
         // infinities throw OverflowException in each mode: an unbounded integer has no end to saturate to)
         private static bool TryConvertFrom<TOther>(TOther value, out FullInt result) where TOther : INumberBase<TOther>
         {
-            if (typeof(TOther) == typeof(byte)) result = (byte)(object)value;
+            if (typeof(TOther) == typeof(FullInt)) result = new FullInt((FullInt)(object)value);   // a copy: FullInt is mutable
+            else if (typeof(TOther) == typeof(byte)) result = (byte)(object)value;
             else if (typeof(TOther) == typeof(sbyte)) result = (sbyte)(object)value;
             else if (typeof(TOther) == typeof(short)) result = (short)(object)value;
             else if (typeof(TOther) == typeof(ushort)) result = (ushort)(object)value;
@@ -176,7 +180,8 @@ namespace FullNumerics
         private static bool TryConvertTo<TOther>(FullInt value, Mode mode, out TOther result) where TOther : INumberBase<TOther>
         {
             object r;
-            if (typeof(TOther) == typeof(byte)) r = (byte)Fit(value, byte.MinValue, byte.MaxValue, mode).Low128();
+            if (typeof(TOther) == typeof(FullInt)) r = new FullInt(value);
+            else if (typeof(TOther) == typeof(byte)) r = (byte)Fit(value, byte.MinValue, byte.MaxValue, mode).Low128();
             else if (typeof(TOther) == typeof(sbyte)) r = (sbyte)Fit(value, sbyte.MinValue, sbyte.MaxValue, mode).Low128();
             else if (typeof(TOther) == typeof(short)) r = (short)Fit(value, short.MinValue, short.MaxValue, mode).Low128();
             else if (typeof(TOther) == typeof(ushort)) r = (ushort)Fit(value, ushort.MinValue, ushort.MaxValue, mode).Low128();

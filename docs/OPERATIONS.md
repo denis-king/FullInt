@@ -4,13 +4,15 @@ The public surface of `FullNumerics.FullInt` (C#). The engine, the cores and the
 
 ## Coming from `BigInteger`
 
-`FullInt` has `BigInteger`'s members, names and results: replacing the type keeps code compiling. Where they differ:
+`FullInt` has `BigInteger`'s members, names and results, text included (the formats, the number styles, the culture's signs: checked against `BigInteger` in every culture of .NET): replacing the type keeps code compiling and its results. Where they differ:
 
 - **`FullInt` is a class, `BigInteger` a struct.** `default(FullInt)`, an unassigned field and the elements of `new FullInt[n]` are `null`, not 0 - fill arrays and initialize fields (`FullInt.Zero`). `==` / `!=` take `null` (a `null` is equal only to `null`).
 - **It is mutable through the in-place API** (`FullInt.Add(result, a, b)`). Methods and operators never hand back an argument object (`Max`, `Min`, `Abs`, `Clamp`, `+a` return copies, which share the storage until one is written), so writing into a result cannot change a value elsewhere.
+- **Methods and operators never hand back an argument object,** generic math included (`T.MaxNumber`, `T.CreateChecked` of a `FullInt`).
 - **`IsNegative` is also an instance property.** The static `FullInt.IsNegative(x)` comes from a C# 14 extension (`FullIntStatics`); with an older compiler use `x.IsNegative` (generic code goes through `INumberBase` anyway).
 - **`ToString(null)` is ambiguous** between `ToString(string?)` and `ToString(IFormatProvider?)`, as with `BigInteger`: write `ToString()` or cast the `null`.
-- **`Parse(string)` also reads `"0x1F"`** (hexadecimal); `BigInteger.Parse` rejects it. `Parse(string, NumberStyles)` follows `BigInteger` strictly.
+- **Text follows .NET 10's `BigInteger` on every target framework** (.NET 8's and .NET Framework's differ in places): `"B"` is the fewest bits of two's complement (`"011"` is 3, `"1"` is −1; .NET 8 pads negative values to 32-bit words), `AllowBinarySpecifier` parses, and a space stands for a no-break group separator (fr-FR). One difference to .NET 10: `AllowBinarySpecifier` with a style other than white space throws `ArgumentException`, as `AllowHexSpecifier` does and as `int.Parse` (.NET 10's `BigInteger` ignores the other styles there).
+- **A custom format** (`"#,##0"`, `"0000"`) is formatted by `BigInteger` itself (a conversion first): the result is the same, the speed `BigInteger`'s.
 - **Bit counts of negative values** (`LeadingZeroCount`, `PopCount` of a negative value, `>>>`, the rotations) work on 64-bit words, `BigInteger`'s on 32-bit ones; every arithmetic result is the same.
 
 ## Construction
@@ -24,7 +26,7 @@ The public surface of `FullNumerics.FullInt` (C#). The engine, the cores and the
 | Bytes | `new FullInt(bytes, isUnsigned: false, isBigEndian: false)` | As `BigInteger(ReadOnlySpan<byte>, bool, bool)`: two's complement unless `isUnsigned`, least significant byte first unless `isBigEndian`. No bytes: 0. |
 | Words | `FullInt.FromWords(words, WordOrder.LeastSignificantFirst, negative)` | The magnitude's 64-bit words in the given order and a sign, like GMP `mpz_import`. The bytes inside a word are the machine's own. No words: 0. |
 | `BigInteger` (explicit) | `(FullInt)big` | Exact |
-| Text | `FullInt.Parse("-123")`, `FullInt.TryParse(s, out x)` | See [Parsing](#parsing) |
+| Text | `FullInt.Parse("-123")`, `FullInt.TryParse(s, out x)`, `FullInt.Parse(s, NumberStyles.HexNumber)` | See [Parsing](#parsing) |
 | Copy | `new FullInt(other)` | Shares the storage until either is written by the in-place API (copy on write) |
 | Constants | `FullInt.Zero`, `One`, `MinusOne` | A new object each time (a result object may be written in place) |
 
@@ -73,30 +75,28 @@ Semantics of `System.Numerics.BigInteger`: a negative number behaves as an infin
 
 ## Parsing
 
-`FullInt.Parse(string)` throws `FormatException` for invalid text; `TryParse` returns false.
+As `BigInteger`: `Parse` throws `FormatException` for invalid text (`OverflowException` for an exponent beyond 999,999,999), `TryParse` returns false and 0. Without a provider the current culture's signs and separators; `Parse(string)` and `TryParse(string, out x)` are `NumberStyles.Integer`.
 
-| Input | Read as |
+| Style | Reads |
 |---|---|
-| White space around | ignored |
-| `-` or `+` in front | the sign |
-| `0x…` / `0X…` | hexadecimal |
-| leading zeros | decimal (`"017"` is 17), as `BigInteger.Parse` |
-| digits `0-9` | decimal |
+| `Integer` (the default) | White space around, the culture's sign (`-` too when the culture's sign is a minus-like character, U+2212), decimal digits; leading zeros are decimal (`"017"` is 17) |
+| `Number`, `Float`, `Currency`, `Any` and their parts | Group separators, a decimal point, an exponent, parentheses, a trailing sign, the currency symbol, as for `int`; the value must be an integer (`"1.0"` and `"12e3"` are; `"1.5"` is a `FormatException`) |
+| `HexNumber` (`AllowHexSpecifier`) | Hexadecimal digits as two's complement: `"FF"` is −1, `"0FF"` 255. No `0x` |
+| `AllowBinarySpecifier` (`(NumberStyles)0x400` before .NET 8) | Binary digits as two's complement: `"10"` is −2, `"010"` 2 |
 
-Anything else (empty text, a lone sign, other characters, fractions, exponents) is an error.
+Trailing `'\0'` characters are ignored. An undefined style, or `AllowHexSpecifier` / `AllowBinarySpecifier` with a style other than white space, throws `ArgumentException`.
 
 ## Formatting
 
-`FullInt` is `IFormattable`, so the formats work in `string.Format` and interpolation (`$"{x:X}"`).
+`FullInt` is `IFormattable`, so the formats work in `string.Format` and interpolation (`$"{x:X}"`). Without a provider the current culture, as `BigInteger` (`ToString()` writes the culture's negative sign); `ToString(CultureInfo.InvariantCulture)` for a fixed form.
 
-| Call | Output |
+| Format | Output |
 |---|---|
-| `x.ToString()`, `"D"`, `null` | Decimal |
-| `"X"` / `"x"` | Hexadecimal, upper / lower case |
-| `"B"` | Binary |
-| A number after the letter (`"D20"`, `"X8"`) | The least number of digits, zeros in front |
-
-A negative value is written as `-` and the digits of the magnitude (not two's complement, unlike `BigInteger`'s `"X"`).
+| `null`, `""`, `"D"`, `"G"`, `"R"` | Decimal; a number after the letter is the least count of digits (`"D20"`; `"G5"` as `"D5"`, as `BigInteger`) |
+| `"X"` / `"x"` | Hexadecimal two's complement, the fewest digits that keep the sign: 255 is `"0FF"`, −255 `"F01"`; padded with `0` or `F` (`"X8"`) |
+| `"B"` | Binary two's complement the same way: 3 is `"011"`, −1 `"1"` |
+| `"N"`, `"F"`, `"C"`, `"P"`, `"E"` | As for `int`, with the culture's separators, groups and patterns (`"E"` rounds half away from zero) |
+| Anything else (`"#,##0"`) | A custom format, by `BigInteger` |
 
 ## Conversion and serialization
 
@@ -110,7 +110,7 @@ A negative value is written as `-` and the digits of the magnitude (not two's co
 | `(decimal)x` | `OverflowException` beyond 96 bits |
 | `(FullInt)double`, `float`, `Half`, `decimal` | Truncated toward zero; NaN and the infinities throw `OverflowException` |
 | `x.GetBitLength()` | Bits of the shortest two's complement form without the sign bit, as `BigInteger.GetBitLength` |
-| System.Text.Json | `FullIntJsonConverter` (applied to the type, .NET 5+): written as a string of decimal digits (`"123"`, safe for readers with double numbers); a string or a number is read |
+| System.Text.Json | `FullIntJsonConverter` (applied to the type, .NET 5+): written as a string of decimal digits (`"123"`, safe for readers with double numbers, the invariant culture); a string or a number is read |
 
 ## Generic math (.NET 7+)
 
@@ -126,9 +126,7 @@ The members below are on every target framework; on .NET 7+ they also implement 
 |---|---|
 | `IsPow2`, `Log2`, `PopCount`, `TrailingZeroCount`, `LeadingZeroCount`, `RotateLeft`, `RotateRight`, `>>>` | On the shortest two's complement form in **64-bit words**. `BigInteger` uses 32-bit words, so `LeadingZeroCount`, the bit counts of negative values, `>>>` and the rotations can differ from it; every arithmetic result is the same. |
 | `DivRem(a, b)` | A `(Quotient, Remainder)` tuple |
-| `Parse` / `TryParse` with `NumberStyles` and a provider | `Integer` (white space, the provider's sign, decimal digits; no octal) and `HexNumber` (two's complement, as `BigInteger`: `"FF"` is −1, `"0FF"` is 255); other styles: `ArgumentException` |
-| `TryFormat(Span<char>, …)` | The formats of `ToString` |
-| `ToString(IFormatProvider)`, `Parse(string, NumberStyles)`, `TryParse(ReadOnlySpan<char>, out x)` | `BigInteger`'s overloads |
+| `Parse` / `TryParse` with `NumberStyles` and a provider, `TryFormat(Span<char>, …)`, `ToString(IFormatProvider)` | See [Parsing](#parsing) and [Formatting](#formatting) |
 
 ## C++ (`fullnumerics::FullInt`)
 

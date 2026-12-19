@@ -181,7 +181,7 @@ namespace FullNumerics.Tests
             {
                 var f = F(b);
                 CollectionAssert.AreEqual(b.ToByteArray(), f.ToByteArray());
-                Assert.AreEqual(f.ToString(), f.ToString(CultureInfo.InvariantCulture));
+                Assert.AreEqual(b.ToString(CultureInfo.InvariantCulture), f.ToString(CultureInfo.InvariantCulture));
                 Assert.AreEqual(b.IsPowerOfTwo, f.IsPowerOfTwo, $"IsPowerOfTwo({b})");
                 Assert.AreEqual(b.IsEven, FullInt.IsEvenInteger(f));
                 Assert.AreEqual(!b.IsEven, FullInt.IsOddInteger(f));

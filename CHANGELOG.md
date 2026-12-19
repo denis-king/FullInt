@@ -12,11 +12,13 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 - .NET: `ToString(null)` no longer compiles - it is ambiguous between `ToString(string?)` and the new `ToString(IFormatProvider?)`, as with `BigInteger`. Write `ToString()` or cast the `null`.
 - .NET: `Max`, `Min`, `Abs` and unary `+` return a copy instead of the argument object (see Fixed). Code comparing the result with `ReferenceEquals` sees a new object.
+- .NET: text as `BigInteger`'s (the rules of .NET 10 on every target framework). `ToString("X")` and `"B"` write two's complement (255 is `"0FF"`, −255 `"F01"`; was `"FF"`, `"-FF"`), so hexadecimal text reads back with `NumberStyles.HexNumber`. `ToString()` and the provider overloads write the culture's negative sign (U+2212 in sv-SE, as `BigInteger`; `ToString(CultureInfo.InvariantCulture)` for a fixed form). `Parse(string)` / `TryParse(string, out)` are `NumberStyles.Integer` with the current culture: no `"0x1F"` any more (`Parse(s, NumberStyles.HexNumber)`), only ASCII white space around.
 - .NET: the in-place methods name their parameters `(result, left, right)` (`ShiftLeft` / `ShiftRight`: `(result, value, shift)`); calls with named arguments `a:` / `b:` need the new names.
 
 ### Added
 
 - .NET, `BigInteger` parity: comparisons, `CompareTo` and `Equals` with `long` and `ulong` (no `FullInt` made for them); the static `Add`, `Subtract`, `Multiply`, `Divide`, `Remainder`; `Clamp`, `CopySign`, `MaxMagnitude`, `MinMagnitude`; `Log`, `Log(x, base)`, `Log10` (double); `IsPowerOfTwo`; the static `IsEvenInteger`, `IsOddInteger`, `IsPositive` and - with C# 14 - `IsNegative` (an extension next to the instance property); constructors from `double`, `float`, `decimal`, `byte[]`; conversions from `char`, `nint`, `nuint`, `Complex` and to `byte`, `sbyte`, `short`, `ushort`, `char`, `nint`, `nuint`; `ToByteArray()`, `ToString(IFormatProvider)`, `Parse(string, NumberStyles)`, `TryParse(ReadOnlySpan<char>, out)`.
+- .NET: every `NumberStyles` of `BigInteger` (`Number`, `Float`, `Currency`, `Any`, `AllowBinarySpecifier`: group separators, a decimal point with zeros after it, an exponent, parentheses, a trailing sign, the currency symbol) and every format (`"N"`, `"F"`, `"C"`, `"P"`, `"E"`, `"G"` / `"R"`, custom formats). Checked against `BigInteger` in every culture of .NET.
 - .NET: the `netstandard2.0` build (.NET Framework) has the same members as `net8.0`: `IsPow2`, `Log2`, `PopCount`, `TrailingZeroCount`, `LeadingZeroCount`, the rotations, `>>>`, the `DivRem` tuple, `Parse` / `TryParse` with `NumberStyles` and a provider, `TryFormat` used to be .NET 7+ only.
 - The API of number theory and exact integer roots, fixed for 1.0 and declared (C# and C++; the arguments are checked, the bodies follow in this version): `IntegerSqrt`, `IntegerSqrtRem`, `IntegerRoot`, `IntegerRootRem`, `IsPerfectSquare`, `IsPerfectPower`, `GreatestCommonDivisor`, `LeastCommonMultiple`, `ExtendedGcd`, `ModPow`, `ModInverse`, `TryModInverse`, `JacobiSymbol`, `Factorial`, `Binomial`, `IsProbablePrime`, `NextProbablePrime`, `GetDecimalDigitCount`.
 - C++: `Max`, `Min`, `Clamp`, `CopySign`, `MaxMagnitude`, `MinMagnitude`, `Log`, `Log10`, `Log2`, `IsPowerOfTwo()`.
@@ -25,7 +27,11 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 
 ### Fixed
 
-- .NET: `Max`, `Min`, `Abs`, unary `+`, the rotation by 0 and the magnitudes handed back an argument object; written later by the in-place API (`FullInt.Add(m, m, 1)`), it changed the argument too. They return copies now (the storage is shared until one is written).
+- .NET: `Max`, `Min`, `Abs`, unary `+`, the rotation by 0, the magnitudes and generic math's `MaxNumber` / `MinNumber` handed back an argument object; written later by the in-place API (`FullInt.Add(m, m, 1)`), it changed the argument too. They return copies now (the storage is shared until one is written).
+- .NET: a shift by `int.MinValue` (`<<`, `>>`, `>>>`, the in-place `ShiftLeft` / `ShiftRight`) recursed until the stack overflowed; `RotateRight` by `int.MinValue` turned the wrong way. C++: a shift by `INT32_MIN` was one bit short. Now 2³¹ bits, as `BigInteger`.
+- .NET: `CreateChecked` / `CreateSaturating` / `CreateTruncating` from `FullInt` to `FullInt` threw `NotSupportedException`.
+- .NET: the culture's negative sign: a minus-like one (U+2212, sv-SE / nb-NO / fi-FI on .NET 5+) did not take `-`, and `ToString(provider)` ignored the provider's sign, so `Parse(x.ToString(c), c)` failed.
+- .NET: `FullIntJsonConverter` writes and reads the invariant form whatever the culture.
 
 ## 1.0.0-preview.2
 

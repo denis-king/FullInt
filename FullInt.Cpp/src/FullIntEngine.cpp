@@ -1002,7 +1002,9 @@ void FullIntEngine::bitwiseIntoAliased(FullInt& result, int op, const FullInt& v
 
 FullInt FullIntEngine::shiftLeftGeneral(const FullInt& value, int shift)
 {
-    if (shift < 0) return shiftRight(value, shift == INT32_MIN ? INT32_MAX : -shift);
+    // -INT32_MIN does not exist: 2^31 as 2^31 - 1 and 1 (as BigInteger)
+    if (shift == INT32_MIN) return value.IsZero() ? FullInt() : shiftRight(shiftRight(value, INT32_MAX), 1);
+    if (shift < 0) return shiftRight(value, -shift);
 
     CSpan a = value.Words();
     uint32_t n = (uint32_t)a.size() + (uint32_t)shift / 64 + 1;
@@ -1015,7 +1017,8 @@ FullInt FullIntEngine::shiftLeftGeneral(const FullInt& value, int shift)
 // arithmetic shift: rounds toward negative infinity, like BigInteger
 FullInt FullIntEngine::shiftRightGeneral(const FullInt& value, int shift)
 {
-    if (shift < 0) return shiftLeft(value, shift == INT32_MIN ? INT32_MAX : -shift);
+    if (shift == INT32_MIN) return value.IsZero() ? FullInt() : shiftLeft(shiftLeft(value, INT32_MAX), 1);
+    if (shift < 0) return shiftLeft(value, -shift);
 
     if (!value.neg_)   // zero is never negative
     {

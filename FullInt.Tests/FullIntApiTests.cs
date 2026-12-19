@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using FullNumerics;
@@ -196,31 +197,37 @@ namespace FullNumerics.Tests
             {
                 var v = RandomBig(rnd, 64);
                 var f = (FullInt)v;
-                var abs = BigInteger.Abs(v);
-                string sign = v.Sign < 0 ? "-" : "";
                 Assert.AreEqual(v.ToString(), f.ToString());
                 Assert.AreEqual(v.ToString(), f.ToString("D"));
                 Assert.AreEqual(v.ToString(), f.ToString((string?)null));
-                Assert.AreEqual(sign + abs.ToString("D40"), f.ToString("D40"));
-
-                // BigInteger "X" writes a leading 0 for a positive with the top bit set: trim it
-                string hex = abs.ToString("X").TrimStart('0');
-                if (hex.Length == 0) hex = "0";
-                Assert.AreEqual(sign + hex, f.ToString("X"));
-                Assert.AreEqual(sign + hex.ToLowerInvariant(), f.ToString("x"));
-                Assert.AreEqual(sign + hex.PadLeft(70, '0'), f.ToString("X70"));
-
-                string bin = string.Concat(hex.Select(c => Convert.ToString(Convert.ToInt32(c.ToString(), 16), 2).PadLeft(4, '0'))).TrimStart('0');
-                if (bin.Length == 0) bin = "0";
-                Assert.AreEqual(sign + bin, f.ToString("B"));
+                Assert.AreEqual(v.ToString("D40"), f.ToString("D40"));
+#if NET8_0_OR_GREATER
+                // two's complement, as BigInteger (the "X" of .NET Framework's BigInteger is byte-wise)
+                Assert.AreEqual(v.ToString("X"), f.ToString("X"));
+                Assert.AreEqual(v.ToString("x"), f.ToString("x"));
+                Assert.AreEqual(v.ToString("X70"), f.ToString("X70"));
+                // binary from the hexadecimal: four bits a digit, then the fewest that keep the sign
+                // (.NET 8's BigInteger "B" pads to 32-bit words; .NET 10's is this)
+                string bits = string.Concat(v.ToString("X").Select(c => Convert.ToString(Convert.ToInt32(c.ToString(), 16), 2).PadLeft(4, '0')));
+                int start = 0;
+                while (start < bits.Length - 1 && bits[start] == bits[start + 1]) start++;
+                Assert.AreEqual(bits.Substring(start), f.ToString("B"), $"B of {v}");
+#endif
             }
             Assert.AreEqual("0", new FullInt().ToString("X"));
             Assert.AreEqual("0000", new FullInt().ToString("D4"));
-            Assert.AreEqual("-00FF", new FullInt(-255).ToString("X4"));
+            Assert.AreEqual("0FF", new FullInt(255).ToString("X"));
+            Assert.AreEqual("F01", new FullInt(-255).ToString("X"));
+            Assert.AreEqual("FF01", new FullInt(-255).ToString("X4"));
+            Assert.AreEqual("F", new FullInt(-1).ToString("X"));
+            Assert.AreEqual("80", new FullInt(-128).ToString("X"));
+            Assert.AreEqual("011111111", new FullInt(255).ToString("B"));
+            Assert.AreEqual("1", new FullInt(-1).ToString("B"));
+            Assert.AreEqual("11111110", new FullInt(-2).ToString("B8"));
             Assert.ThrowsException<FormatException>(() => new FullInt(1).ToString("Q"));
-            Assert.ThrowsException<FormatException>(() => new FullInt(1).ToString("Dx"));
+            Assert.AreEqual("Dx", new FullInt(1).ToString("Dx", CultureInfo.InvariantCulture), "not a letter and digits: a custom format, all literal");
             Assert.AreEqual("-12", string.Format("{0}", new FullInt(-12)));
-            Assert.AreEqual("ff", $"{new FullInt(255):x}");
+            Assert.AreEqual("0ff", $"{new FullInt(255):x}");
         }
 
         [TestMethod]
@@ -230,15 +237,15 @@ namespace FullNumerics.Tests
             Assert.AreEqual("-123", FullInt.Parse("-123").ToString());
             Assert.AreEqual("123", FullInt.Parse("+123").ToString());
             Assert.AreEqual("42", FullInt.Parse("  42 ").ToString());
-            Assert.AreEqual("255", FullInt.Parse("0xFF").ToString());
-            Assert.AreEqual("-255", FullInt.Parse("-0xff").ToString());
+            Assert.AreEqual("255", FullInt.Parse("0FF", NumberStyles.HexNumber).ToString());
             Assert.AreEqual("17", FullInt.Parse("017").ToString(), "leading zeros: decimal, no octal");
             Assert.AreEqual("-8", FullInt.Parse("-008").ToString());
             Assert.AreEqual("0", FullInt.Parse("000").ToString());
             string longText = "9" + new string('0', 5000);
             Assert.AreEqual(longText, FullInt.Parse(longText).ToString());
 
-            foreach (var bad in new[] { "", " ", "-", "+", "12a", "1 2", "0x", "0xG", "--1", "1.5", "1e5", "٣" })
+            // "0x": not BigInteger's (hexadecimal: NumberStyles.HexNumber)
+            foreach (var bad in new[] { "", " ", "-", "+", "12a", "1 2", "0x", "0xFF", "-0xff", "0xG", "--1", "1.5", "1e5", "٣", "\u00a05" })
             {
                 Assert.ThrowsException<FormatException>(() => FullInt.Parse(bad), $"'{bad}'");
                 Assert.IsFalse(FullInt.TryParse(bad, out var r), $"'{bad}'");

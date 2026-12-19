@@ -320,119 +320,7 @@ namespace FullNumerics
             return true;
         }
 
-        // ---- text ----
-
-        /// <summary>
-        /// Decimal digits with an optional sign: "-123", "+5", "  42 " (white space around is
-        /// allowed), leading zeros included ("017" is 17). Also "0x1F" (hexadecimal).
-        /// </summary>
-        public static FullInt Parse(string value)
-        {
-            if (value is null) throw new ArgumentNullException(nameof(value));
-            if (!TryNormalize(value, out var text)) throw new FormatException("The value could not be parsed as an integer.");
-            return _engine.ToFullInt(text);
-        }
-
-        public static bool TryParse(string? value, out FullInt result)
-        {
-            if (value != null && TryNormalize(value, out var text))
-            {
-                try
-                {
-                    result = _engine.ToFullInt(text);
-                    return true;
-                }
-                catch (FormatException) { }
-                catch (OverflowException) { }
-            }
-            result = new FullInt();
-            return false;
-        }
-
-        // trims, drops a '+', checks the digits of the form the engine reads
-        private static bool TryNormalize(string value, out string text)
-        {
-            text = value.Trim();
-            int i = 0;
-            bool negative = false;
-            if (text.Length > 0 && (text[0] == '-' || text[0] == '+'))
-            {
-                negative = text[0] == '-';
-                i = 1;
-            }
-            bool hex = text.Length >= i + 2 && text[i] == '0' && (text[i + 1] == 'x' || text[i + 1] == 'X');
-            int digitsFrom = hex ? i + 2 : i;
-            if (digitsFrom >= text.Length) return false;
-            for (int j = digitsFrom; j < text.Length; j++)
-            {
-                char c = text[j];
-                bool ok = hex ? (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-                              : c >= '0' && c <= '9';
-                if (!ok) return false;
-            }
-            text = (negative ? "-" : "") + text.Substring(i);
-            return true;
-        }
-
-        /// <summary>Decimal.</summary>
-        public override string ToString() => _engine.ToString(this, 10);
-
-        /// <summary>
-        /// "D" (or null / empty): decimal; "X" / "x": hexadecimal, upper / lower case; "B": binary.
-        /// A number after the letter is the least number of digits (zeros in front). Negative
-        /// values get a '-' before the digits of the magnitude (not two's complement).
-        /// </summary>
-        public string ToString(string? format) => ToString(format, null);
-
-        public string ToString(string? format, IFormatProvider? formatProvider)
-        {
-            if (string.IsNullOrEmpty(format)) return ToString();
-            char kind = format![0];
-            int precision = 0;
-            if (format.Length > 1 && !int.TryParse(format.Substring(1), NumberStyles.None, CultureInfo.InvariantCulture, out precision))
-                throw new FormatException($"Format '{format}' is not supported.");
-            string digits;
-            switch (kind)
-            {
-                case 'D':
-                case 'd':
-                    digits = _engine.ToString(IsNegative ? Negate(this) : this, 10);
-                    break;
-                case 'X':
-                case 'x':
-                    digits = Digits(4, kind == 'x');
-                    break;
-                case 'B':
-                case 'b':
-                    digits = Digits(1, false);
-                    break;
-                default:
-                    throw new FormatException($"Format '{format}' is not supported.");
-            }
-            if (digits.Length < precision) digits = new string('0', precision - digits.Length) + digits;
-            return IsNegative ? "-" + digits : digits;
-        }
-
-        // the magnitude in base 2^bits (1: binary, 4: hex), no leading zeros
-        private string Digits(int bits, bool lower)
-        {
-            int top = Top();
-            int perWord = 64 / bits;
-            var sb = new StringBuilder((_value.Length - top) * perWord);
-            string alphabet = lower ? "0123456789abcdef" : "0123456789ABCDEF";
-            ulong mask = (1UL << bits) - 1;
-            for (int i = top; i < _value.Length; i++)
-            {
-                ulong w = _value[i];
-                for (int d = perWord - 1; d >= 0; d--)
-                {
-                    int digit = (int)((w >> (d * bits)) & mask);
-                    if (sb.Length == 0 && digit == 0 && !(i == _value.Length - 1 && d == 0)) continue;
-                    sb.Append(alphabet[digit]);
-                }
-            }
-            return sb.ToString();
-        }
+        // ---- text: FullInt.Text.cs ----
 
         // base 2..16 with the engine's prefixes ("0x" for 16); the tests' format
         internal string ToString(byte radix) => _engine.ToString(this, radix);
@@ -670,14 +558,15 @@ namespace FullNumerics
             {
                 throw new System.Text.Json.JsonException($"A FullInt is a string or a number, not {reader.TokenType}.");
             }
-            if (text is null || !FullInt.TryParse(text, out var result))   // digits only: no fraction, no exponent
+            // invariant: white space, a '-' or '+', decimal digits (no fraction, no exponent)
+            if (text is null || !FullInt.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result))
                 throw new System.Text.Json.JsonException("The value is not an integer.");
             return result;
         }
 
         public override void Write(System.Text.Json.Utf8JsonWriter writer, FullInt value, System.Text.Json.JsonSerializerOptions options)
         {
-            writer.WriteStringValue(value.ToString());
+            writer.WriteStringValue(value.ToString(CultureInfo.InvariantCulture));
         }
     }
 #endif

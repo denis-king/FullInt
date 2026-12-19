@@ -42,7 +42,7 @@ FullInt b = 42;                              // from any integer type
 
 var p = FullInt.Pow(a, 100) * b;
 var (q, r) = FullInt.DivRem(p, a);           // .NET 7+; DivRem(p, a, out r) everywhere
-Console.WriteLine(p.ToString("X"));          // D (default), X, x, B
+Console.WriteLine(p.ToString("X"));          // BigInteger's formats: D, X, B, N, E, ...
 ```
 
 ## What is in it

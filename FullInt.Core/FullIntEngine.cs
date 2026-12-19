@@ -778,6 +778,8 @@ namespace FullNumerics
 
         private FullInt shiftLeftGeneral(FullInt value, int shift)
         {
+            // -int.MinValue is int.MinValue: 2^31 as 2^31 - 1 and 1 (as BigInteger)
+            if (shift == int.MinValue) return value.IsZero ? new FullInt() : shiftRight(shiftRight(value, int.MaxValue), 1);
             if (shift < 0) return shiftRight(value, -shift);
 
             var a = FullHelper.DeleteZeros(value.value);
@@ -789,6 +791,7 @@ namespace FullNumerics
         // arithmetic shift: rounds toward negative infinity, like BigInteger
         private FullInt shiftRightGeneral(FullInt value, int shift)
         {
+            if (shift == int.MinValue) return value.IsZero ? new FullInt() : shiftLeft(shiftLeft(value, int.MaxValue), 1);
             if (shift < 0) return shiftLeft(value, -shift);
 
             var a = FullHelper.DeleteZeros(value.value);
