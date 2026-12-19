@@ -71,7 +71,7 @@ Linux x64 / ARM64 and macOS Apple Silicon. In a manifest-mode project, next to `
       "kind": "git",
       "repository": "https://github.com/denis-king/FullInt",
       "reference": "vcpkg-registry",
-      "baseline": "c31e998c25f3783c4837a529429a23193ee89113",
+      "baseline": "f316963553b46fe9704602e6585444a74377b71d",
       "packages": [ "fullint" ]
     }
   ]
@@ -81,7 +81,7 @@ Linux x64 / ARM64 and macOS Apple Silicon. In a manifest-mode project, next to `
 The two baselines are full 40-character commit hashes:
 - `default-registry`: the commit of the vcpkg you use, `git -C <vcpkg> rev-parse HEAD`;
 - this registry: the newest commit of the branch, `git ls-remote https://github.com/denis-king/FullInt vcpkg-registry`
-  (`c31e998…` above is the one with 1.0.0-preview.1).
+  (`f316963…` above is the one with 1.0.0-preview.2).
 
 `vcpkg x-update-baseline` moves both to the newest commits later, when a new version is out. Run on
 placeholders instead of hashes, it fills them in too, but then reports an error about the old value; the
