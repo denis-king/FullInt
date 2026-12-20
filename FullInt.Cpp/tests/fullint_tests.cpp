@@ -9,6 +9,8 @@
 #include <fullnumerics/Tuning.h>
 #include <gmp.h>
 
+namespace fullnumerics { extern int GcdDoubleFrom; }   // Gcd.cpp: the Lehmer threshold, moved by a test
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -171,6 +173,43 @@ void CheckSingle(const FullInt& a)
 // the BigInteger-parity helpers (as C#): Max / Min / Clamp / CopySign / the magnitudes, the
 // logarithms against <cmath> on values that are exact doubles, IsPowerOfTwo, Log2; the number
 // theory stubs check their arguments already
+// the greatest common divisor and the least common multiple against GMP: both Lehmer ways (the
+// threshold moved to 2 and out of reach), random values, a common factor, Fibonacci neighbours
+void GcdAgainstGmp()
+{
+    using namespace fullnumerics;
+    int saved = GcdDoubleFrom;
+    auto check = [](const FullInt& a, const FullInt& b)
+    {
+        Mpz ma, mb, e;
+        ToMpz(a, ma.v);
+        ToMpz(b, mb.v);
+        mpz_gcd(e.v, ma.v, mb.v);
+        CHECK(Same(GreatestCommonDivisor(a, b), e.v), Desc("gcd", a, b));
+        CHECK(Same(GreatestCommonDivisor(b, a), e.v), Desc("gcd swapped", a, b));
+        mpz_lcm(e.v, ma.v, mb.v);
+        CHECK(Same(LeastCommonMultiple(a, b), e.v), Desc("lcm", a, b));
+    };
+    for (int from : { 96, 2, 1 << 30 })
+    {
+        GcdDoubleFrom = from;
+        for (int i = 0; i < 1500; i++)
+        {
+            int wa = 1 + (int)(rng() % (i % 25 == 0 ? 250 : 12)), wb = 1 + (int)(rng() % (i % 25 == 0 ? 250 : 12));
+            FullInt a = RandomValue(wa), b = RandomValue(wb), c = RandomValue(1 + (int)(rng() % 6));
+            check(a, b);
+            check(a * c, b * c);
+        }
+        check(FullInt(0), FullInt(0));
+        check(FullInt(0), FullInt(-7));
+        FullInt f0(0), f1(1);
+        for (int i = 0; i < 4000; i++) { FullInt t = f0 + f1; f0 = f1; f1 = t; }
+        check(f1, f0);
+        check(f1 * FullInt(6), f0 * FullInt(4));
+    }
+    GcdDoubleFrom = saved;
+}
+
 void ParityHelpers()
 {
     using namespace fullnumerics;
@@ -1608,6 +1647,7 @@ int main()
 
     EdgeCases();
     ParityHelpers();
+    GcdAgainstGmp();
     SubCmpNKernel();
     CompareKernels();
     MultiplyThresholds();

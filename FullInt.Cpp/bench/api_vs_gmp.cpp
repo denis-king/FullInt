@@ -292,6 +292,7 @@ int main(int argc, char** argv)
         row("cmp", [&] { sink = a > a2; }, [&] { sink = mpz_cmp(ga, ga2); });
         row("todec", [&] { s = a.ToString(); }, [&] { mpz_get_str(gbuf.data(), 10, ga); s = std::string(gbuf.data()); });
         row("parse", [&] { r = FullInt::Parse(text); }, [&] { fresh([&](mpz_ptr t) { mpz_set_str(t, text.c_str(), 10); }); });
+        row("gcd", [&] { r = fullnumerics::GreatestCommonDivisor(a, b); }, [&] { fresh([&](mpz_ptr t) { mpz_gcd(t, ga, gb); }); });
 
         mpz_clears(ga, gb, gc, ga2, gr, nullptr);
     }

@@ -132,6 +132,13 @@ The members below are on every target framework; on .NET 7+ they also implement 
 
 The same semantics with C++ conventions: value type (copies are deep, moves are cheap), `^` is XOR, `ToString()` is decimal, `operator<<` on streams. Words: `FullInt::FromWords`, `ToWords` with `WordOrder`; bytes: `FromBytes`, `ToBytes`; `static_cast` to the integer types (`std::overflow_error` out of range), to `double` / `float` (correctly rounded), `FromDouble`, `GetBitLength`, `IsPowerOfTwo()`. Free functions: `Pow`, `Abs`, `DivRem`, `Max`, `Min`, `Clamp` (`std::invalid_argument` when `min > max`), `CopySign`, `MaxMagnitude`, `MinMagnitude`, `Log`, `Log10` (double), `Log2` (`int64_t`). Generic code is templates there: no interfaces needed.
 
+## Number theory
+
+| Member | Semantics |
+|---|---|
+| `GreatestCommonDivisor(a, b)` | At least 0, as `BigInteger`; `GreatestCommonDivisor(0, 0)` is 0. Binary on one word, Lehmer's algorithm on longer numbers (cofactors from the top 62 bits; from 96 words from the top 128) |
+| `LeastCommonMultiple(a, b)` | At least 0; 0 when either is 0 |
+
 ## Planned
 
 The API below is fixed for 1.0 and declared already (C# and C++: the arguments are checked; the bodies come in `1.0.0-preview.3`, until then `NotImplementedException` / `std::logic_error`). The results are integers; the fractional versions (`Sqrt`, `RootN`, `Exp`, ...) belong to the planned FullDecimal.
@@ -141,7 +148,7 @@ The API below is fixed for 1.0 and declared already (C# and C++: the arguments a
 | `IntegerSqrt(x)`, `IntegerSqrtRem(x)` | ⌊√x⌋; with the remainder as a `(Root, Remainder)` tuple (C++: an out parameter). `ArgumentOutOfRangeException` for x < 0 |
 | `IntegerRoot(x, n)`, `IntegerRootRem(x, n)` | The n-th root truncated toward zero (a negative x for an odd n) |
 | `IsPerfectSquare(x)`, `IsPerfectPower(x)` | |
-| `GreatestCommonDivisor(a, b)`, `LeastCommonMultiple(a, b)`, `ExtendedGcd(a, b)` | At least 0; `ExtendedGcd` gives `(Gcd, X, Y)` with a·X + b·Y = Gcd |
+| `ExtendedGcd(a, b)` | `(Gcd, X, Y)` with a·X + b·Y = Gcd, Gcd at least 0 |
 | `ModPow(value, exponent, modulus)` | As `BigInteger.ModPow`: the sign of `value`; a negative exponent throws |
 | `ModInverse(value, modulus)`, `TryModInverse(value, modulus, out x)` | x in [0, \|modulus\|); no inverse: `ArithmeticException` / false |
 | `JacobiSymbol(a, n)` | −1, 0 or 1; n odd and positive |

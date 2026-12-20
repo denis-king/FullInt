@@ -50,8 +50,7 @@ bool IsPerfectSquare(const FullInt& value)
 }
 
 bool IsPerfectPower(const FullInt& /*value*/) { NotYet("IsPerfectPower"); }
-FullInt GreatestCommonDivisor(const FullInt& /*left*/, const FullInt& /*right*/) { NotYet("GreatestCommonDivisor"); }
-FullInt LeastCommonMultiple(const FullInt& /*left*/, const FullInt& /*right*/) { NotYet("LeastCommonMultiple"); }
+// GreatestCommonDivisor, LeastCommonMultiple: Gcd.cpp
 FullInt ExtendedGcd(const FullInt& /*left*/, const FullInt& /*right*/, FullInt& /*x*/, FullInt& /*y*/) { NotYet("ExtendedGcd"); }
 
 FullInt ModPow(const FullInt& /*value*/, const FullInt& exponent, const FullInt& modulus)

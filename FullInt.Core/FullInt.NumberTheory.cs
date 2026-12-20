@@ -61,10 +61,14 @@ namespace FullNumerics
         // ---- divisors ----
 
         /// <summary>The greatest common divisor, at least 0; GreatestCommonDivisor(0, 0) is 0 (as BigInteger).</summary>
-        public static FullInt GreatestCommonDivisor(FullInt left, FullInt right) => throw NotYet(nameof(GreatestCommonDivisor));
+        public static FullInt GreatestCommonDivisor(FullInt left, FullInt right) => Gcd.Of(left, right);
 
         /// <summary>The least common multiple, at least 0; 0 when either is 0.</summary>
-        public static FullInt LeastCommonMultiple(FullInt left, FullInt right) => throw NotYet(nameof(LeastCommonMultiple));
+        public static FullInt LeastCommonMultiple(FullInt left, FullInt right)
+        {
+            if (left.IsZero || right.IsZero) return new FullInt();
+            return Abs(left) / Gcd.Of(left, right) * Abs(right);
+        }
 
         /// <summary>Gcd (at least 0) and X, Y with left·X + right·Y = Gcd (the minimal pair).</summary>
         public static (FullInt Gcd, FullInt X, FullInt Y) ExtendedGcd(FullInt left, FullInt right) => throw NotYet(nameof(ExtendedGcd));
