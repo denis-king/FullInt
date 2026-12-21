@@ -143,6 +143,7 @@ add_library(fullint STATIC
     src/NumberTheory.cpp
     src/DecimalDigits.cpp
     src/Rounding.cpp
+    src/Sqrt.cpp
     src/Gcd.cpp
     src/ModPow.cpp
     src/Words.cpp)

@@ -19,17 +19,7 @@ static void CheckRoot(const FullInt& value, int degree)
     if (value.IsNegative() && (degree & 1) == 0) throw std::out_of_range("An even root of a negative value.");
 }
 
-FullInt IntegerSqrt(const FullInt& value)
-{
-    if (value.IsNegative()) throw std::out_of_range("The square root of a negative value.");
-    NotYet("IntegerSqrt");
-}
-
-FullInt IntegerSqrtRem(const FullInt& value, FullInt& /*remainder*/)
-{
-    if (value.IsNegative()) throw std::out_of_range("The square root of a negative value.");
-    NotYet("IntegerSqrtRem");
-}
+// IntegerSqrt, IntegerSqrtRem, IsPerfectSquare: Sqrt.cpp
 
 FullInt IntegerRoot(const FullInt& value, int degree)
 {
@@ -41,12 +31,6 @@ FullInt IntegerRootRem(const FullInt& value, int degree, FullInt& /*remainder*/)
 {
     CheckRoot(value, degree);
     NotYet("IntegerRootRem");
-}
-
-bool IsPerfectSquare(const FullInt& value)
-{
-    if (value.IsNegative()) return false;
-    NotYet("IsPerfectSquare");
 }
 
 bool IsPerfectPower(const FullInt& /*value*/) { NotYet("IsPerfectPower"); }

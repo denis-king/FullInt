@@ -391,6 +391,42 @@ void RoundingAgainstGmp()
     CHECK(static_cast<int>(RoundingMode{}) == 0 && FULLINT_VERSION >= FULLINT_MAKE_VERSION(1, 0, 0), "RoundingMode default, FULLINT_VERSION");
 }
 
+void SqrtAgainstGmp()
+{
+    using namespace fullnumerics;
+    auto check = [](const FullInt& v) {
+        Mpz mv, s, r;
+        ToMpz(v, mv.v);
+        mpz_sqrtrem(s.v, r.v, mv.v);
+        FullInt fr, fs = IntegerSqrtRem(v, fr);
+        CHECK(Same(fs, s.v) && Same(fr, r.v), "IntegerSqrtRem");
+        CHECK(Same(IntegerSqrt(v), s.v), "IntegerSqrt");
+        CHECK(IsPerfectSquare(v) == (mpz_perfect_square_p(mv.v) != 0), "IsPerfectSquare");
+    };
+    for (int v = 0; v <= 5000; v++) check(FullInt(v));
+    for (int i = 0; i < 1500; i++)
+    {
+        FullInt k = Abs(RandomValue(1 + (int)(rng() % (i < 1300 ? 20 : 400))));
+        FullInt k2 = k * k;
+        check(k2);
+        if (!k2.IsZero()) check(k2 - 1);
+        check(k2 + 1);
+        check(k2 + (k << 1));
+        check(Abs(RandomValue(1 + (int)(rng() % (i < 1300 ? 40 : 800)))));
+    }
+    for (int b = 1; b <= 1300; b++)
+    {
+        FullInt p = FullInt(1) << b;
+        check(p);
+        check(p - 1);
+        check(p + 1);
+    }
+    CHECK(!IsPerfectSquare(FullInt(-4)), "IsPerfectSquare negative");
+    bool threw = false;
+    try { (void)IntegerSqrt(FullInt(-1)); } catch (const std::out_of_range&) { threw = true; }
+    CHECK(threw, "IntegerSqrt negative");
+}
+
 void DecimalDigitsAgainstGmp()
 {
     using namespace fullnumerics;
@@ -1946,6 +1982,7 @@ int main()
     WordOpsAgainstGmp();
     DecimalDigitsAgainstGmp();
     RoundingAgainstGmp();
+    SqrtAgainstGmp();
     SubCmpNKernel();
     CompareKernels();
     MultiplyThresholds();

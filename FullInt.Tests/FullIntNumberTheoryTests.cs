@@ -230,5 +230,39 @@ namespace FullNumerics.Tests
             FullInt.Divide(r, r, (FullInt)BigInteger.Pow(10, 100));
             Assert.AreEqual(21, r.GetDecimalDigitCount());
         }
+
+        private static void CheckSqrt(BigInteger v)
+        {
+            var (s, r) = FullInt.IntegerSqrtRem((FullInt)v);
+            BigInteger bs = (BigInteger)s, br = (BigInteger)r;
+            Assert.IsTrue(bs * bs <= v && v < (bs + 1) * (bs + 1), $"sqrt({v}) = {bs}");
+            Assert.AreEqual(v - bs * bs, br, $"remainder of {v}");
+            Assert.AreEqual(bs, (BigInteger)FullInt.IntegerSqrt((FullInt)v), "IntegerSqrt");
+            Assert.AreEqual(br.IsZero, FullInt.IsPerfectSquare((FullInt)v), $"IsPerfectSquare({v})");
+        }
+
+        [TestMethod]
+        public void IntegerSqrt_ByDefinition()
+        {
+            for (int v = 0; v <= 5000; v++) CheckSqrt(v);
+            var rnd = new Random(1223);
+            for (int i = 0; i < 1500; i++)
+            {
+                var k = BigInteger.Abs(RandomBig(rnd, i < 1300 ? 20 : 400));
+                CheckSqrt(k * k);
+                CheckSqrt(k * k - 1 < 0 ? 0 : k * k - 1);
+                CheckSqrt(k * k + 1);
+                CheckSqrt(k * k + 2 * k);   // the largest with root k
+                CheckSqrt(BigInteger.Abs(RandomBig(rnd, i < 1300 ? 40 : 800)));
+            }
+            for (int b = 1; b <= 1300; b++)
+            {
+                var p = BigInteger.One << b;
+                CheckSqrt(p); CheckSqrt(p - 1); CheckSqrt(p + 1);
+            }
+            Assert.IsFalse(FullInt.IsPerfectSquare((FullInt)(-4)));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.IntegerSqrt((FullInt)(-1)));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.IntegerSqrtRem((FullInt)(-1)));
+        }
     }
 }

@@ -7,7 +7,7 @@ namespace FullNumerics
     public sealed partial class FullInt
     {
         // the magnitude's bit length (0 for zero)
-        private long MagnitudeBitLength()
+        internal long MagnitudeBitLength()
         {
             int top = Top();
             ulong w = _value[top];

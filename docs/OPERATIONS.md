@@ -148,6 +148,8 @@ The same semantics with C++ conventions: value type (copies are deep, moves are 
 |---|---|
 | `GreatestCommonDivisor(a, b)` | At least 0, as `BigInteger`; `GreatestCommonDivisor(0, 0)` is 0. Binary on one word, Lehmer's algorithm on longer numbers (cofactors from the top 62 bits; from 96 words from the top 128) |
 | `LeastCommonMultiple(a, b)` | At least 0; 0 when either is 0 |
+| `IntegerSqrt(x)`, `IntegerSqrtRem(x)` | ⌊√x⌋; with the remainder x − root² as a `(Root, Remainder)` tuple (C++: an out parameter). `ArgumentOutOfRangeException` for x < 0. Zimmermann's recursive square root split by bits (one division of a half by a quarter and one square of a quarter a level); up to 128 bits the double's root with exact corrections |
+| `IsPerfectSquare(x)` | False for a negative x. The residues modulo 64 and 45045 (9·5·7·11·13) reject all but about one in a hundred non-squares before the root |
 | `RoundingMode` | `HalfEven` (= 0, the default), `HalfUp`, `HalfDown` (to the nearest, a tie to the even neighbour / away from zero / toward zero), `Down` (toward zero), `Up` (away from zero, as in Java and the decimal specification; not toward +∞ as in MPFR), `Floor`, `Ceiling`. C++: `enum class RoundingMode` in `<fullnumerics/RoundingMode.h>` |
 | `Divide(a, b, mode)`, `Divide(result, a, b, mode)` | The quotient rounded by the mode (`/` and `Divide(a, b)` truncate, as `Down`): the truncated quotient moved one step away from zero when the mode asks; halves by 2·\|remainder\| against \|b\|, no doubled copy |
 | `MultiplyByPow10(a, k)`, `MultiplyByPow10(result, a, k)` | a·10^k, k ≥ 0 (`ArgumentOutOfRangeException` otherwise): one word up to 10^19, beyond (a·2^k)·5^k |
@@ -162,9 +164,8 @@ The API below is fixed for 1.0 and declared already (C# and C++: the arguments a
 
 | Member | Semantics |
 |---|---|
-| `IntegerSqrt(x)`, `IntegerSqrtRem(x)` | ⌊√x⌋; with the remainder as a `(Root, Remainder)` tuple (C++: an out parameter). `ArgumentOutOfRangeException` for x < 0 |
 | `IntegerRoot(x, n)`, `IntegerRootRem(x, n)` | The n-th root truncated toward zero (a negative x for an odd n) |
-| `IsPerfectSquare(x)`, `IsPerfectPower(x)` | |
+| `IsPerfectPower(x)` | |
 | `ExtendedGcd(a, b)` | `(Gcd, X, Y)` with a·X + b·Y = Gcd, Gcd at least 0 |
 | `ModInverse(value, modulus)`, `TryModInverse(value, modulus, out x)` | x in [0, \|modulus\|); no inverse: `ArithmeticException` / false |
 | `JacobiSymbol(a, n)` | −1, 0 or 1; n odd and positive |

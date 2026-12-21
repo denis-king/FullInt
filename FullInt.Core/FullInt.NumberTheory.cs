@@ -15,14 +15,15 @@ namespace FullNumerics
         public static FullInt IntegerSqrt(FullInt value)
         {
             if (value.IsNegative) throw new ArgumentOutOfRangeException(nameof(value), "The square root of a negative value.");
-            throw NotYet(nameof(IntegerSqrt));
+            return SquareRoot.Root(value, out _, wantRemainder: false);
         }
 
         /// <summary>floor(sqrt(value)) and value - Root²; ArgumentOutOfRangeException for a negative value.</summary>
         public static (FullInt Root, FullInt Remainder) IntegerSqrtRem(FullInt value)
         {
             if (value.IsNegative) throw new ArgumentOutOfRangeException(nameof(value), "The square root of a negative value.");
-            throw NotYet(nameof(IntegerSqrtRem));
+            var root = SquareRoot.Root(value, out var remainder, wantRemainder: true);
+            return (root, remainder!);
         }
 
         /// <summary>
@@ -51,8 +52,7 @@ namespace FullNumerics
         /// <summary>True when value = a² for an integer a (0 and 1 too); false for a negative value.</summary>
         public static bool IsPerfectSquare(FullInt value)
         {
-            if (value.IsNegative) return false;
-            throw NotYet(nameof(IsPerfectSquare));
+            return SquareRoot.IsSquare(value);
         }
 
         /// <summary>True when value = a^k for integers a and k &gt;= 2 (0, 1 and -1 too).</summary>
