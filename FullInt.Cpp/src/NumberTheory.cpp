@@ -53,12 +53,7 @@ bool IsPerfectPower(const FullInt& /*value*/) { NotYet("IsPerfectPower"); }
 // GreatestCommonDivisor, LeastCommonMultiple: Gcd.cpp
 FullInt ExtendedGcd(const FullInt& /*left*/, const FullInt& /*right*/, FullInt& /*x*/, FullInt& /*y*/) { NotYet("ExtendedGcd"); }
 
-FullInt ModPow(const FullInt& /*value*/, const FullInt& exponent, const FullInt& modulus)
-{
-    if (exponent.IsNegative()) throw std::out_of_range("The exponent must be non-negative.");
-    if (modulus.IsZero()) throw std::domain_error("division by zero");
-    NotYet("ModPow");
-}
+// ModPow: ModPow.cpp
 
 FullInt ModInverse(const FullInt& /*value*/, const FullInt& modulus)
 {

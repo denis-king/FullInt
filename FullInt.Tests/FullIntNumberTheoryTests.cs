@@ -122,5 +122,83 @@ namespace FullNumerics.Tests
             Assert.IsTrue(FullInt.LeastCommonMultiple(0, 5).IsZero);
             Assert.AreEqual(12L, (long)FullInt.LeastCommonMultiple(-4, 6));
         }
+
+        private static void CheckModPow(BigInteger v, BigInteger e, BigInteger m)
+        {
+            var expected = BigInteger.ModPow(v, e, m);
+            FullInt fv = (FullInt)v, fe = (FullInt)e, fm = (FullInt)m;
+            var r = FullInt.ModPow(fv, fe, fm);
+            Assert.AreEqual(expected, (BigInteger)r, $"ModPow({v}, {e}, {m})");
+            Assert.AreEqual(v, (BigInteger)fv, "the arguments are not changed");
+            Assert.AreEqual(e, (BigInteger)fe);
+            Assert.AreEqual(m, (BigInteger)fm);
+        }
+
+        private static BigInteger RandomPositive(Random rnd, int words)
+        {
+            var bytes = new byte[words * 8 + 1];
+            rnd.NextBytes(bytes);
+            bytes[bytes.Length - 1] = 0;
+            return new BigInteger(bytes);
+        }
+
+        [TestMethod]
+        public void ModPow_Random_AsBigInteger()
+        {
+            var rnd = new Random(43);
+            int saved = ModPower.MontgomeryUpTo, savedRedc = ModPower.RedcFrom;
+            try
+            {
+                foreach (int upTo in new[] { int.MaxValue, 0 })   // every way at every length
+                foreach (int redc in new[] { 8, 1, int.MaxValue })
+                {
+                    ModPower.MontgomeryUpTo = upTo;
+                    ModPower.RedcFrom = redc;
+                    foreach (int words in new[] { 1, 2, 3, 5, 8, 17, 33, 40 })
+                    {
+                        for (int i = 0; i < 12; i++)
+                        {
+                            var m = RandomPositive(rnd, words);
+                            if (m.IsZero) continue;
+                            if (i % 3 == 0) m |= 1;              // odd
+                            else if (i % 3 == 1) m &= ~BigInteger.One;   // even
+                            if (m.IsZero) m = 2;
+                            var v = RandomBig(rnd, words + 1);
+                            var e = RandomPositive(rnd, rnd.Next(1, 4)) >> rnd.Next(0, 150);
+                            CheckModPow(v, e, rnd.Next(2) == 0 ? m : -m);
+                        }
+                    }
+                }
+            }
+            finally { ModPower.MontgomeryUpTo = saved; ModPower.RedcFrom = savedRedc; }
+        }
+
+        [TestMethod]
+        public void ModPow_Edges()
+        {
+            var big = BigInteger.Pow(2, 521) - 1;            // a Mersenne prime
+            BigInteger[] values = { 0, 1, -1, 2, -2, 3, 10, -10, big, -big, big + 1 };
+            BigInteger[] exps = { 0, 1, 2, 3, 63, 64, 65, big - 2 };
+            BigInteger[] mods = { 1, -1, 2, 3, 7, 8, 1UL << 63, ulong.MaxValue, (BigInteger)ulong.MaxValue + 1, big, -big, big * 2, BigInteger.Pow(2, 640) };
+            foreach (var v in values)
+                foreach (var e in exps)
+                    foreach (var m in mods)
+                        CheckModPow(v, e, m);
+            // Fermat: a^(p-1) = 1 mod p
+            Assert.IsTrue(FullInt.ModPow(3, (FullInt)(big - 1), (FullInt)big).IsOne);
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.ModPow(2, -1, 5));
+            Assert.ThrowsException<DivideByZeroException>(() => FullInt.ModPow(2, 3, 0));
+        }
+
+        [TestMethod]
+        public void ModPow_NegInverse()
+        {
+            var rnd = new Random(47);
+            for (int i = 0; i < 1000; i++)
+            {
+                ulong m = ((ulong)rnd.Next() << 33 | (ulong)rnd.Next() << 2 | (ulong)rnd.Next(4)) | 1;
+                Assert.AreEqual(ulong.MaxValue, m * ModPower.NegInverse(m), $"{m}");   // m·(-m^-1) = -1
+            }
+        }
     }
 }

@@ -138,6 +138,7 @@ The same semantics with C++ conventions: value type (copies are deep, moves are 
 |---|---|
 | `GreatestCommonDivisor(a, b)` | At least 0, as `BigInteger`; `GreatestCommonDivisor(0, 0)` is 0. Binary on one word, Lehmer's algorithm on longer numbers (cofactors from the top 62 bits; from 96 words from the top 128) |
 | `LeastCommonMultiple(a, b)` | At least 0; 0 when either is 0 |
+| `ModPow(value, exponent, modulus)` | As `BigInteger.ModPow`: the result has the sign of `value` (`ModPow(-2, 3, 5)` is −3), the sign of `modulus` does not matter, a negative exponent throws `ArgumentOutOfRangeException`, modulus 0 `DivideByZeroException`. A sliding window over the exponent; an odd modulus in Montgomery form (one word: on plain words; up to 7 words (C++: 11) a one-pass loop; longer: from the multiplication kernels), an even one by multiplication and division |
 
 ## Planned
 
@@ -149,7 +150,6 @@ The API below is fixed for 1.0 and declared already (C# and C++: the arguments a
 | `IntegerRoot(x, n)`, `IntegerRootRem(x, n)` | The n-th root truncated toward zero (a negative x for an odd n) |
 | `IsPerfectSquare(x)`, `IsPerfectPower(x)` | |
 | `ExtendedGcd(a, b)` | `(Gcd, X, Y)` with a·X + b·Y = Gcd, Gcd at least 0 |
-| `ModPow(value, exponent, modulus)` | As `BigInteger.ModPow`: the sign of `value`; a negative exponent throws |
 | `ModInverse(value, modulus)`, `TryModInverse(value, modulus, out x)` | x in [0, \|modulus\|); no inverse: `ArithmeticException` / false |
 | `JacobiSymbol(a, n)` | −1, 0 or 1; n odd and positive |
 | `Factorial(n)`, `Binomial(n, k)` | |

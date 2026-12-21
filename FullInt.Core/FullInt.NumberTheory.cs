@@ -83,7 +83,7 @@ namespace FullNumerics
         {
             if (exponent.IsNegative) throw new ArgumentOutOfRangeException(nameof(exponent), "The exponent must be non-negative.");
             if (modulus.IsZero) throw new DivideByZeroException();
-            throw NotYet(nameof(ModPow));
+            return ModPower.Of(value, exponent, modulus);
         }
 
         /// <summary>

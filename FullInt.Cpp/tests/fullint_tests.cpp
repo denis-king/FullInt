@@ -10,6 +10,7 @@
 #include <gmp.h>
 
 namespace fullnumerics { extern int GcdDoubleFrom; }   // Gcd.cpp: the Lehmer threshold, moved by a test
+namespace fullnumerics { extern int ModPowMontgomeryUpTo, ModPowRedcFrom; }   // ModPow.cpp: Montgomery or plain, moved by a test
 
 #include <algorithm>
 #include <cctype>
@@ -208,6 +209,59 @@ void GcdAgainstGmp()
         check(f1 * FullInt(6), f0 * FullInt(4));
     }
     GcdDoubleFrom = saved;
+}
+
+// ModPow against mpz_powm (GMP's sign rule differs: it gives a non-negative result, so the
+// expected value takes the sign of value^exponent, as BigInteger): both ways (Montgomery up to
+// any length, never), odd and even moduli, signs, zeros, exponent 0
+void ModPowAgainstGmp()
+{
+    using namespace fullnumerics;
+    int saved = ModPowMontgomeryUpTo;
+    auto check = [](const FullInt& v, const FullInt& e, const FullInt& m)
+    {
+        Mpz mv, me, mm, r;
+        ToMpz(v, mv.v);
+        ToMpz(e, me.v);
+        ToMpz(m, mm.v);
+        mpz_abs(mm.v, mm.v);
+        if (mpz_cmp_ui(mm.v, 1) == 0) mpz_set_ui(r.v, 0);
+        else
+        {
+            mpz_t av;
+            mpz_init(av);
+            mpz_abs(av, mv.v);
+            mpz_powm(r.v, av, me.v, mm.v);
+            mpz_clear(av);
+            if (mpz_sgn(mv.v) < 0 && mpz_odd_p(me.v)) mpz_neg(r.v, r.v);
+        }
+        CHECK(Same(ModPow(v, e, m), r.v), Desc("ModPow", v, m));
+    };
+    int savedRedc = ModPowRedcFrom;
+    for (int upTo : { 1 << 30, 0 })
+    for (int redc : { 12, 1, 1 << 30 })
+    {
+        ModPowMontgomeryUpTo = upTo;
+        ModPowRedcFrom = redc;
+        for (int i = 0; i < 300; i++)
+        {
+            int wm = 1 + (int)(rng() % (i % 30 == 0 ? 60 : 10));
+            FullInt m = Abs(RandomValue(wm));
+            if (m.IsZero()) m = FullInt(3);
+            if (i % 2 == 0 && m.IsEven()) m = m + FullInt(1);
+            FullInt v = RandomValue(1 + (int)(rng() % (wm + 1)));
+            FullInt e = Abs(RandomValue(1 + (int)(rng() % 3))) >> (int)(rng() % 150);
+            check(v, e, i % 3 == 0 ? -m : m);
+        }
+        FullInt p = Pow(FullInt(2), 521) - FullInt(1);
+        for (const FullInt& v : { FullInt(0), FullInt(1), FullInt(-1), FullInt(2), FullInt(-2), p, -p })
+            for (const FullInt& e : { FullInt(0), FullInt(1), FullInt(2), FullInt(3), FullInt(64), p - FullInt(2) })
+                for (const FullInt& m : { FullInt(1), FullInt(-1), FullInt(2), FullInt(7), FullInt(8), p, p * FullInt(2), Pow(FullInt(2), 640) })
+                    check(v, e, m);
+        CHECK(ModPow(FullInt(3), p - FullInt(1), p).IsOne(), "Fermat");
+    }
+    ModPowMontgomeryUpTo = saved;
+    ModPowRedcFrom = savedRedc;
 }
 
 void ParityHelpers()
@@ -1648,6 +1702,7 @@ int main()
     EdgeCases();
     ParityHelpers();
     GcdAgainstGmp();
+    ModPowAgainstGmp();
     SubCmpNKernel();
     CompareKernels();
     MultiplyThresholds();

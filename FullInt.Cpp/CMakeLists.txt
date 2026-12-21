@@ -135,7 +135,8 @@ add_library(fullint STATIC
     src/Tuning.cpp
     src/TuningRun.cpp
     src/NumberTheory.cpp
-    src/Gcd.cpp)
+    src/Gcd.cpp
+    src/ModPow.cpp)
 target_link_libraries(fullint PUBLIC FullInt::kernels)
 # the version a profile's section records (Tuning::LibraryVersion: another version's is tuned again)
 set_source_files_properties(src/Tuning.cpp PROPERTIES COMPILE_DEFINITIONS "FULLINT_VERSION_STRING=\"${PROJECT_VERSION}${FULLINT_VERSION_SUFFIX}\"")

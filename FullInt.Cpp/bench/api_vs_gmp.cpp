@@ -293,6 +293,16 @@ int main(int argc, char** argv)
         row("todec", [&] { s = a.ToString(); }, [&] { mpz_get_str(gbuf.data(), 10, ga); s = std::string(gbuf.data()); });
         row("parse", [&] { r = FullInt::Parse(text); }, [&] { fresh([&](mpz_ptr t) { mpz_set_str(t, text.c_str(), 10); }); });
         row("gcd", [&] { r = fullnumerics::GreatestCommonDivisor(a, b); }, [&] { fresh([&](mpz_ptr t) { mpz_gcd(t, ga, gb); }); });
+        if (n <= 64)   // an odd modulus of n words (a | 1), the exponent b: cubic, so short sizes only
+        {
+            FullInt mo = a | FullInt(1);
+            mpz_t gmo;
+            mpz_init(gmo);
+            mpz_setbit(gmo, 0);
+            mpz_ior(gmo, gmo, ga);
+            row("modpow", [&] { r = fullnumerics::ModPow(c, b, mo); }, [&] { fresh([&](mpz_ptr t) { mpz_powm(t, gc, gb, gmo); }); });
+            mpz_clear(gmo);
+        }
 
         mpz_clears(ga, gb, gc, ga2, gr, nullptr);
     }
