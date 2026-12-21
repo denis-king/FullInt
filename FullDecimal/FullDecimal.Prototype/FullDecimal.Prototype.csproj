@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Stage 1a of docs/FULLDECIMAL_DESIGN.md: the layout spike. Thrown away after the measurements.
+    Compact / big FullDecimal structs (ProtoDecimal: 64-bit compact; Proto96: variant B, 96-bit
+    compact, the chosen layout; ProtoDec: variant A, decimal inside), + x / on the default path,
+    checks against decimal, a naive BigInteger reference and libmpdec, benchmarks against decimal,
+    libmpdec and ExtendedNumerics on net8.0 and net48. Results: design doc section 18.
+    Usage: dotnet run -c Release -f net8.0 (two dashes) check [n] | mpdec [n] | quick | disasm |
+    bench [BenchmarkDotNet args]
+    Only FullInt's public API (no InternalsVisibleTo); FullHelper.cs linked as FullDecimal.Core
+    will link it.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net48</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <Optimize>true</Optimize>
+    <RootNamespace>FullNumerics.Prototype</RootNamespace>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.14.0" />
+    <PackageReference Include="ExtendedNumerics.BigDecimal" Version="3004.0.1.330" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="System.Numerics" />
+  </ItemGroup>
+
+  <!-- FullHelper.cs branches on NETSTANDARD2_0 (FullDecimal.Core will target netstandard2.0 like
+       FullInt.Core); this exe runs on net48 directly, so it takes the netstandard2.0 branches -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
+    <DefineConstants>$(DefineConstants);NETSTANDARD2_0</DefineConstants>
+  </PropertyGroup>
+
+  <!-- libmpdec 4.0.1 (BSD) for the checks and benchmarks only, built from source into
+       out/thirdparty (vcbuild / nmake, MSVC x64); FullDecimal itself never uses it -->
+  <PropertyGroup>
+    <LibMpdecDir>$(MSBuildThisFileDirectory)..\..\out\thirdparty\mpdecimal-src\mpdecimal-4.0.1\libmpdec\</LibMpdecDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0' And Exists('$(LibMpdecDir)libmpdec-4.0.1.dll')">
+    <None Include="$(LibMpdecDir)libmpdec-4.0.1.dll" CopyToOutputDirectory="PreserveNewest" Link="libmpdec-4.0.1.dll" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\FullInt.Core\FullInt.Core.csproj" />
+    <Compile Include="..\..\FullInt.Core\FullHelper.cs" Link="Linked\FullHelper.cs" />
+  </ItemGroup>
+
+</Project>
