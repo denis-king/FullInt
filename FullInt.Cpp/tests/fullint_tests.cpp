@@ -25,6 +25,7 @@ namespace fullnumerics { extern int ModPowMontgomeryUpTo, ModPowRedcFrom; }   //
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <cstring>
 #include <vector>
 
 using fullnumerics::FullInt;
@@ -266,6 +267,36 @@ void ModPowAgainstGmp()
 
 // the in-place DivRem (every aliasing of the results and the operands) and the one-word
 // operations against GMP (mpz_tdiv_qr, mpz_mul_ui, mpz_tdiv_q_ui with |r|), signs and zeros
+void DecimalDigitsAgainstGmp()
+{
+    using namespace fullnumerics;
+    auto check = [](const FullInt& x) {
+        Mpz m;
+        ToMpz(x, m.v);
+        mpz_abs(m.v, m.v);
+        std::vector<char> buf(mpz_sizeinbase(m.v, 10) + 2);
+        mpz_get_str(buf.data(), 10, m.v);
+        CHECK(x.GetDecimalDigitCount() == (int64_t)std::strlen(buf.data()), "GetDecimalDigitCount");
+    };
+    check(FullInt(0));
+    FullInt p(1);
+    for (int k = 0; k <= 2100; k++, p = p * 10)   // around every power of 10: the exact comparison, cached and not
+    {
+        CHECK(p.GetDecimalDigitCount() == k + 1, "10^k");
+        CHECK((-p).GetDecimalDigitCount() == k + 1, "-10^k");
+        check(p + 1);
+        if (k > 0) CHECK((p - 1).GetDecimalDigitCount() == k, "10^k - 1");
+    }
+    for (int b = 1; b <= 4200; b++)   // around every power of 2
+    {
+        FullInt q = FullInt(1) << b;
+        check(q);
+        check(q - 1);
+        check(q + 1);
+    }
+    for (int i = 0; i < 3000; i++) check(RandomValue(1 + (int)(rng() % (i < 2500 ? 40 : 600))));
+}
+
 void WordOpsAgainstGmp()
 {
     using namespace fullnumerics;
@@ -1789,6 +1820,7 @@ int main()
     GcdAgainstGmp();
     ModPowAgainstGmp();
     WordOpsAgainstGmp();
+    DecimalDigitsAgainstGmp();
     SubCmpNKernel();
     CompareKernels();
     MultiplyThresholds();

@@ -287,6 +287,8 @@ int main(int argc, char** argv)
         row("mulwto", [&] { fullnumerics::Multiply(ri, a, uint64_t(0xFFFFFFF1u)); }, [&] { mpz_mul_ui(gr, ga, 0xFFFFFFF1ul); });
         row("divwto", [&] { (void)fullnumerics::DivRem(&ri, a, uint64_t(0xFFFFFFF1u)); }, [&] { (void)mpz_tdiv_q_ui(gr, ga, 0xFFFFFFF1ul); });
         row("modw", [&] { sink = (int)fullnumerics::DivRem(nullptr, a, uint64_t(0xFFFFFFF1u)); }, [&] { sink = (int)mpz_tdiv_ui(ga, 0xFFFFFFF1ul); });
+        // exact here; mpz_sizeinbase may be one too many - a timing reference, not the same contract
+        row("digits", [&] { sink = (int)a.GetDecimalDigitCount(); }, [&] { sink = (int)mpz_sizeinbase(ga, 10); });
         row("shl", [&] { r = a << 13; }, [&] { fresh([&](mpz_ptr t) { mpz_mul_2exp(t, ga, 13); }); });
         row("shlto", [&] { fullnumerics::ShiftLeft(ri, a, 13); }, [&] { mpz_mul_2exp(gr, ga, 13); });
         row("shr", [&] { r = a >> 13; }, [&] { fresh([&](mpz_ptr t) { mpz_fdiv_q_2exp(t, ga, 13); }); });

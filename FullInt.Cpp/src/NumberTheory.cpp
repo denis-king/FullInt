@@ -93,6 +93,4 @@ bool IsProbablePrime(const FullInt& /*value*/, int rounds)
 
 FullInt NextProbablePrime(const FullInt& /*value*/) { NotYet("NextProbablePrime"); }
 
-int64_t FullInt::GetDecimalDigitCount() const { NotYet("GetDecimalDigitCount"); }
-
 }  // namespace fullnumerics

@@ -200,5 +200,35 @@ namespace FullNumerics.Tests
                 Assert.AreEqual(ulong.MaxValue, m * ModPower.NegInverse(m), $"{m}");   // m·(-m^-1) = -1
             }
         }
+
+        private static void CheckDigits(BigInteger v)
+        {
+            long expected = BigInteger.Abs(v).ToString().Length;
+            Assert.AreEqual(expected, ((FullInt)v).GetDecimalDigitCount(), $"{v}");
+        }
+
+        [TestMethod]
+        public void GetDecimalDigitCount_AsBigInteger()
+        {
+            CheckDigits(0);
+            for (int k = 0; k <= 2100; k++)   // around every power of 10: the exact comparison, cached and not
+            {
+                var p = BigInteger.Pow(10, k);
+                CheckDigits(p); CheckDigits(-p); CheckDigits(p + 1);
+                if (k > 0) { CheckDigits(p - 1); CheckDigits(-(p - 1)); }
+            }
+            for (int b = 1; b <= 4200; b++)   // around every power of 2
+            {
+                var p = BigInteger.One << b;
+                CheckDigits(p); CheckDigits(p - 1); CheckDigits(p + 1);
+            }
+            var rnd = new Random(20261221);
+            for (int i = 0; i < 3000; i++) CheckDigits(RandomBig(rnd, i < 2500 ? 40 : 600));
+            // leading zero words in the array (the in-place API leaves them)
+            var r = new FullInt(1);
+            FullInt.Multiply(r, (FullInt)BigInteger.Pow(10, 60), (FullInt)BigInteger.Pow(10, 60));
+            FullInt.Divide(r, r, (FullInt)BigInteger.Pow(10, 100));
+            Assert.AreEqual(21, r.GetDecimalDigitCount());
+        }
     }
 }

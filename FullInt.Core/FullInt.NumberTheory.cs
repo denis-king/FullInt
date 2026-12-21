@@ -141,9 +141,6 @@ namespace FullNumerics
         /// <summary>The smallest probable prime above value.</summary>
         public static FullInt NextProbablePrime(FullInt value) => throw NotYet(nameof(NextProbablePrime));
 
-        // ---- size ----
-
-        /// <summary>The number of decimal digits of the magnitude (1 for 0; the sign not counted).</summary>
-        public long GetDecimalDigitCount() => throw NotYet(nameof(GetDecimalDigitCount));
+        // GetDecimalDigitCount: FullInt.DecimalDigits.cs
     }
 }

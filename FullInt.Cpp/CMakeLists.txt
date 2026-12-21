@@ -135,6 +135,7 @@ add_library(fullint STATIC
     src/Tuning.cpp
     src/TuningRun.cpp
     src/NumberTheory.cpp
+    src/DecimalDigits.cpp
     src/Gcd.cpp
     src/ModPow.cpp
     src/Words.cpp)
