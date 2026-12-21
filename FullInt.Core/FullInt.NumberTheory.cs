@@ -33,14 +33,15 @@ namespace FullNumerics
         public static FullInt IntegerRoot(FullInt value, int degree)
         {
             CheckRoot(value, degree);
-            throw NotYet(nameof(IntegerRoot));
+            return Roots.Root(value, degree, out _, false);
         }
 
         /// <summary>The root of <see cref="IntegerRoot"/> and value - Root^degree (the sign of value).</summary>
         public static (FullInt Root, FullInt Remainder) IntegerRootRem(FullInt value, int degree)
         {
             CheckRoot(value, degree);
-            throw NotYet(nameof(IntegerRootRem));
+            var root = Roots.Root(value, degree, out var remainder, true);
+            return (root, remainder!);
         }
 
         private static void CheckRoot(FullInt value, int degree)
@@ -56,7 +57,7 @@ namespace FullNumerics
         }
 
         /// <summary>True when value = a^k for integers a and k &gt;= 2 (0, 1 and -1 too).</summary>
-        public static bool IsPerfectPower(FullInt value) => throw NotYet(nameof(IsPerfectPower));
+        public static bool IsPerfectPower(FullInt value) => Roots.IsPerfectPower(value);
 
         // ---- divisors ----
 

@@ -314,5 +314,58 @@ namespace FullNumerics.Tests
             Assert.ThrowsException<DivideByZeroException>(() => FullInt.ModInverse((FullInt)3, (FullInt)0));
             Assert.ThrowsException<DivideByZeroException>(() => FullInt.TryModInverse((FullInt)3, (FullInt)0, out _));
         }
+
+        private static BigInteger RootRef(BigInteger x, int n)   // by bisection on the magnitude
+        {
+            var ax = BigInteger.Abs(x);
+            BigInteger lo = 0, hi = BigInteger.One << (ax.ToByteArray().Length * 8 + n - 1) / n + 1;
+            while (lo < hi)
+            {
+                var mid = (lo + hi + 1) >> 1;
+                if (BigInteger.Pow(mid, n) <= ax) lo = mid; else hi = mid - 1;
+            }
+            return x.Sign < 0 ? -lo : lo;
+        }
+
+        [TestMethod]
+        public void IntegerRoot_IsPerfectPower_ByDefinition()
+        {
+            var rnd = new Random(1225);
+            for (int n = 1; n <= 12; n++)
+                for (int v = -300; v <= 300; v++)
+                {
+                    if (v < 0 && n % 2 == 0) continue;
+                    var (r, rem) = FullInt.IntegerRootRem(v, n);
+                    var want = RootRef(v, n);
+                    Assert.AreEqual(want, (BigInteger)r, $"root({v}, {n})");
+                    Assert.AreEqual(v - BigInteger.Pow(want, n), (BigInteger)rem, "remainder");
+                }
+            int[] degrees = { 3, 4, 5, 7, 10, 13, 64, 65, 200, 1000 };
+            for (int i = 0; i < 400; i++)
+            {
+                var x = RandomBig(rnd, i < 350 ? 12 : 120);
+                int n = degrees[i % degrees.Length];
+                if (x.Sign < 0 && n % 2 == 0) x = -x;
+                Assert.AreEqual(RootRef(x, n), (BigInteger)FullInt.IntegerRoot((FullInt)x, n), $"root of {x} degree {n}");
+                var k = BigInteger.Abs(RandomBig(rnd, 3)) + 2;
+                var p = BigInteger.Pow(k, n % 40 + 2);
+                Assert.AreEqual(k, (BigInteger)FullInt.IntegerRoot((FullInt)p, n % 40 + 2), "exact power");
+                Assert.AreEqual(k - 1, (BigInteger)FullInt.IntegerRoot((FullInt)(p - 1), n % 40 + 2), "below a power");
+                Assert.IsTrue(FullInt.IsPerfectPower((FullInt)p), $"{k}^{n % 40 + 2}");
+            }
+            // IsPerfectPower against the definition on small values
+            var powers = new System.Collections.Generic.HashSet<int> { 0, 1, -1 };
+            for (int a = 2; a <= 200; a++)
+                for (long v = (long)a * a, e = 2; v <= 40000; v *= a, e++) { powers.Add((int)v); if (e % 2 == 1) powers.Add((int)-v); }
+            for (int v = -40000; v <= 40000; v++) Assert.AreEqual(powers.Contains(v), FullInt.IsPerfectPower(v), $"IsPerfectPower({v})");
+            for (int i = 0; i < 200; i++)
+            {
+                var x = BigInteger.Abs(RandomBig(rnd, 20)) + 2;
+                Assert.IsTrue(FullInt.IsPerfectPower((FullInt)(-BigInteger.Pow(x, 3))), "a negative cube");
+                Assert.IsTrue(FullInt.IsPerfectPower((FullInt)(BigInteger.Pow(x, 2) << 64)), "a square times 2^64");
+            }
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.IntegerRoot(8, 0));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.IntegerRoot(-8, 2));
+        }
     }
 }

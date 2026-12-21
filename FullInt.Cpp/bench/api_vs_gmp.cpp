@@ -292,6 +292,8 @@ int main(int argc, char** argv)
         row("sqrt", [&] { r = fullnumerics::IntegerSqrt(fullnumerics::Abs(c)); }, [&] { fresh([&](mpz_ptr t) { mpz_abs(t, gc); mpz_sqrt(t, t); }); });
         row("gcdext", [&] { fullnumerics::FullInt x, y; r = fullnumerics::ExtendedGcd(a, b, x, y); }, [&] { fresh([&](mpz_ptr t) { mpz_t s, u; mpz_init(s); mpz_init(u); mpz_gcdext(t, s, u, ga, gb); mpz_clear(s); mpz_clear(u); }); });
         row("invert", [&] { sink = (int)fullnumerics::TryModInverse(a, b, r); }, [&] { fresh([&](mpz_ptr t) { sink = mpz_invert(t, ga, gb); }); });
+        row("root3", [&] { r = fullnumerics::IntegerRoot(c, 3); }, [&] { fresh([&](mpz_ptr t) { mpz_root(t, gc, 3); }); });
+        row("ppower", [&] { sink = (int)fullnumerics::IsPerfectPower(c); }, [&] { sink = mpz_perfect_power_p(gc); });
         row("shl", [&] { r = a << 13; }, [&] { fresh([&](mpz_ptr t) { mpz_mul_2exp(t, ga, 13); }); });
         row("shlto", [&] { fullnumerics::ShiftLeft(ri, a, 13); }, [&] { mpz_mul_2exp(gr, ga, 13); });
         row("shr", [&] { r = a >> 13; }, [&] { fresh([&](mpz_ptr t) { mpz_fdiv_q_2exp(t, ga, 13); }); });

@@ -151,6 +151,8 @@ The same semantics with C++ conventions: value type (copies are deep, moves are 
 | `ExtendedGcd(a, b)` | `(Gcd, X, Y)` with a·X + b·Y = Gcd, Gcd at least 0 (C++: x and y out parameters). Canonical: for b ≠ 0, X in (−m/2, m/2] with m = \|b\| / Gcd; for b = 0, X = sign(a), Y = 0. Lehmer's algorithm with one cofactor tracked (top 62 bits, Knuth's algorithm L), Y from an exact division at the end; one word: Euclid on words |
 | `ModInverse(value, modulus)`, `TryModInverse(value, modulus, out x)` | x in [0, \|modulus\|) with value·x ≡ 1; modulus ±1: 0. No inverse: `ArithmeticException` / false (C++: `std::domain_error` / false); modulus 0: `DivideByZeroException` |
 | `IntegerSqrt(x)`, `IntegerSqrtRem(x)` | ⌊√x⌋; with the remainder x − root² as a `(Root, Remainder)` tuple (C++: an out parameter). `ArgumentOutOfRangeException` for x < 0. Zimmermann's recursive square root split by bits (one division of a half by a quarter and one square of a quarter a level); up to 128 bits the double's root with exact corrections |
+| `IntegerRoot(x, n)`, `IntegerRootRem(x, n)` | The n-th root truncated toward zero (a negative x for an odd n), with the remainder x − rootⁿ (the sign of x). `ArgumentOutOfRangeException` for n ≤ 0 or an even root of a negative x. Newton from above with precision doubling (the root of the top part, shifted up) |
+| `IsPerfectPower(x)` | x = aᵏ for integers a and k ≥ 2 (0, 1 and −1 too; a negative x needs an odd k). Only prime exponents p, each dividing the multiplicity of 2 and of every prime below 1000 (trial division: a factor once means no); the one candidate a p-th root of the odd part modulo 2ᵏ (2-adic Newton), checked modulo 2⁶¹ − 1 first |
 | `IsPerfectSquare(x)` | False for a negative x. The residues modulo 64 and 45045 (9·5·7·11·13) reject all but about one in a hundred non-squares before the root |
 | `RoundingMode` | `HalfEven` (= 0, the default), `HalfUp`, `HalfDown` (to the nearest, a tie to the even neighbour / away from zero / toward zero), `Down` (toward zero), `Up` (away from zero, as in Java and the decimal specification; not toward +∞ as in MPFR), `Floor`, `Ceiling`. C++: `enum class RoundingMode` in `<fullnumerics/RoundingMode.h>` |
 | `Divide(a, b, mode)`, `Divide(result, a, b, mode)` | The quotient rounded by the mode (`/` and `Divide(a, b)` truncate, as `Down`): the truncated quotient moved one step away from zero when the mode asks; halves by 2·\|remainder\| against \|b\|, no doubled copy |
@@ -166,8 +168,6 @@ The API below is fixed for 1.0 and declared already (C# and C++: the arguments a
 
 | Member | Semantics |
 |---|---|
-| `IntegerRoot(x, n)`, `IntegerRootRem(x, n)` | The n-th root truncated toward zero (a negative x for an odd n) |
-| `IsPerfectPower(x)` | |
 | `JacobiSymbol(a, n)` | −1, 0 or 1; n odd and positive |
 | `Factorial(n)`, `Binomial(n, k)` | |
 | `IsProbablePrime(x)`, `IsProbablePrime(x, rounds)`, `NextProbablePrime(x)` | |

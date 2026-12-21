@@ -481,6 +481,51 @@ void ExtendedGcdAgainstGmp()
     CHECK(threw, "ModInverse without an inverse");
 }
 
+void RootAgainstGmp()
+{
+    using namespace fullnumerics;
+    auto check = [](const FullInt& x, int n) {
+        Mpz mx, r, rem;
+        ToMpz(x, mx.v);
+        mpz_rootrem(r.v, rem.v, mx.v, (unsigned long)n);
+        FullInt fr, fs = IntegerRootRem(x, n, fr);
+        CHECK(Same(fs, r.v) && Same(fr, rem.v), "IntegerRootRem");
+        CHECK(Same(IntegerRoot(x, n), r.v), "IntegerRoot");
+    };
+    for (int n = 1; n <= 12; n++)
+        for (int v = -300; v <= 300; v++)
+            if (v >= 0 || n % 2 == 1) check(FullInt(v), n);
+    const int degrees[] = {3, 4, 5, 7, 10, 13, 64, 65, 200, 1000};
+    for (int i = 0; i < 400; i++)
+    {
+        FullInt x = RandomValue(1 + (int)(rng() % (i < 350 ? 12 : 120)));
+        int n = degrees[i % 10];
+        if (x.IsNegative() && n % 2 == 0) x = -x;
+        check(x, n);
+        FullInt k = Abs(RandomValue(1 + (int)(rng() % 3))) + 2;
+        int e = n % 40 + 2;
+        FullInt p = Pow(k, e);
+        check(p, e);
+        check(p - 1, e);
+        CHECK(IsPerfectPower(p), "IsPerfectPower of a power");
+    }
+    for (int v = -40000; v <= 40000; v++)
+    {
+        Mpz mv;
+        mpz_set_si(mv.v, v);
+        CHECK(IsPerfectPower(FullInt(v)) == (mpz_perfect_power_p(mv.v) != 0), "IsPerfectPower small");
+    }
+    for (int i = 0; i < 300; i++)
+    {
+        FullInt x = RandomValue(1 + (int)(rng() % 20));
+        Mpz mv;
+        ToMpz(x, mv.v);
+        CHECK(IsPerfectPower(x) == (mpz_perfect_power_p(mv.v) != 0), "IsPerfectPower random");
+        FullInt c = Pow(Abs(x) + 2, 3);
+        CHECK(IsPerfectPower(-c), "IsPerfectPower negative cube");
+    }
+}
+
 void DecimalDigitsAgainstGmp()
 {
     using namespace fullnumerics;
@@ -2038,6 +2083,7 @@ int main()
     RoundingAgainstGmp();
     SqrtAgainstGmp();
     ExtendedGcdAgainstGmp();
+    RootAgainstGmp();
     SubCmpNKernel();
     CompareKernels();
     MultiplyThresholds();

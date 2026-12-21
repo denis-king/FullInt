@@ -13,27 +13,9 @@ namespace fullnumerics
     throw std::logic_error(std::string("fullnumerics::") + name + ": coming in 1.0.0-preview.3");
 }
 
-static void CheckRoot(const FullInt& value, int degree)
-{
-    if (degree <= 0) throw std::out_of_range("The degree must be positive.");
-    if (value.IsNegative() && (degree & 1) == 0) throw std::out_of_range("An even root of a negative value.");
-}
-
 // IntegerSqrt, IntegerSqrtRem, IsPerfectSquare: Sqrt.cpp
 
-FullInt IntegerRoot(const FullInt& value, int degree)
-{
-    CheckRoot(value, degree);
-    NotYet("IntegerRoot");
-}
-
-FullInt IntegerRootRem(const FullInt& value, int degree, FullInt& /*remainder*/)
-{
-    CheckRoot(value, degree);
-    NotYet("IntegerRootRem");
-}
-
-bool IsPerfectPower(const FullInt& /*value*/) { NotYet("IsPerfectPower"); }
+// IntegerRoot, IntegerRootRem, IsPerfectPower: Root.cpp
 // GreatestCommonDivisor, LeastCommonMultiple: Gcd.cpp
 // ExtendedGcd, ModInverse, TryModInverse: ExtendedGcd.cpp
 

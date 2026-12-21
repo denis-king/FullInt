@@ -145,6 +145,7 @@ add_library(fullint STATIC
     src/Rounding.cpp
     src/Sqrt.cpp
     src/ExtendedGcd.cpp
+    src/Root.cpp
     src/Gcd.cpp
     src/ModPow.cpp
     src/Words.cpp)
