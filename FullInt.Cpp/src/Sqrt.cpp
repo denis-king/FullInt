@@ -1,15 +1,19 @@
 // The integer square root with the remainder, as FullInt.Core/FullInt.Sqrt.cs: Zimmermann's
 // recursive square root (Brent and Zimmermann, Modern Computer Arithmetic, Algorithm 1.12), split
-// by bits. For n bits and l = floor((n + 1) / 4): n = top·2^(2l) + a1·2^l + a0;
-// (s', r') = SqrtRem(top); (q, u) = DivRem(r'·2^l + a1, 2s'); s = s'·2^l + q, r = u·2^l + a0 - q².
-// top >= 2^(2l-2) (Zimmermann's condition a3 >= b/4), so s is at most one too big; the corrections run in loops, so a
-// wrong estimate costs time, never the result.
+// by words. The value is shifted left by an even number of bits to 2k words with the top word at
+// least β/4 (Zimmermann's condition); then for h = k - floor(k / 2) words of the root's top half
+// and l = floor(k / 2): n = top·β^(2l) + a1·β^l + a0; (s', r') = SqrtRem(top);
+// (q, u) = DivRem(r'·β^l + a1, 2s'); s = s'·β^l + q, r = u·β^l + a0 - q² - the parts and the sums
+// are copies of words (r'·β^l + a1 is r' and a1 side by side), no shifts or additions.
+// s is at most one too big (one correction).
 #include <fullnumerics/FullInt.h>
 #include <fullnumerics/FullHelper.h>
 
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#include <vector>
+#include <algorithm>
 
 namespace fullnumerics
 {
@@ -75,27 +79,64 @@ FullInt Base128(const FullInt& n, FullInt& r)
     return FullInt(s);
 }
 
-FullInt Rec(const FullInt& n, FullInt& r)
+// hi·β^k + lo for lo < β^k (lo's words placed below hi's): a copy, no shift or addition
+FullInt Concat(const FullInt& hi, const FullInt& lo, size_t k)
 {
-    int64_t bits = n.GetBitLength();
-    if (bits <= 128) return Base128(n, r);
-    int l = static_cast<int>((bits + 1) / 4);
-    FullInt t = n >> l, top = t >> l;
-    FullInt a1 = t - (top << l), a0 = n - (t << l);
-    FullInt r1, s1 = Rec(top, r1);
-    FullInt u, q = DivRem((r1 << l) + a1, s1 << 1, u);
-    FullInt s = (s1 << l) + q;
-    r = (u << l) + a0 - q * q;
-    while (r.IsNegative())   // (s - 1)² = s² - 2s + 1
+    auto h = hi.Words();
+    auto l = lo.Words();
+    if (hi.IsZero()) return lo;
+    uint64_t stack[64];
+    std::vector<uint64_t> heap;
+    size_t n = h.size() + k;
+    uint64_t* w = n <= 64 ? stack : (heap.resize(n), heap.data());
+    size_t ln = lo.IsZero() ? 0 : l.size();   // zero is one zero word
+    std::copy(h.begin(), h.end(), w);
+    std::fill(w + h.size(), w + n - ln, 0);
+    std::copy(l.begin(), l.begin() + ln, w + n - ln);
+    return FullInt(false, CSpan(w, n));
+}
+
+FullInt Part(CSpan w, size_t from, size_t count) { return FullInt(false, w.subspan(from, count)); }
+
+// n = 2·k words exactly, the top word at least 2^62 (β/4): Zimmermann's condition
+FullInt Rec(const FullInt& n, size_t k, FullInt& r)
+{
+    if (k == 1) return Base128(n, r);
+    auto w = n.Words();
+    size_t l = k / 2, h = k - l;
+    FullInt r1, s1 = Rec(Part(w, 0, 2 * h), h, r1);
+    FullInt u, q = DivRem(Concat(r1, Part(w, 2 * h, l), l), s1 << 1, u);
+    FullInt s = q.Length() <= l ? Concat(s1, q, l) : (s1 << static_cast<int>(64 * l)) + q;
+    r = Concat(u, Part(w, 2 * h + l, l), l) - q * q;
+    if (r.IsNegative())   // at most one too big: (s - 1)² = s² - 2s + 1
     {
         r += (s << 1) - 1;
         s -= 1;
     }
-    while (r > (s << 1))   // r >= 2s + 1: (s + 1)² still fits
+    return s;
+}
+
+// any value >= 0: shifted left by an even 2c so that it fills 2k words with the top word at
+// least 2^62; the root of that, shifted right by c, is the root; the remainder again from it
+FullInt SqrtRem(const FullInt& value, FullInt* remainder)
+{
+    if (value.Length() <= 2)
     {
-        s += 1;
-        r -= (s << 1) - 1;
+        FullInt r, s = Base128(value, r);
+        if (remainder) *remainder = std::move(r);
+        return s;
     }
+    int64_t b = value.GetBitLength();
+    int64_t t = (b + 127) / 128 * 128;    // 2k words
+    int64_t shift = (t - b) & ~int64_t(1);   // even; the top word keeps one of its top two bits
+    FullInt r, s = Rec(shift ? value << static_cast<int>(shift) : value, static_cast<size_t>(t / 128), r);
+    if (shift == 0)
+    {
+        if (remainder) *remainder = std::move(r);
+        return s;
+    }
+    s >>= static_cast<int>(shift / 2);
+    if (remainder) *remainder = value - s * s;
     return s;
 }
 
@@ -114,13 +155,13 @@ bool IsSquareMod(uint64_t r, uint64_t m)
 FullInt IntegerSqrtRem(const FullInt& value, FullInt& remainder)
 {
     if (value.IsNegative()) throw std::out_of_range("The square root of a negative value.");
-    return Rec(value, remainder);
+    return SqrtRem(value, &remainder);
 }
 
 FullInt IntegerSqrt(const FullInt& value)
 {
-    FullInt r;
-    return IntegerSqrtRem(value, r);
+    if (value.IsNegative()) throw std::out_of_range("The square root of a negative value.");
+    return SqrtRem(value, nullptr);
 }
 
 bool IsPerfectSquare(const FullInt& value)

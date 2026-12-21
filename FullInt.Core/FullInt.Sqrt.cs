@@ -3,13 +3,13 @@ using System;
 namespace FullNumerics
 {
     // The integer square root with the remainder: Zimmermann's recursive square root ("Karatsuba
-    // square root"; Brent and Zimmermann, Modern Computer Arithmetic, Algorithm 1.12), split by bits.
-    // For n bits and l = floor((n + 1) / 4): n = top·2^(2l) + a1·2^l + a0 (a1, a0 below 2^l);
-    // (s', r') = SqrtRem(top); (q, u) = DivRem(r'·2^l + a1, 2s'); s = s'·2^l + q,
-    // r = u·2^l + a0 - q². top >= 2^(2l-2) (Zimmermann's condition a3 >= b/4), so s is at most
-    // one too big (one correction); this l is the largest with it, which leaves 256 bits one level. Each level costs one division of half the size by a quarter and one square
-    // of a quarter; the root of the top half is the recursion. The corrections run in loops, so a
-    // wrong estimate costs time, never the result.
+    // square root"; Brent and Zimmermann, Modern Computer Arithmetic, Algorithm 1.12), split by
+    // words. The value is shifted left by an even number of bits to 2k words with the top word at
+    // least β/4 (his condition); then for l = floor(k / 2) and h = k - l: n = top·β^(2l) + a1·β^l
+    // + a0; (s', r') = SqrtRem(top); (q, u) = DivRem(r'·β^l + a1, 2s'); s = s'·β^l + q,
+    // r = u·β^l + a0 - q², and s is at most one too big (one correction). The parts and the sums
+    // r'·β^l + a1, u·β^l + a0 are copies of words, no shifts or additions. Each level costs one
+    // division of half the size by a quarter and one square of a quarter.
     internal static class SquareRoot
     {
         // floor(sqrt(v)) of a word: the double's root, then exact steps (it is off by at most one)
@@ -68,35 +68,62 @@ namespace FullNumerics
             return new FullInt(s);
         }
 
-        // value >= 0; the remainder only when asked
-        internal static FullInt Root(FullInt value, out FullInt? remainder, bool wantRemainder)
+        // the words of a non-negative value, most significant first, without leading zeros
+        private static ReadOnlySpan<ulong> Words(FullInt v) => FullHelper.DeleteZeros(v.value);
+
+        // hi·β^k + lo for lo < β^k (lo's words placed below hi's): a copy, no shift or addition
+        private static FullInt Concat(FullInt hi, FullInt lo, int k)
         {
-            var root = Rec(value, out var r);
-            remainder = wantRemainder ? r : null;
-            return root;
+            if (hi.IsZero) return lo;
+            var h = Words(hi);
+            var l = lo.IsZero ? ReadOnlySpan<ulong>.Empty : Words(lo);
+            var w = new ulong[h.Length + k];
+            h.CopyTo(w);
+            l.CopyTo(w.AsSpan(w.Length - l.Length));
+            return new FullInt(false, w);
         }
 
-        private static FullInt Rec(FullInt n, out FullInt r)
+        private static FullInt Part(ReadOnlySpan<ulong> w, int from, int count) => new FullInt(false, w.Slice(from, count).ToArray());
+
+        // n = 2·k words exactly, the top word at least 2^62 (β/4): Zimmermann's condition
+        private static FullInt Rec(FullInt n, int k, out FullInt r)
         {
-            long bits = n.MagnitudeBitLength();
-            if (bits <= 128) return Base128(n, out r);
-            int l = (int)((bits + 1) / 4);
-            FullInt t = n >> l, top = t >> l;
-            FullInt a1 = t - (top << l), a0 = n - (t << l);
-            FullInt s1 = Rec(top, out var r1);
-            var q = FullInt.DivRem((r1 << l) + a1, s1 << 1, out var u);
-            FullInt s = (s1 << l) + q;
-            r = (u << l) + a0 - q * q;
-            while (r.IsNegative)   // (s - 1)² = s² - 2s + 1
+            if (k == 1) return Base128(n, out r);
+            var w = Words(n);
+            int l = k / 2, h = k - l;
+            var s1 = Rec(Part(w, 0, 2 * h), h, out var r1);
+            var q = FullInt.DivRem(Concat(r1, Part(w, 2 * h, l), l), s1 << 1, out var u);
+            FullInt s = q.IsZero || Words(q).Length <= l ? Concat(s1, q, l) : (s1 << (64 * l)) + q;
+            r = Concat(u, Part(w, 2 * h + l, l), l) - q * q;
+            if (r.IsNegative)   // at most one too big: (s - 1)² = s² - 2s + 1
             {
                 r += (s << 1) - 1;
                 s -= 1;
             }
-            while (r > (s << 1))   // r >= 2s + 1: (s + 1)² still fits
+            return s;
+        }
+
+        // value >= 0, shifted left by an even 2c so that it fills 2k words with the top word at
+        // least 2^62; the root of that, shifted right by c, is the root; the remainder again from it
+        internal static FullInt Root(FullInt value, out FullInt? remainder, bool wantRemainder)
+        {
+            if (value.IsZero || Words(value).Length <= 2)
             {
-                s += 1;
-                r -= (s << 1) - 1;
+                var s0 = Base128(value, out var r0);
+                remainder = wantRemainder ? r0 : null;
+                return s0;
             }
+            long b = value.MagnitudeBitLength();
+            long t = (b + 127) / 128 * 128;   // 2k words
+            int shift = (int)((t - b) & ~1L);   // even; the top word keeps one of its top two bits
+            var s = Rec(shift != 0 ? value << shift : value, (int)(t / 128), out var r);
+            if (shift == 0)
+            {
+                remainder = wantRemainder ? r : null;
+                return s;
+            }
+            s >>= shift / 2;
+            remainder = wantRemainder ? value - s * s : null;
             return s;
         }
 
