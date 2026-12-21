@@ -216,19 +216,19 @@ namespace FullNumerics.Prototype
                     Compare("*", a, b, a * b, r);
                     if (b.IsZero) continue;
 
-                    // default path: prec = max(19, integer digits of the quotient); a carry past
-                    // the point under that prec is redone with one digit more (A1)
+                    // default path: prec = max(19, integer digits of the quotient); an inexact
+                    // result with a positive exponent is a carry to 10^k: the quotient rounded to an
+                    // integer, re-expressed at exponent 0 (A1). (A redo with one digit more was wrong
+                    // when that redo is inexact too: found by the stage 2 generator.)
                     LibMpdec.mpd_qdivint(r, pa, pb, exact, out _);
                     string iq = LibMpdec.ToSci(r).TrimStart('-');
                     long intDigits = iq == "0" ? 0 : iq.Length;
                     long prec = Math.Max(19, intDigits);
                     LibMpdec.SetPrec(ctx, prec);
-                    LibMpdec.mpd_qdiv(r, pa, pb, ctx, out uint st);
+                    uint st = 0;
+                    LibMpdec.mpd_qdiv_st(r, pa, pb, ctx, ref st);
                     if ((st & LibMpdec.Inexact) != 0 && LibMpdec.ToProto(r).Scale < 0)
-                    {
-                        LibMpdec.SetPrec(ctx, prec + 1);
-                        LibMpdec.mpd_qdiv(r, pa, pb, ctx, out _);
-                    }
+                        LibMpdec.mpd_qrescale(r, r, 0, exact, out _);
                     Compare("/", a, b, a / b, r);
 
                     // explicit path: exactly `digits`

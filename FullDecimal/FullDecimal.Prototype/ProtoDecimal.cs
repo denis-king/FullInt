@@ -336,7 +336,10 @@ namespace FullNumerics.Prototype
             long s = ideal + e;
             if (r.IsZero)
             {
+                // exact: as close to the ideal scale as `digits` allows - strip zeros above it,
+                // pad zeros below it (1000 / 5 to 2 digits is 20e1, not 2e2; found by the vectors)
                 while (s > ideal && !c.IsZero && (c % 10).IsZero) { c /= 10; s--; }
+                while (s < ideal && Digits(c) < digits) { c *= 10; s++; }
             }
             else
             {

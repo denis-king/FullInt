@@ -1,0 +1,2 @@
+# the golden vectors: LF everywhere (the generator writes LF; --check and the harnesses compare text)
+*.txt text eol=lf

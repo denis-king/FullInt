@@ -1,7 +1,7 @@
 # FullDecimal: design
 
-Status: **architecture settled; stage 1a done (the layout measured, §18); 1b and 2 next.** Nothing of
-the library itself is implemented yet.
+Status: **architecture settled; stages 1a, 1b and 2 done (§18, §19); next: 3 (FullInt, by the FullInt
+session) and 4 (the skeleton).** Nothing of the library itself is implemented yet.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
 work.
 
@@ -14,13 +14,15 @@ History:
   final decisions ([§17](#17-final-decisions-after-the-third-review-2026-12-21)).
 - 2026-12-21: stage 1a, the layout spike: variant B (a 96-bit compact mantissa) chosen by
   measurement; Q1, Q3, Q11 closed ([§18](#18-stage-1a-results-2026-12-21)).
+- 2026-12-21: stages 1b (C++ against libmpdec) and 2 (the golden vectors and both harnesses);
+  Q2 closed ([§19](#19-stages-1b-and-2-results-2026-12-21)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
 - [§9](#9-decisions) lists all decisions in one place.
 - [§10](#10-open-questions) lists what is still open, each with the stage that closes it.
 - [§11](#11-plan) is the plan, stage by stage, with entry and exit criteria.
-- §12-§17 are the notes and decisions as received; §18 the results of stage 1a.
+- §12-§17 are the notes and decisions as received; §18 and §19 the results of stages 1a, 1b, 2.
 
 FullDecimal is the second member of the FullNumerics family: arbitrary-precision decimal numbers on
 top of FullInt. The goal is FullInt's: a fast library with a familiar .NET API, plus a C++ version
@@ -504,7 +506,6 @@ Round; `gmpy2`; `allcr`).
 
 | # | Question | Close by |
 |---|---|---|
-| Q2 | Where FullInt needs speed for FullDecimal (alignment with a large k, Round, printing vs libmpdec) | 1b |
 | Q4 | Public accessors: `Mantissa`, `Scale`, `Precision`, `Sign`; is `Normalize()` / `StripTrailingZeros()` public | 4 |
 | Q5 | The exact scale margin (A3 invariant 6); the Sqrt scale for odd scales | 4 / 9a |
 | Q6 | Binary serialization (the compact layout must not leak); JSON (number or string) | 5 / 10 |
@@ -515,6 +516,8 @@ Round; `gmpy2`; `allcr`).
 | Q13 | `IFloatingPoint` with constants; the function interfaces | 10 / later |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
 | Q15 | Which runtime the hot path is tuned for: the one-return form wins 2x on .NET 8 and costs ~25% on .NET 10 (§18); .NET 8 is out of support since 2026-11-10 | 4 |
+
+Closed by 1b (§19): **Q2** (where FullInt needs speed: the list in §19).
 
 Closed by 1a (§18): **Q1** (layout: variant B), **Q3** (C# 14 extension blocks allow operators but
 not conversion operators, CS9282: conversions stay on the type), **Q11** (the 96-bit compact form
@@ -530,8 +533,8 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | Stage | What | Needs | Done when | Parallel with |
 |---|---|---|---|---|
 | **1a** ✅ done (§18) | C# layout spike in `FullDecimal/FullDecimal.Prototype` (`FullHelper.cs` linked; FullInt's public methods of §5.4, local stand-ins with the same signatures where the FullInt session has not delivered yet): compact `+ × ÷` against `decimal` on net8 and net48, incl. compact division; the chain `a / b * c`; conversion operators in extension blocks | — | measured; the layout written into §2.2; Q1, Q3 closed; Q11 data; signature feedback sent to the FullInt session | 1b, 2, 3 |
-| **1b** | C++ cost of the binary mantissa against libmpdec, 1 to 10^4 words: alignment with a large k, Round, printing; the benchmark harness stage 11 reuses | libmpdec built | a table in docs; a list of FullInt hotspots; Q2 closed | 1a, 2 |
-| **2** | Reference tooling: the Python generator (`decimal`, `gmpy2`) in `FullDecimal/tools` with vectors for both division paths (default: prec = max(19, integer digits); explicit: prec = digits), vector files, the `decimal` differential harness (C#), the C++ harness (libmpdec, MPFR, `mpq`) | the rules of §3 (fixed) | generator committed; harnesses run a trivial suite in CI | 1a, 1b |
+| **1b** ✅ done (§19) | C++ cost of the binary mantissa against libmpdec, 1 to 10^4 words: alignment with a large k, Round, printing; the benchmark harness stage 11 reuses | libmpdec built | a table in docs; a list of FullInt hotspots; Q2 closed | 1a, 2 |
+| **2** ✅ done (§19) | Reference tooling: the Python generator (`decimal`, `gmpy2`) in `FullDecimal/tools` with vectors for both division paths (default: prec = max(19, integer digits); explicit: prec = digits), vector files, the `decimal` differential harness (C#), the C++ harness (libmpdec, MPFR, `mpq`) | the rules of §3 (fixed) | generator committed; harnesses run a trivial suite in CI | 1a, 1b |
 | **3** | FullInt prerequisites, by the FullInt session, in FullInt 1.0 preview.3: `RoundingMode`, `Divide(a, b, mode)`, `MultiplyByPow10`, `DivRemPow10` (both), `GetDecimalDigitCount` (next), `IntegerSqrt(Rem)` / `IntegerRoot`; the cache with a memory bound; C# and C++ | 1a feedback on signatures | released in preview.3, tested against BigInteger / GMP | 1, 2 |
 | **4** | Skeleton core: the struct and invariants, `+ − ×`, compare / Equals / the hash, conversions from integers and FullInt, invariant Parse / ToString (scientific form for negative scale); the C++ mirror | 1a, 2, `GetDecimalDigitCount` | golden vectors and `decimal` differential tests pass in C# and C++; Q4, Q5 (margin) closed | — |
 | **5** | Release tooling for two packages: NuGet id, `pack`, `publish.yml` / `pipeline.yml` per package, vcpkg port `fulldecimal`, `update-registry.sh` for two ports, prefixed tags, the `FULLINT_VERSION` check; binary serialization decided (Q6) | 4 | a dry-run release of both packages from CI (artifacts, no upload) | 6 |
@@ -797,4 +800,83 @@ P/Invoke; a quick look, stage 1b repeats it natively in C++):
   as FullInt.Core does (or defines the symbol).
 - BenchmarkDotNet 0.14 needs the .NET 8 SDK for a net8 job; with only SDK 10 the exes run
   `--inProcess`, one per target.
+
+## 19. Stages 1b and 2 results (2026-12-21)
+
+### 19.1 Stage 1b: the binary mantissa against libmpdec (C++)
+
+`FullDecimal/FullDecimal.Cpp/bench/mantissa_vs_mpdec.cpp` (target `fulldecimal_bench_mpdec`):
+each FullDecimal operation built from FullInt's public methods against libmpdec's own, 1 to 10,000
+words (19 to 192,659 digits), results compared with libmpdec's (0 mismatches). Full table:
+`docs/benchmarks/2026-12-21-fulldecimal-1b-mantissa-vs-mpdec.md`. Ratio = libmpdec / FullInt
+(> 1: FullInt faster):
+
+| op | 1 word | 64 words | 1,024 words | 10,000 words |
+|---|---|---|---|---|
+| `+`, same scale | 3.8 | 4.7 | 5.3 | 4.2 |
+| align by 7 digits, then `+` | 2.4 | 4.8 | 4.8 | 4.7 |
+| align by D digits, then `+` | 2.3 | **0.14** | **0.03** | **0.02** |
+| `×` exact | 3.2 | 14.7 | 23.3 | 15.1 |
+| `÷` to D digits | 5.5 | 6.4 | 21.2 | 13.7 |
+| cut 7 digits (Round) | 1.5 | 0.48 | 0.48 | 0.59 |
+| cut D/2 digits | 1.5 | **0.14** | **0.01** | **0.01** |
+| cut all but 7 digits | 1.3 | **0.03** | **0.0005** | **0.00002** |
+| ToString | 1.2 | 0.63 | **0.19** | **0.07** |
+| Parse | 1.4 | 1.6 | 0.54 | **0.23** |
+| digit count | 0.38 (3.9 ns) | 0.06 (25 ns) | 0.05 (30 ns) | 0.38 (4 ns) |
+
+**Where FullInt needs speed for FullDecimal (Q2 closed), by priority, for the FullInt session:**
+1. **`DivideByPow10` / `DivRemByPow10` with a short quotient** (k close to the digit count:
+   `Round(x, 2)` of a value with a long fraction): 1.05 ms at 10,000 words against 19 ns. The
+   quotient comes from the top words; only the remainder's half test needs a pass over the value
+   (O(n), no division, no 10^k beyond its top words). The largest gap and an ordinary operation.
+2. **Decimal conversion at large sizes:** ToString 14× and Parse 4× slower than libmpdec at 10,000
+   words (2.5× and 1.9× at 1,024). Base-10^19 words make it linear for libmpdec; FullInt's
+   divide-and-conquer conversion is where a decimal type spends its printing time. Both FullInt and
+   FullDecimal gain.
+3. **`DivideByPow10` with a small k on mid sizes** (cut 7 digits: 2× libmpdec from 16 words; a
+   jump from 16 ns at 4 words to 116 ns at 16 words): a one-word divisor pass; worth a look.
+4. **`MultiplyByPow10` / `DivideByPow10` with a large k (≈ D):** the cost of one multiplication
+   (by 5^k) or division, inherent to the binary mantissa. FullDecimal's answer is to align or
+   divide only when the result needs it (compare by the adjusted exponent first, D5; Round with a
+   short quotient through item 1).
+5. **`GetDecimalDigitCount`:** 4-30 ns, against a field read. FullDecimal keeps the digit count of
+   the big form in the struct: `_lo` / `_hi` are unused there (stage 4).
+
+Everything else wins clearly: `+`, small alignments, `×` (up to 23×) and `÷` (up to 21×) - the
+binary mantissa (O1) pays off where the arithmetic is.
+
+### 19.2 Stage 2: the golden vectors and the harnesses
+
+- **The generator** `FullDecimal/tools/gen_vectors.py` (README beside it): deterministic, one
+  random stream per file; 13 files, about 47,000 cases, 3.9 MB in `FullDecimal/vectors/`: `add`,
+  `sub`, `mul`, `cmp`, `div` (default path), `divd` (explicit `digits`, 7 modes), `round`,
+  `roundsig`, `rem`, `divrem`, and `sqrt` / `exp` / `ln` for the later stages. Every case computed
+  twice: Python `decimal` (libmpdec; exact gmpy2 integer roots for `sqrt` in directed modes; MPFR
+  bounds for `exp` / `ln`) and an independent naive integer implementation of our rules; no
+  disagreement. `--check` regenerates and compares: Python 3.12 / libmpdec 2.5.1 / gmpy2 2.1.5
+  reproduce the files written with 3.14 / 4.0.0 / 2.3.2 exactly.
+- **The C++ harness** `FullDecimal.Cpp/tests/vectors_mpdec.cpp` (CTest `vectors_mpdec`): every
+  case recomputed with libmpdec 4.0.1 from C++, the rules written again: 44,313 checks, 0
+  failures (MSVC and GCC); skipped only `sqrt` in directed modes (libmpdec's functions are
+  half-even only). From stage 4 it checks C++ FullDecimal.
+- **The C# harness**: `FullDecimal.Prototype` mode `vectors`: 34,599 checks on the operations the
+  prototype has, 0 failures; moves to `FullDecimal.Tests` at stage 4.
+- **CI:** `.github/workflows/fulldecimal.yml` (on changes under `FullDecimal/`): the generator's
+  `--check` and the C++ harness, on Ubuntu 24.04 with libmpdec built from the release tarball
+  (checked by SHA-256). Verified in a local Ubuntu 24.04 container; not run on GitHub yet.
+- **Found by the vectors** (all fixed in the prototype; cases kept in the files):
+  - `Divide(1000, 5, 2)` is `20e1`: an exact quotient takes the scale closest to the ideal one
+    that fits `digits` (zeros padded back toward it), not only stripped;
+  - the default-path carry handled by a "redo with prec + 1" against libmpdec was wrong when the
+    redo is inexact too: an inexact result with a positive exponent is re-expressed at exponent 0;
+  - libmpdec ORs its status flags into the caller's variable: pass it zeroed (a garbage Inexact
+    flag had triggered that redo needlessly);
+  - comparing by subtraction across extreme scales (`1e-1073741760` against `1e1073741760`) tries
+    to build 2^31 digits: compare by sign and adjusted exponent first (D5) - a rule for stage 4.
+- **Open for the rules, noted by the generator** (decide by the stages named): the scale of an
+  exact `Sqrt` for an odd scale (Q5, before 9a; the vectors follow the specification's ideal
+  exponent); the scales of exact `Exp` / `Ln` results (Q8); the exception for `Sqrt` of a negative
+  value and `Ln` of x ≤ 0; `Round` to more decimals pads zeros (scale = decimals), unlike .NET's
+  `Math.Round`: a line for the "Coming from decimal" page.
 

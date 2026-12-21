@@ -1,0 +1,52 @@
+# FullDecimal reference tooling (stage 2 of docs/FULLDECIMAL_DESIGN.md): on a push / pull request to
+# master that touches FullDecimal/, and by hand. Nothing of the library exists yet (stage 4), so:
+# - the golden vectors are regenerated (Python decimal = libmpdec, gmpy2 = MPFR) and compared with
+#   the committed files, which also re-runs the generator's second, independent integer reference;
+# - the vectors are recomputed from C++ with the system's libmpdec (another build, the rules
+#   written again in FullDecimal.Cpp/tests/vectors_mpdec.cpp).
+# The C# vector reader runs locally in FullDecimal.Prototype ("vectors"); it joins CI with
+# FullDecimal.Tests. libmpdec and MPFR are test dependencies only.
+name: FullDecimal
+
+on:
+  push:
+    branches: [ master ]
+    paths: [ 'FullDecimal/**', '.github/workflows/fulldecimal.yml' ]
+  pull_request:
+    branches: [ master ]
+    paths: [ 'FullDecimal/**', '.github/workflows/fulldecimal.yml' ]
+  workflow_dispatch:
+
+concurrency:
+  group: fulldecimal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vectors:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3 python3-gmpy2 nasm ninja-build
+      - name: The generator - regenerate and compare with the committed vectors
+        # (another Python / libmpdec / gmpy2 than the one that wrote them: 3.12 / 2.5.1 / 2.1.5
+        # reproduce them exactly; the versions line is not compared)
+        run: python3 FullDecimal/tools/gen_vectors.py --check
+      - name: libmpdec 4.0.1 from source (Ubuntu 24.04 has no libmpdec-dev)
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSLf -o mpdecimal.tar.gz https://www.bytereef.org/software/mpdecimal/releases/mpdecimal-4.0.1.tar.gz
+          echo "96d33abb4bb0070c7be0fed4246cd38416188325f820468214471938545b1ac8  mpdecimal.tar.gz" | sha256sum -c -
+          tar xzf mpdecimal.tar.gz
+          cd mpdecimal-4.0.1
+          ./configure --prefix=/usr/local --disable-cxx > /dev/null
+          make -j"$(nproc)" > /dev/null
+          sudo make install > /dev/null
+          sudo ldconfig
+      - name: The C++ harness - the vectors recomputed with libmpdec
+        run: |
+          cmake -S FullDecimal/FullDecimal.Cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target fulldecimal_vectors_mpdec
+          ctest --test-dir build --output-on-failure

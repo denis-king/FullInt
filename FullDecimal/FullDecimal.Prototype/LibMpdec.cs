@@ -28,6 +28,9 @@ namespace FullNumerics.Prototype
         [DllImport(Dll)] public static extern void mpd_qadd(IntPtr r, IntPtr a, IntPtr b, IntPtr ctx, out uint status);
         [DllImport(Dll)] public static extern void mpd_qmul(IntPtr r, IntPtr a, IntPtr b, IntPtr ctx, out uint status);
         [DllImport(Dll)] public static extern void mpd_qdiv(IntPtr r, IntPtr a, IntPtr b, IntPtr ctx, out uint status);
+        // the status is OR-ed into: pass it zeroed (by ref) when it is read
+        [DllImport(Dll, EntryPoint = "mpd_qdiv")] public static extern void mpd_qdiv_st(IntPtr r, IntPtr a, IntPtr b, IntPtr ctx, ref uint status);
+        [DllImport(Dll)] public static extern void mpd_qrescale(IntPtr r, IntPtr a, long exp, IntPtr ctx, out uint status);
         [DllImport(Dll)] public static extern void mpd_qdivint(IntPtr r, IntPtr a, IntPtr b, IntPtr ctx, out uint status);
 
         // libmpdec frees its strings through a function pointer variable (extern void (*mpd_free)(void*))

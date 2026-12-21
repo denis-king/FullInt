@@ -17,6 +17,8 @@ namespace FullNumerics.Prototype
                 case "mpdec":
                     return MpdecChecks.Run(args.Length > 1 ? int.Parse(args[1]) : 3000);
 #endif
+                case "vectors":
+                    return VectorChecks.Run(args.Length > 1 ? args[1] : System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "vectors"));
                 case "quick":
                     return QuickTimer.Run();
                 case "disasm":
