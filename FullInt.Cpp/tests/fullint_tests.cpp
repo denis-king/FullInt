@@ -526,6 +526,74 @@ void RootAgainstGmp()
     }
 }
 
+void PrimesAgainstGmp()
+{
+    using namespace fullnumerics;
+    for (int n = 1; n < 400; n += 2)
+        for (int a = -300; a <= 300; a++)
+        {
+            Mpz ma, mn;
+            mpz_set_si(ma.v, a);
+            mpz_set_si(mn.v, n);
+            CHECK(JacobiSymbol(FullInt(a), FullInt(n)) == mpz_jacobi(ma.v, mn.v), "JacobiSymbol small");
+        }
+    for (int i = 0; i < 600; i++)
+    {
+        FullInt a = RandomValue(1 + (int)(rng() % 30)), n = Abs(RandomValue(1 + (int)(rng() % 20))) | FullInt(1);
+        Mpz ma, mn;
+        ToMpz(a, ma.v);
+        ToMpz(n, mn.v);
+        CHECK(JacobiSymbol(a, n) == mpz_jacobi(ma.v, mn.v), "JacobiSymbol random");
+    }
+    for (int v = 0; v < 300000; v++)
+    {
+        Mpz mv;
+        mpz_set_si(mv.v, v);
+        CHECK(IsProbablePrime(FullInt(v)) == (mpz_probab_prime_p(mv.v, 30) != 0), "IsProbablePrime small");
+    }
+    for (int i = 0; i < 2000; i++)
+    {
+        FullInt v = Abs(RandomValue(1 + (int)(rng() % (i < 1500 ? 4 : 24)))) | FullInt(1);
+        Mpz mv;
+        ToMpz(v, mv.v);
+        bool want = mpz_probab_prime_p(mv.v, 30) != 0;
+        CHECK(IsProbablePrime(v) == want, "IsProbablePrime random");
+        if (i % 10 == 0)
+        {
+            Mpz next;
+            mpz_nextprime(next.v, mv.v);
+            CHECK(Same(NextProbablePrime(v), next.v), "NextProbablePrime");
+        }
+    }
+    for (int e : {61, 89, 107, 127, 521, 607, 1279}) CHECK(IsProbablePrime((FullInt(1) << e) - 1, 5), "Mersenne prime");
+    for (int e : {67, 257, 1031}) CHECK(!IsProbablePrime((FullInt(1) << e) - 1), "Mersenne composite");
+    for (int64_t v : {2047LL, 3277LL, 4033LL, 5459LL, 5777LL, 10877LL, 561LL, 1105LL, 825265LL, 3215031751LL})
+        CHECK(!IsProbablePrime(FullInt(v)), "pseudoprime");
+    for (int n = 0; n <= 1500; n += (n < 300 ? 1 : 37))
+    {
+        Mpz f;
+        mpz_fac_ui(f.v, (unsigned long)n);
+        CHECK(Same(Factorial(n), f.v), "Factorial");
+    }
+    for (int n = 0; n <= 120; n++)
+        for (int k = -1; k <= n + 1; k++)
+        {
+            Mpz b;
+            if (k >= 0) mpz_bin_uiui(b.v, (unsigned long)n, (unsigned long)k);
+            else mpz_set_ui(b.v, 0);
+            CHECK(Same(Binomial(FullInt(n), k), b.v), "Binomial");
+        }
+    FullInt big = (FullInt(1) << 200) + 12345;
+    Mpz mbig;
+    ToMpz(big, mbig.v);
+    for (int k = 0; k <= 40; k++)
+    {
+        Mpz b;
+        mpz_bin_ui(b.v, mbig.v, (unsigned long)k);
+        CHECK(Same(Binomial(big, k), b.v), "Binomial big n");
+    }
+}
+
 void DecimalDigitsAgainstGmp()
 {
     using namespace fullnumerics;
@@ -2084,6 +2152,7 @@ int main()
     SqrtAgainstGmp();
     ExtendedGcdAgainstGmp();
     RootAgainstGmp();
+    PrimesAgainstGmp();
     SubCmpNKernel();
     CompareKernels();
     MultiplyThresholds();

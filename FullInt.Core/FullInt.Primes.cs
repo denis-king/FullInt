@@ -1,0 +1,308 @@
+using System;
+
+namespace FullNumerics
+{
+    // The Jacobi symbol and probable primes.
+    //
+    // JacobiSymbol: the binary algorithm - a reduced modulo n, the factors 2 taken out ((2/n) = -1
+    // for n ≡ 3, 5 mod 8), the reciprocity law to swap (a sign change when both are ≡ 3 mod 4);
+    // on words once both fit in one.
+    //
+    // IsProbablePrime: Baillie-PSW. Trial division by the primes below 1000 (a value below 10^6 is
+    // then decided), a strong probable-prime test to base 2 (ModPow), and a strong Lucas test with
+    // Selfridge's parameters (the first D of 5, -7, 9, -11, ... with (D/n) = -1; P = 1,
+    // Q = (1 - D) / 4; a square has no such D and is rejected first). No composite is known to pass
+    // both. Below 2^64 a word path decides exactly instead: Miller-Rabin to the seven bases known to
+    // separate every n below 2^64 (Sinclair's set).
+    // IsProbablePrime(value, rounds) adds strong tests to bases drawn from a generator seeded by
+    // the value: deterministic, the same in C# and C++.
+    internal static class Primes
+    {
+        internal static readonly ushort[] Small = MakeSmall();   // the primes below 1000
+
+        private static ushort[] MakeSmall()
+        {
+            var list = new System.Collections.Generic.List<ushort>();
+            for (int q = 2; q < 1000; q++)
+            {
+                bool prime = true;
+                for (int f = 2; f * f <= q; f++) if (q % f == 0) { prime = false; break; }
+                if (prime) list.Add((ushort)q);
+            }
+            return list.ToArray();
+        }
+
+        // ---- Jacobi ----
+
+        internal static int Jacobi(FullInt a, FullInt n)   // n odd, positive
+        {
+            if (n.IsOne) return 1;
+            var x = a % n;
+            if (x.IsNegative) x += n;
+            var y = new FullInt(n);
+            int result = 1;
+            while (!x.IsZero)
+            {
+                if (y.MagnitudeBitLength() <= 64) return result * JacobiWords((ulong)(x % y), (ulong)y);
+                long t = (long)FullInt.TrailingZeroCount(x);
+                if (t != 0)
+                {
+                    x >>= (int)t;
+                    ulong m8 = y.value[y.value.Length - 1] & 7;
+                    if ((t & 1) != 0 && (m8 == 3 || m8 == 5)) result = -result;
+                }
+                // reciprocity: both odd now
+                if ((x.value[x.value.Length - 1] & 3) == 3 && (y.value[y.value.Length - 1] & 3) == 3) result = -result;
+                var r = y % x;
+                y = x;
+                x = r;
+            }
+            return y.IsOne ? result : 0;
+        }
+
+        internal static int JacobiWords(ulong a, ulong n)   // n odd, a < n
+        {
+            int result = 1;
+            while (a != 0)
+            {
+                int t = FullHelper.TrailingZeroCount(a);
+                a >>= t;
+                if ((t & 1) != 0 && ((n & 7) == 3 || (n & 7) == 5)) result = -result;
+                if ((a & 3) == 3 && (n & 3) == 3) result = -result;
+                ulong r = n % a;
+                n = a;
+                a = r;
+            }
+            return n == 1 ? result : 0;
+        }
+
+        // ---- the tests ----
+
+        // n odd > 1: the strong probable-prime test to base b (1 < b < n - 1)
+        private static bool StrongProbable(FullInt n, FullInt b)
+        {
+            var nm1 = n - 1;
+            long s = (long)FullInt.TrailingZeroCount(nm1);
+            var d = nm1 >> (int)s;
+            var x = FullInt.ModPow(b, d, n);
+            if (x.IsOne || x == nm1) return true;
+            for (long i = 1; i < s; i++)
+            {
+                x = x * x % n;
+                if (x == nm1) return true;
+                if (x.IsOne) return false;
+            }
+            return false;
+        }
+
+        // n odd > 1, not a square: the strong Lucas test with Selfridge's parameters
+        private static bool StrongLucas(FullInt n)
+        {
+            long dAbs = 5;
+            bool dNeg = false;
+            while (true)
+            {
+                var D = new FullInt(dNeg ? -dAbs : dAbs);
+                int j = Jacobi(D, n);
+                if (j == -1) break;
+                if (j == 0 && FullInt.Abs(D) != n) return false;   // a factor
+                dAbs += 2;
+                dNeg = !dNeg;
+            }
+            long Dv = dNeg ? -dAbs : dAbs;
+            long Qv = (1 - Dv) / 4;   // P = 1
+            var np1 = n + 1;
+            long s = (long)FullInt.TrailingZeroCount(np1);
+            var d = np1 >> (int)s;
+
+            FullInt Mod(FullInt v) { var r = v % n; return r.IsNegative ? r + n : r; }
+            FullInt Half(FullInt v) => (v.IsEven ? v : v + n) >> 1;   // v / 2 mod n, v in [0, n)
+            var Dm = Mod(new FullInt(Dv));
+            var Q = Mod(new FullInt(Qv));
+
+            // U_1 = 1, V_1 = P = 1, Q^1; then the bits of d below its top
+            FullInt U = new FullInt(1), V = new FullInt(1), Qk = Q;
+            for (long i = d.MagnitudeBitLength() - 2; i >= 0; i--)
+            {
+                U = U * V % n;                    // U_2k = U_k·V_k
+                V = Mod(V * V - (Qk << 1));       // V_2k = V_k² - 2Q^k
+                Qk = Qk * Qk % n;
+                if (BitOf(d, i))
+                {
+                    var u2 = Half(Mod(U + V));          // U_2k+1 = (P·U + V) / 2
+                    V = Half(Mod(Dm * U + V));          // V_2k+1 = (D·U + P·V) / 2
+                    U = u2;
+                    Qk = Qk * Q % n;
+                }
+            }
+            if (U.IsZero || V.IsZero) return true;
+            for (long r = 1; r < s; r++)
+            {
+                V = Mod(V * V - (Qk << 1));
+                if (V.IsZero) return true;
+                Qk = Qk * Qk % n;
+            }
+            return false;
+        }
+
+        private static bool BitOf(FullInt v, long i)
+        {
+            var w = v.value;
+            int k = (int)(i >> 6);
+            return k < w.Length && ((w[w.Length - 1 - k] >> (int)(i & 63)) & 1) != 0;
+        }
+
+        // 1: prime, 0: composite, -1: undecided (no factor below 1000 and value >= 10^6)
+        private static int TrialDivision(FullInt value)
+        {
+            if (value.MagnitudeBitLength() <= 20)
+            {
+                ulong v = (ulong)value;
+                if (v < 2) return 0;
+                foreach (var p in Small)
+                {
+                    if ((ulong)p * p > v) return 1;
+                    if (v % p == 0) return v == p ? 1 : 0;
+                }
+                return v < 1_000_000 ? 1 : -1;   // 997² < 10^6 <= 1009²
+            }
+            if (value.IsEven) return 0;
+            foreach (var group in Groups)
+            {
+                ulong prod = 1;
+                foreach (var q in group) prod *= q;
+                ulong m = FullInt.DivRem(null, value, prod);
+                foreach (var q in group) if (m % q == 0) return 0;
+            }
+            return -1;
+        }
+
+        private static readonly ulong[] OddSmall = Array.ConvertAll(Array.FindAll(Small, q => q != 2), q => (ulong)q);
+
+        // the odd primes below 1000 in products below 2^61 (one pass over the value a group)
+        internal static readonly ulong[][] Groups = MakeGroups();
+
+        private static ulong[][] MakeGroups()
+        {
+            var groups = new System.Collections.Generic.List<ulong[]>();
+            var cur = new System.Collections.Generic.List<ulong>();
+            ulong prod = 1;
+            foreach (ulong q in Small)
+            {
+                if (q == 2) continue;
+                if (prod > ((1UL << 61) - 1) / q) { groups.Add(cur.ToArray()); cur.Clear(); prod = 1; }
+                cur.Add(q); prod *= q;
+            }
+            if (cur.Count > 0) groups.Add(cur.ToArray());
+            return groups.ToArray();
+        }
+
+        // ---- one word: Miller-Rabin to the seven bases that decide every n below 2^64 ----
+
+        private static readonly ulong[] WordBases = { 2, 325, 9375, 28178, 450775, 9780504, 1795265022 };
+
+        private static ulong MulMod(ulong a, ulong b, ulong n)
+        {
+            ulong hi = FullHelper.BigMul(a, b, out ulong lo);
+            FullHelper.Div128(hi, lo, n, out ulong r);
+            return r;
+        }
+
+        private static bool IsPrimeWord(ulong n)
+        {
+            if (n < 2) return false;
+            foreach (ulong p in Small)
+            {
+                if (p * p > n) return true;
+                if (n % p == 0) return n == p;
+            }
+            ulong d = n - 1;
+            int s = FullHelper.TrailingZeroCount(d);
+            d >>= s;
+            foreach (ulong a0 in WordBases)
+            {
+                ulong a = a0 % n;
+                if (a == 0) continue;
+                ulong x = 1, b = a;
+                for (ulong e = d; e != 0; e >>= 1)
+                {
+                    if ((e & 1) != 0) x = MulMod(x, b, n);
+                    b = MulMod(b, b, n);
+                }
+                if (x == 1 || x == n - 1) continue;
+                bool witness = true;
+                for (int i = 1; i < s && witness; i++)
+                {
+                    x = MulMod(x, x, n);
+                    if (x == n - 1) witness = false;
+                }
+                if (witness) return false;
+            }
+            return true;
+        }
+
+        internal static bool IsProbablePrime(FullInt value, int rounds)
+        {
+            if (value.IsNegative) return false;
+            if (value.MagnitudeBitLength() <= 64) return IsPrimeWord((ulong)value);   // exact: rounds add nothing
+            int t = TrialDivision(value);
+            if (t >= 0) return t == 1;
+            if (!StrongProbable(value, new FullInt(2))) return false;
+            if (SquareRoot.IsSquare(value)) return false;
+            if (!StrongLucas(value)) return false;
+            if (rounds > 0)
+            {
+                // bases in [3, n - 2] from a xorshift generator seeded by the value
+                var w = value.value;
+                ulong state = w[w.Length - 1] ^ ((ulong)w.Length << 32) ^ 0x9E3779B97F4A7C15UL;
+                var range = value - 4;   // n - 4 values: 3 .. n - 2... (n >= 10^6)
+                for (int i = 0; i < rounds; i++)
+                {
+                    // a random number of n's bits plus 64, reduced: next word after word
+                    var words = new ulong[w.Length + 1];
+                    for (int k = 0; k < words.Length; k++)
+                    {
+                        state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+                        words[k] = state;
+                    }
+                    var b = new FullInt(false, words) % range + 3;
+                    if (!StrongProbable(value, b)) return false;
+                }
+            }
+            return true;
+        }
+
+        internal static FullInt Next(FullInt value)
+        {
+            if (value < 2) return new FullInt(2);
+            var c = value + 1;
+            if (c.IsEven) { if (c == 2) return c; c += 1; }
+            if (c.MagnitudeBitLength() <= 20)
+            {
+                while (!IsProbablePrime(c, 0)) c += 2;
+                return c;
+            }
+            // the residues of c modulo the odd primes below 1000, moved along by the step: only
+            // candidates without a small factor reach the test
+            var odd = OddSmall;
+            var residues = new ulong[odd.Length];
+            int idx = 0;
+            foreach (var group in Groups)
+            {
+                ulong prod = 1;
+                foreach (var q in group) prod *= q;
+                ulong m = FullInt.DivRem(null, c, prod);
+                foreach (var q in group) residues[idx++] = m % q;
+            }
+            for (ulong offset = 0; ; offset += 2)
+            {
+                bool composite = false;
+                for (int i = 0; i < odd.Length; i++)
+                    if ((residues[i] + offset) % odd[i] == 0) { composite = true; break; }
+                if (composite) continue;
+                var candidate = c + offset;
+                if (IsProbablePrime(candidate, 0)) return candidate;
+            }
+        }
+    }
+}

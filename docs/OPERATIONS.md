@@ -150,6 +150,10 @@ The same semantics with C++ conventions: value type (copies are deep, moves are 
 | `LeastCommonMultiple(a, b)` | At least 0; 0 when either is 0 |
 | `ExtendedGcd(a, b)` | `(Gcd, X, Y)` with a·X + b·Y = Gcd, Gcd at least 0 (C++: x and y out parameters). Canonical: for b ≠ 0, X in (−m/2, m/2] with m = \|b\| / Gcd; for b = 0, X = sign(a), Y = 0. Lehmer's algorithm with one cofactor tracked (top 62 bits, Knuth's algorithm L), Y from an exact division at the end; one word: Euclid on words |
 | `ModInverse(value, modulus)`, `TryModInverse(value, modulus, out x)` | x in [0, \|modulus\|) with value·x ≡ 1; modulus ±1: 0. No inverse: `ArithmeticException` / false (C++: `std::domain_error` / false); modulus 0: `DivideByZeroException` |
+| `JacobiSymbol(a, n)` | −1, 0 or 1; `ArgumentException` unless n is odd and positive (C++: `std::invalid_argument`). The binary algorithm (the factors 2 out, the reciprocity law), on words once both fit in one |
+| `IsProbablePrime(x)`, `IsProbablePrime(x, rounds)` | False below 2. Baillie-PSW: trial division by the primes below 1000, a strong test to base 2, a strong Lucas test with Selfridge's parameters; no composite is known to pass. Below 2⁶⁴ exact: Miller-Rabin to the seven bases that decide every word. `rounds` adds strong tests to bases from a generator seeded by the value (deterministic, the same in C# and C++) |
+| `NextProbablePrime(x)` | The smallest probable prime above x (2 for x < 2). The residues modulo the primes below 1000 moved along by the step: the test runs only on candidates without a small factor |
+| `Factorial(n)`, `Binomial(n, k)` | n! (`ArgumentOutOfRangeException` for n < 0) and C(n, k) (0 for k < 0 or k > n; n ≥ 0, any size): balanced product trees over words packed while the product fits; n! with its factors 2 taken out and put back by one shift |
 | `IntegerSqrt(x)`, `IntegerSqrtRem(x)` | ⌊√x⌋; with the remainder x − root² as a `(Root, Remainder)` tuple (C++: an out parameter). `ArgumentOutOfRangeException` for x < 0. Zimmermann's recursive square root split by words: the value shifted by an even number of bits to 2k words with the top word at least β/4, the parts and sums copies of words (one division of a half by a quarter and one square of a quarter a level); up to 128 bits the double's root with exact corrections |
 | `IntegerRoot(x, n)`, `IntegerRootRem(x, n)` | The n-th root truncated toward zero (a negative x for an odd n), with the remainder x − rootⁿ (the sign of x). `ArgumentOutOfRangeException` for n ≤ 0 or an even root of a negative x. Newton from above with precision doubling (the root of the top part, shifted up) |
 | `IsPerfectPower(x)` | x = aᵏ for integers a and k ≥ 2 (0, 1 and −1 too; a negative x needs an odd k). Only prime exponents p, each dividing the multiplicity of 2 and of every prime below 1000 (trial division: a factor once means no); the one candidate a p-th root of the odd part modulo 2ᵏ (2-adic Newton), checked modulo 2⁶¹ − 1 first |
@@ -164,12 +168,6 @@ The same semantics with C++ conventions: value type (copies are deep, moves are 
 
 ## Planned
 
-The API below is fixed for 1.0 and declared already (C# and C++: the arguments are checked; the bodies come in `1.0.0-preview.3`, until then `NotImplementedException` / `std::logic_error`). The results are integers; the fractional versions (`Sqrt`, `RootN`, `Exp`, ...) belong to the planned FullDecimal.
-
-| Member | Semantics |
-|---|---|
-| `JacobiSymbol(a, n)` | −1, 0 or 1; n odd and positive |
-| `Factorial(n)`, `Binomial(n, k)` | |
-| `IsProbablePrime(x)`, `IsProbablePrime(x, rounds)`, `NextProbablePrime(x)` | |
+The number theory of 1.0 is complete (the table above). The fractional versions (`Sqrt`, `RootN`, `Exp`, ...) belong to the planned FullDecimal.
 
 Later: `TryFormat` without the string in between; UTF-8 parsing / formatting of its own; `TestBit` / `SetBit` / `ClearBit` / `FlipBit`.

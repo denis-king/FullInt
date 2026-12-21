@@ -367,5 +367,111 @@ namespace FullNumerics.Tests
             Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.IntegerRoot(8, 0));
             Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.IntegerRoot(-8, 2));
         }
+
+        private static int JacobiRef(BigInteger a, int n)   // n odd > 0: Legendre symbols by Euler's criterion
+        {
+            int result = 1, m = n;
+            for (int p = 3; m > 1; p += 2)
+            {
+                while (m % p == 0)
+                {
+                    m /= p;
+                    var r = BigInteger.ModPow(((a % p) + p) % p, (p - 1) / 2, p);
+                    result *= r.IsZero ? 0 : r.IsOne ? 1 : -1;
+                }
+            }
+            return result;
+        }
+
+        [TestMethod]
+        public void JacobiSymbol_AsDefinition()
+        {
+            for (int n = 1; n < 400; n += 2)
+                for (int a = -300; a <= 300; a++)
+                    Assert.AreEqual(JacobiRef(a, n), FullInt.JacobiSymbol(a, n), $"({a}/{n})");
+            var rnd = new Random(1226);
+            var p = (BigInteger.One << 127) - 1;   // a prime: Euler's criterion
+            for (int i = 0; i < 300; i++)
+            {
+                var a = RandomBig(rnd, 30);
+                var e = BigInteger.ModPow(((a % p) + p) % p, (p - 1) / 2, p);
+                Assert.AreEqual(e.IsZero ? 0 : e.IsOne ? 1 : -1, FullInt.JacobiSymbol((FullInt)a, (FullInt)p), "Euler");
+                var n = BigInteger.Abs(RandomBig(rnd, 20)) | 1;
+                var b = RandomBig(rnd, 20);
+                Assert.AreEqual(FullInt.JacobiSymbol((FullInt)a, (FullInt)n) * FullInt.JacobiSymbol((FullInt)b, (FullInt)n),
+                                FullInt.JacobiSymbol((FullInt)(a * b), (FullInt)n), "multiplicative");
+            }
+            Assert.ThrowsException<ArgumentException>(() => FullInt.JacobiSymbol(3, 4));
+            Assert.ThrowsException<ArgumentException>(() => FullInt.JacobiSymbol(3, -5));
+        }
+
+        [TestMethod]
+        public void IsProbablePrime_Known()
+        {
+            const int N = 2_000_000;
+            var composite = new bool[N];
+            composite[0] = composite[1] = true;
+            for (int i = 2; (long)i * i < N; i++) if (!composite[i]) for (int j = i * i; j < N; j += i) composite[j] = true;
+            for (int v = 0; v < N; v++) Assert.AreEqual(!composite[v], FullInt.IsProbablePrime(v), $"{v}");
+            int[] pseudo = { 2047, 3277, 4033, 4681, 8321, 15841, 29341, 42799, 49141, 52633, 65281, 74665, 80581, 85489, 88357, 90751,
+                             5459, 5777, 10877, 16109, 18971, 22499, 24569, 25199, 40309, 58519, 75077, 97439,
+                             561, 1105, 1729, 2465, 2821, 6601, 8911, 41041, 825265 };
+            foreach (var v in pseudo) if (v > 1) Assert.IsFalse(FullInt.IsProbablePrime(v), $"{v}");
+            Assert.IsFalse(FullInt.IsProbablePrime(3215031751L), "a strong pseudoprime to 2, 3, 5, 7");
+            foreach (int e in new[] { 61, 89, 107, 127, 521, 607, 1279 })
+                Assert.IsTrue(FullInt.IsProbablePrime((FullInt)((BigInteger.One << e) - 1)), $"M{e}");
+            foreach (int e in new[] { 67, 257, 1031 })
+                Assert.IsFalse(FullInt.IsProbablePrime((FullInt)((BigInteger.One << e) - 1)), $"2^{e} - 1");
+            var m127 = (BigInteger.One << 127) - 1;
+            Assert.IsFalse(FullInt.IsProbablePrime((FullInt)(m127 * ((BigInteger.One << 89) - 1))), "a product of two primes");
+            Assert.IsFalse(FullInt.IsProbablePrime((FullInt)(m127 * m127)), "a square of a prime");
+            Assert.IsTrue(FullInt.IsProbablePrime((FullInt)m127, 10), "rounds");
+            Assert.IsFalse(FullInt.IsProbablePrime(-7));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.IsProbablePrime(7, -1));
+            // the next prime: against stepping
+            var rnd = new Random(1227);
+            for (int i = 0; i < 200; i++)
+            {
+                var v = BigInteger.Abs(RandomBig(rnd, i < 150 ? 2 : 6));
+                var next = (BigInteger)FullInt.NextProbablePrime((FullInt)v);
+                Assert.IsTrue(next > v && FullInt.IsProbablePrime((FullInt)next), $"next after {v}");
+                for (var c = v + 1; c < next; c++) Assert.IsFalse(FullInt.IsProbablePrime((FullInt)c), $"{c} skipped");
+            }
+            Assert.AreEqual(new BigInteger(2), (BigInteger)FullInt.NextProbablePrime(-5));
+            Assert.AreEqual(new BigInteger(3), (BigInteger)FullInt.NextProbablePrime(2));
+            Assert.AreEqual(new BigInteger(1_000_003), (BigInteger)FullInt.NextProbablePrime(1_000_000));
+        }
+
+        [TestMethod]
+        public void Factorial_Binomial_AsBigInteger()
+        {
+            BigInteger f = 1;
+            for (int n = 0; n <= 1500; n++)
+            {
+                if (n > 0) f *= n;
+                if (n < 300 || n % 37 == 0) Assert.AreEqual(f, (BigInteger)FullInt.Factorial(n), $"{n}!");
+            }
+            for (int n = 0; n <= 120; n++)
+            {
+                BigInteger c = 1;
+                for (int k = 0; k <= n; k++)
+                {
+                    Assert.AreEqual(c, (BigInteger)FullInt.Binomial(n, k), $"C({n}, {k})");
+                    c = c * (n - k) / (k + 1);
+                }
+                Assert.AreEqual(BigInteger.Zero, (BigInteger)FullInt.Binomial(n, n + 1));
+                Assert.AreEqual(BigInteger.Zero, (BigInteger)FullInt.Binomial(n, -1));
+            }
+            var big = (BigInteger.One << 200) + 12345;
+            BigInteger cb = 1;
+            for (int k = 0; k <= 40; k++)
+            {
+                Assert.AreEqual(cb, (BigInteger)FullInt.Binomial((FullInt)big, k), $"C(2^200 + 12345, {k})");
+                cb = cb * (big - k) / (k + 1);
+            }
+            Assert.AreEqual((BigInteger)FullInt.Binomial(1000, 400), (BigInteger)FullInt.Binomial(1000, 600));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.Factorial(-1));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.Binomial(-1, 0));
+        }
     }
 }

@@ -294,6 +294,8 @@ int main(int argc, char** argv)
         row("invert", [&] { sink = (int)fullnumerics::TryModInverse(a, b, r); }, [&] { fresh([&](mpz_ptr t) { sink = mpz_invert(t, ga, gb); }); });
         row("root3", [&] { r = fullnumerics::IntegerRoot(c, 3); }, [&] { fresh([&](mpz_ptr t) { mpz_root(t, gc, 3); }); });
         row("ppower", [&] { sink = (int)fullnumerics::IsPerfectPower(c); }, [&] { sink = mpz_perfect_power_p(gc); });
+        row("jacobi", [&] { sink = fullnumerics::JacobiSymbol(a, b | fullnumerics::FullInt(1)); }, [&] { fresh([&](mpz_ptr t) { mpz_set(t, gb); mpz_setbit(t, 0); sink = mpz_jacobi(ga, t); }); });
+        row("isprime", [&] { sink = (int)fullnumerics::IsProbablePrime(a | fullnumerics::FullInt(1)); }, [&] { fresh([&](mpz_ptr t) { mpz_set(t, ga); mpz_setbit(t, 0); sink = mpz_probab_prime_p(t, 1); }); });
         row("shl", [&] { r = a << 13; }, [&] { fresh([&](mpz_ptr t) { mpz_mul_2exp(t, ga, 13); }); });
         row("shlto", [&] { fullnumerics::ShiftLeft(ri, a, 13); }, [&] { mpz_mul_2exp(gr, ga, 13); });
         row("shr", [&] { r = a >> 13; }, [&] { fresh([&](mpz_ptr t) { mpz_fdiv_q_2exp(t, ga, 13); }); });
@@ -312,6 +314,14 @@ int main(int argc, char** argv)
             mpz_setbit(gmo, 0);
             mpz_ior(gmo, gmo, ga);
             row("modpow", [&] { r = fullnumerics::ModPow(c, b, mo); }, [&] { fresh([&](mpz_ptr t) { mpz_powm(t, gc, gb, gmo); }); });
+            // a prime of n words (the next after a): the whole Baillie-PSW test runs
+            mpz_t gpr;
+            mpz_init(gpr);
+            mpz_nextprime(gpr, ga);
+            FullInt pr = fullnumerics::NextProbablePrime(a);
+            row("isprimeP", [&] { sink = (int)fullnumerics::IsProbablePrime(pr); }, [&] { sink = mpz_probab_prime_p(gpr, 1); });
+            if (n <= 16) row("nextprime", [&] { r = fullnumerics::NextProbablePrime(a); }, [&] { fresh([&](mpz_ptr t) { mpz_nextprime(t, ga); }); });
+            mpz_clear(gpr);
             mpz_clear(gmo);
         }
 

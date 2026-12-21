@@ -3,12 +3,9 @@ using System;
 namespace FullNumerics
 {
     // Number theory and exact integer roots: the results are integers (the fractional versions -
-    // Sqrt, RootN, Log of a real - belong to FullDecimal). The API is fixed for 1.0; the bodies
-    // come in preview.3 (until then NotImplementedException). Arguments are checked already.
+    // Sqrt, RootN, Log of a real - belong to FullDecimal). The API is fixed for 1.0.
     public sealed partial class FullInt
     {
-        private static Exception NotYet(string name) => new NotImplementedException($"FullInt.{name}: coming in 1.0.0-preview.3.");
-
         // ---- roots ----
 
         /// <summary>floor(sqrt(value)); ArgumentOutOfRangeException for a negative value.</summary>
@@ -114,7 +111,7 @@ namespace FullNumerics
         public static int JacobiSymbol(FullInt a, FullInt n)
         {
             if (n.IsNegative || n.IsZero || n.IsEven) throw new ArgumentException("n must be odd and positive.", nameof(n));
-            throw NotYet(nameof(JacobiSymbol));
+            return Primes.Jacobi(a, n);
         }
 
         // ---- combinatorics ----
@@ -123,30 +120,34 @@ namespace FullNumerics
         public static FullInt Factorial(int n)
         {
             if (n < 0) throw new ArgumentOutOfRangeException(nameof(n), "n must be non-negative.");
-            throw NotYet(nameof(Factorial));
+            return Combinatorics.Factorial(n);
         }
 
         /// <summary>The binomial coefficient C(n, k); 0 for k &lt; 0 or k &gt; n; ArgumentOutOfRangeException for n &lt; 0.</summary>
         public static FullInt Binomial(FullInt n, int k)
         {
             if (n.IsNegative) throw new ArgumentOutOfRangeException(nameof(n), "n must be non-negative.");
-            throw NotYet(nameof(Binomial));
+            return Combinatorics.Binomial(n, k);
         }
 
         // ---- primes ----
 
-        /// <summary>True when value is a probable prime (false below 2); the test and its bound are documented with the implementation.</summary>
-        public static bool IsProbablePrime(FullInt value) => throw NotYet(nameof(IsProbablePrime));
+        /// <summary>
+        /// True when value is a probable prime (false below 2): Baillie-PSW - trial division, a strong
+        /// test to base 2 and a strong Lucas test. No composite is known to pass; below 2^64 the
+        /// answer is exact.
+        /// </summary>
+        public static bool IsProbablePrime(FullInt value) => Primes.IsProbablePrime(value, 0);
 
-        /// <summary><see cref="IsProbablePrime(FullInt)"/> with extra random-base rounds; ArgumentOutOfRangeException for rounds &lt; 0.</summary>
+        /// <summary><see cref="IsProbablePrime(FullInt)"/> and extra strong tests to bases drawn from a generator seeded by the value (deterministic); ArgumentOutOfRangeException for rounds &lt; 0.</summary>
         public static bool IsProbablePrime(FullInt value, int rounds)
         {
             if (rounds < 0) throw new ArgumentOutOfRangeException(nameof(rounds), "rounds must be non-negative.");
-            throw NotYet(nameof(IsProbablePrime));
+            return Primes.IsProbablePrime(value, rounds);
         }
 
         /// <summary>The smallest probable prime above value.</summary>
-        public static FullInt NextProbablePrime(FullInt value) => throw NotYet(nameof(NextProbablePrime));
+        public static FullInt NextProbablePrime(FullInt value) => Primes.Next(value);
 
         // GetDecimalDigitCount: FullInt.DecimalDigits.cs
     }
