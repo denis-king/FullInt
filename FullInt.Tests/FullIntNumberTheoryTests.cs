@@ -418,6 +418,7 @@ namespace FullNumerics.Tests
                              561, 1105, 1729, 2465, 2821, 6601, 8911, 41041, 825265 };
             foreach (var v in pseudo) if (v > 1) Assert.IsFalse(FullInt.IsProbablePrime(v), $"{v}");
             Assert.IsFalse(FullInt.IsProbablePrime(3215031751L), "a strong pseudoprime to 2, 3, 5, 7");
+            Assert.IsFalse(FullInt.IsProbablePrime(FullInt.Parse("318665857834031151167461")), "a strong pseudoprime to the bases 2 to 37 (two words): the Lucas test");
             foreach (int e in new[] { 61, 89, 107, 127, 521, 607, 1279 })
                 Assert.IsTrue(FullInt.IsProbablePrime((FullInt)((BigInteger.One << e) - 1)), $"M{e}");
             foreach (int e in new[] { 67, 257, 1031 })

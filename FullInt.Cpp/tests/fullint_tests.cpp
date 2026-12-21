@@ -569,6 +569,7 @@ void PrimesAgainstGmp()
     for (int e : {67, 257, 1031}) CHECK(!IsProbablePrime((FullInt(1) << e) - 1), "Mersenne composite");
     for (int64_t v : {2047LL, 3277LL, 4033LL, 5459LL, 5777LL, 10877LL, 561LL, 1105LL, 825265LL, 3215031751LL})
         CHECK(!IsProbablePrime(FullInt(v)), "pseudoprime");
+    CHECK(!IsProbablePrime(FullInt::Parse("318665857834031151167461")), "a strong pseudoprime to the bases 2 to 37 (two words)");
     for (int n = 0; n <= 1500; n += (n < 300 ? 1 : 37))
     {
         Mpz f;

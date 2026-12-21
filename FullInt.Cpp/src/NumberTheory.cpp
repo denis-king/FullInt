@@ -23,6 +23,13 @@ namespace fullnumerics
 {
 
 bool IsPerfectSquare(const FullInt& value);   // Sqrt.cpp
+extern int ModPowRedcFrom;                     // ModPow.cpp
+
+namespace detail   // ModPow.cpp
+{
+uint64_t MontNegInverse(uint64_t m);
+void MontMulWords(uint64_t* r, const uint64_t* x, const uint64_t* y, const uint64_t* m, size_t n, uint64_t inv, uint64_t* t);
+}  // namespace detail
 
 namespace
 {
@@ -144,11 +151,125 @@ bool StrongProbable(const FullInt& n, const FullInt& b)
     return false;
 }
 
+
 bool BitOf(const FullInt& v, int64_t i)
 {
     auto w = v.Words();
     size_t k = static_cast<size_t>(i >> 6);
     return k < w.size() && ((w[w.size() - 1 - k] >> (i & 63)) & 1);
+}
+
+// little-endian words modulo m (all below m)
+bool IsZeroWords(const std::vector<uint64_t>& x)
+{
+    for (uint64_t w : x)
+        if (w) return false;
+    return true;
+}
+
+uint64_t SubWords(std::vector<uint64_t>& a, const std::vector<uint64_t>& b)   // a -= b, the borrow out
+{
+    uint64_t borrow = 0;
+    for (size_t i = 0; i < a.size(); i++)
+    {
+        uint64_t x = a[i], y = b[i];
+        a[i] = x - y - borrow;
+        borrow = (x < y || (x == y && borrow)) ? 1 : 0;
+    }
+    return borrow;
+}
+
+uint64_t AddWords(std::vector<uint64_t>& a, const std::vector<uint64_t>& b)   // a += b, the carry out
+{
+    uint64_t c = 0;
+    for (size_t i = 0; i < a.size(); i++)
+    {
+        uint64_t s = a[i] + c;
+        c = s < c;
+        s += b[i];
+        c += s < b[i];
+        a[i] = s;
+    }
+    return c;
+}
+
+bool LessWords(const std::vector<uint64_t>& a, const std::vector<uint64_t>& m)
+{
+    for (size_t i = m.size(); i-- > 0;)
+        if (a[i] != m[i]) return a[i] < m[i];
+    return false;
+}
+
+void AddMod(std::vector<uint64_t>& a, const std::vector<uint64_t>& b, const std::vector<uint64_t>& m)
+{
+    if (AddWords(a, b) || !LessWords(a, m)) SubWords(a, m);
+}
+
+void SubMod(std::vector<uint64_t>& a, const std::vector<uint64_t>& b, const std::vector<uint64_t>& m)
+{
+    if (SubWords(a, b)) AddWords(a, m);   // the carry out cancels the borrow
+}
+
+void HalfMod(std::vector<uint64_t>& a, const std::vector<uint64_t>& m)   // a / 2 mod m, m odd
+{
+    uint64_t top = (a[0] & 1) ? AddWords(a, m) : 0;
+    size_t k = a.size();
+    for (size_t i = 0; i + 1 < k; i++) a[i] = (a[i] >> 1) | (a[i + 1] << 63);
+    a[k - 1] = (a[k - 1] >> 1) | (top << 63);
+}
+
+// The ladder in Montgomery form (x·R mod n, R = 2^(64k)) on little-endian words: the products by
+// the one-pass Montgomery multiplication, the sums, differences and halves modulo n on the words
+// ((x·R) / 2 = (x / 2)·R) - no division in the loop.
+bool LucasMontgomery(const FullInt& n, size_t k, int64_t Dv, int64_t Qv, const FullInt& d, int64_t s)
+{
+    std::vector<uint64_t> m = n.ToWords(WordOrder::LeastSignificantFirst);
+    uint64_t inv = detail::MontNegInverse(m[0]);
+    std::vector<uint64_t> t(k + 2), tmp(k), tmp2(k);
+    auto toForm = [&](int64_t v) {
+        FullInt x = (FullInt(v) << static_cast<int>(64 * k)) % n;
+        if (x.IsNegative()) x += n;
+        std::vector<uint64_t> w = x.ToWords(WordOrder::LeastSignificantFirst);
+        w.resize(k);
+        return w;
+    };
+    std::vector<uint64_t> Dm = toForm(Dv), Q = toForm(Qv), U = toForm(1), V = toForm(1), Qk = Q;
+    auto mul = [&](std::vector<uint64_t>& r, const std::vector<uint64_t>& x, const std::vector<uint64_t>& y) {
+        detail::MontMulWords(tmp.data(), x.data(), y.data(), m.data(), k, inv, t.data());
+        r = tmp;
+    };
+    auto doubleSub = [&](std::vector<uint64_t>& v, const std::vector<uint64_t>& q) {   // v = v² - 2q
+        detail::MontMulWords(tmp.data(), v.data(), v.data(), m.data(), k, inv, t.data());
+        SubMod(tmp, q, m);
+        SubMod(tmp, q, m);
+        v = tmp;
+    };
+    for (int64_t i = d.GetBitLength() - 2; i >= 0; i--)
+    {
+        mul(U, U, V);
+        doubleSub(V, Qk);
+        mul(Qk, Qk, Qk);
+        if (BitOf(d, i))
+        {
+            tmp2 = U;
+            AddMod(tmp2, V, m);
+            HalfMod(tmp2, m);   // U_2k+1 = (U + V) / 2
+            detail::MontMulWords(tmp.data(), Dm.data(), U.data(), m.data(), k, inv, t.data());
+            AddMod(tmp, V, m);
+            HalfMod(tmp, m);    // V_2k+1 = (D·U + V) / 2
+            V = tmp;
+            U = tmp2;
+            mul(Qk, Qk, Q);
+        }
+    }
+    if (IsZeroWords(U) || IsZeroWords(V)) return true;
+    for (int64_t r = 1; r < s; r++)
+    {
+        doubleSub(V, Qk);
+        if (IsZeroWords(V)) return true;
+        mul(Qk, Qk, Qk);
+    }
+    return false;
 }
 
 // n odd > 1, not a square: the strong Lucas test with Selfridge's parameters
@@ -169,6 +290,7 @@ bool StrongLucas(const FullInt& n)
     FullInt np1 = n + 1;
     int64_t s = TrailingZeros(np1);
     FullInt d = np1 >> static_cast<int>(s);
+    if (static_cast<int>(n.Length()) < ModPowRedcFrom) return LucasMontgomery(n, n.Length(), Dv, Qv, d, s);
     auto mod = [&](const FullInt& v) {
         FullInt r = v % n;
         return r.IsNegative() ? r + n : r;

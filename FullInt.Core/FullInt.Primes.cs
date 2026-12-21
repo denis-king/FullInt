@@ -114,6 +114,8 @@ namespace FullNumerics
             var np1 = n + 1;
             long s = (long)FullInt.TrailingZeroCount(np1);
             var d = np1 >> (int)s;
+            int words = FullHelper.DeleteZeros(n.value).Length;
+            if (words < ModPower.RedcFrom) return LucasMontgomery(n, words, Dv, Qv, d, s);
 
             FullInt Mod(FullInt v) { var r = v % n; return r.IsNegative ? r + n : r; }
             FullInt Half(FullInt v) => (v.IsEven ? v : v + n) >> 1;   // v / 2 mod n, v in [0, n)
@@ -143,6 +145,145 @@ namespace FullNumerics
                 Qk = Qk * Qk % n;
             }
             return false;
+        }
+
+        // The same ladder in Montgomery form (x·R mod n, R = 2^(64·words)) on little-endian words: the
+        // products by the one-pass Montgomery multiplication, the sums, differences and halves
+        // modulo n on the words ((x·R) / 2 = (x / 2)·R) - no division in the loop.
+        private static bool LucasMontgomery(FullInt n, int k, long Dv, long Qv, FullInt d, long s)
+        {
+            var m = n.ToWords(WordOrder.LeastSignificantFirst);
+            ulong inv = ModPower.NegInverse(m[0]);
+            var t = new ulong[k + 2];
+            ulong[] ToForm(long v)
+            {
+                var x = (new FullInt(v) << (64 * k)) % n;
+                if (x.IsNegative) x += n;
+                var w = x.ToWords(WordOrder.LeastSignificantFirst);
+                if (w.Length != k) Array.Resize(ref w, k);
+                return w;
+            }
+            var Dm = ToForm(Dv);
+            var Q = ToForm(Qv);
+            var U = ToForm(1);
+            var V = ToForm(1);
+            var Qk = (ulong[])Q.Clone();
+            var tmp = new ulong[k];
+            var tmp2 = new ulong[k];
+            void Mul(ulong[] r, ulong[] x, ulong[] y) { ModPower.MontMul(tmp, x, y, m, inv, t); Array.Copy(tmp, r, k); }
+            void Double2Sub(ulong[] v, ulong[] q)   // v = v² - 2q
+            {
+                ModPower.MontMul(tmp, v, v, m, inv, t);
+                SubMod(tmp, q, m);
+                SubMod(tmp, q, m);
+                Array.Copy(tmp, v, k);
+            }
+            var dw = d.value;
+            for (long i = d.MagnitudeBitLength() - 2; i >= 0; i--)
+            {
+                Mul(U, U, V);
+                Double2Sub(V, Qk);
+                Mul(Qk, Qk, Qk);
+                if (((dw[dw.Length - 1 - (int)(i >> 6)] >> (int)(i & 63)) & 1) != 0)
+                {
+                    Array.Copy(U, tmp2, k);
+                    AddMod(tmp2, V, m);
+                    HalfMod(tmp2, m);                     // U_2k+1 = (U + V) / 2
+                    ModPower.MontMul(tmp, Dm, U, m, inv, t);
+                    AddMod(tmp, V, m);
+                    HalfMod(tmp, m);                      // V_2k+1 = (D·U + V) / 2
+                    Array.Copy(tmp, V, k);
+                    Array.Copy(tmp2, U, k);
+                    Mul(Qk, Qk, Q);
+                }
+            }
+            if (IsZero(U) || IsZero(V)) return true;
+            for (long r = 1; r < s; r++)
+            {
+                Double2Sub(V, Qk);
+                if (IsZero(V)) return true;
+                Mul(Qk, Qk, Qk);
+            }
+            return false;
+        }
+
+        private static bool IsZero(ulong[] x)
+        {
+            foreach (var w in x) if (w != 0) return false;
+            return true;
+        }
+
+        // a = a + b mod m (a, b < m), little-endian
+        private static void AddMod(ulong[] a, ulong[] b, ulong[] m)
+        {
+            int k = m.Length;
+            ulong c = 0;
+            for (int i = 0; i < k; i++)
+            {
+                ulong s = a[i] + c;
+                c = s < c ? 1UL : 0;
+                s += b[i];
+                c += s < b[i] ? 1UL : 0;
+                a[i] = s;
+            }
+            if (c != 0 || !Less(a, m)) Sub(a, m);
+        }
+
+        // a = a - b mod m (a, b < m)
+        private static void SubMod(ulong[] a, ulong[] b, ulong[] m)
+        {
+            if (Sub(a, b) != 0)
+            {
+                ulong c = 0;   // add m back (the carry out cancels the borrow)
+                for (int i = 0; i < m.Length; i++)
+                {
+                    ulong s = a[i] + c;
+                    c = s < c ? 1UL : 0;
+                    s += m[i];
+                    c += s < m[i] ? 1UL : 0;
+                    a[i] = s;
+                }
+            }
+        }
+
+        // a = a / 2 mod m (m odd): a + m first when a is odd, the carry into the top bit
+        private static void HalfMod(ulong[] a, ulong[] m)
+        {
+            int k = m.Length;
+            ulong top = 0;
+            if ((a[0] & 1) != 0)
+            {
+                ulong c = 0;
+                for (int i = 0; i < k; i++)
+                {
+                    ulong s = a[i] + c;
+                    c = s < c ? 1UL : 0;
+                    s += m[i];
+                    c += s < m[i] ? 1UL : 0;
+                    a[i] = s;
+                }
+                top = c;
+            }
+            for (int i = 0; i < k - 1; i++) a[i] = (a[i] >> 1) | (a[i + 1] << 63);
+            a[k - 1] = (a[k - 1] >> 1) | (top << 63);
+        }
+
+        private static bool Less(ulong[] a, ulong[] m)
+        {
+            for (int i = m.Length - 1; i >= 0; i--) if (a[i] != m[i]) return a[i] < m[i];
+            return false;
+        }
+
+        private static ulong Sub(ulong[] a, ulong[] b)   // a -= b, the borrow out
+        {
+            ulong borrow = 0;
+            for (int i = 0; i < a.Length; i++)
+            {
+                ulong x = a[i], y = b[i], r = x - y - borrow;
+                borrow = (x < y || (x == y && borrow != 0)) ? 1UL : 0;
+                a[i] = r;
+            }
+            return borrow;
         }
 
         private static bool BitOf(FullInt v, long i)

@@ -334,6 +334,15 @@ uint64_t OneWord(uint64_t b, const Words& e, int64_t bits, uint64_t m)
 
 } // namespace
 
+namespace detail   // for the Lucas test in Montgomery form (NumberTheory.cpp)
+{
+uint64_t MontNegInverse(uint64_t m) { return NegInverse(m); }
+void MontMulWords(uint64_t* r, const uint64_t* x, const uint64_t* y, const uint64_t* m, size_t n, uint64_t inv, uint64_t* t)
+{
+    MontMul(r, x, y, m, n, inv, t);
+}
+}  // namespace detail
+
 FullInt ModPow(const FullInt& value, const FullInt& exponent, const FullInt& modulus)
 {
     if (exponent.IsNegative()) throw std::out_of_range("The exponent must be non-negative.");
