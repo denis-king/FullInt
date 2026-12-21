@@ -14,25 +14,10 @@
 namespace fullnumerics
 {
 
-namespace
+namespace detail
 {
 
-constexpr uint64_t Log10Of2 = 0x4D104D427DE7FBCCull;       // floor(log10(2)·2^64)
-constexpr uint64_t Log2Of10Frac = 0x5269E12F346E2BF9ull;   // floor((log2(10) - 3)·2^64)
 constexpr int64_t Pow5Cached = 1024;
-
-constexpr uint64_t SmallPow10[20] = {
-    1ull, 10ull, 100ull, 1000ull, 10000ull, 100000ull, 1000000ull, 10000000ull, 100000000ull,
-    1000000000ull, 10000000000ull, 100000000000ull, 1000000000000ull, 10000000000000ull,
-    100000000000000ull, 1000000000000000ull, 10000000000000000ull, 100000000000000000ull,
-    1000000000000000000ull, 10000000000000000000ull,
-};
-
-uint64_t MulHigh(uint64_t a, uint64_t b)
-{
-    uint64_t lo;
-    return FullHelper::BigMul(a, b, &lo);
-}
 
 // 5^d for d < Pow5Cached, from a table made once (5^1023 is 38 words)
 const FullInt& Pow5Small(int64_t d)
@@ -52,6 +37,30 @@ FullInt Pow5Big(int64_t d)
     if (d <= INT32_MAX) return Pow(FullInt(5), static_cast<int>(d));
     FullInt h = Pow5Big(d >> 1), r = h * h;
     return (d & 1) ? r * 5 : r;
+}
+
+}  // namespace detail
+
+namespace
+{
+
+using detail::Pow5Big;
+using detail::Pow5Cached;
+using detail::Pow5Small;
+
+constexpr uint64_t Log10Of2 = 0x4D104D427DE7FBCCull;       // floor(log10(2)·2^64)
+constexpr uint64_t Log2Of10Frac = 0x5269E12F346E2BF9ull;   // floor((log2(10) - 3)·2^64)
+constexpr uint64_t SmallPow10[20] = {
+    1ull, 10ull, 100ull, 1000ull, 10000ull, 100000ull, 1000000ull, 10000000ull, 100000000ull,
+    1000000000ull, 10000000000ull, 100000000000ull, 1000000000000ull, 10000000000000ull,
+    100000000000000ull, 1000000000000000ull, 10000000000000000ull, 100000000000000000ull,
+    1000000000000000000ull, 10000000000000000000ull,
+};
+
+uint64_t MulHigh(uint64_t a, uint64_t b)
+{
+    uint64_t lo;
+    return FullHelper::BigMul(a, b, &lo);
 }
 
 // (u + du)·2^ku >= (v + dv)·2^kv, ku and kv 0 or 1

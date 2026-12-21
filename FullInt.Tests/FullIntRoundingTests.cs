@@ -1,0 +1,186 @@
+using System;
+using System.Numerics;
+using FullNumerics;
+
+namespace FullNumerics.Tests
+{
+    /// <summary>
+    /// Rounded division and the powers of 10 against a reference built differently from the
+    /// implementation: from the floor quotient and the two neighbours' distances.
+    /// </summary>
+    [TestClass]
+    public class FullIntRoundingTests
+    {
+        private static readonly RoundingMode[] Modes =
+        {
+            RoundingMode.HalfEven, RoundingMode.HalfUp, RoundingMode.HalfDown,
+            RoundingMode.Down, RoundingMode.Up, RoundingMode.Floor, RoundingMode.Ceiling,
+        };
+
+        private static BigInteger FloorDiv(BigInteger a, BigInteger b)
+        {
+            var q = BigInteger.DivRem(a, b, out var r);
+            return !r.IsZero && (r.Sign < 0) != (b.Sign < 0) ? q - 1 : q;
+        }
+
+        private static BigInteger Reference(BigInteger a, BigInteger b, RoundingMode mode)
+        {
+            BigInteger lo = FloorDiv(a, b), hi = lo + 1;
+            if (lo * b == a) return lo;
+            // which neighbour is nearer: the sign of a/b - (lo + 1/2), times 2b
+            int c = (2 * a - (2 * lo + 1) * b).Sign * b.Sign;
+            BigInteger towardZero = lo.Sign >= 0 ? lo : hi, awayFromZero = lo.Sign >= 0 ? hi : lo;
+            switch (mode)
+            {
+                case RoundingMode.Floor: return lo;
+                case RoundingMode.Ceiling: return hi;
+                case RoundingMode.Down: return towardZero;
+                case RoundingMode.Up: return awayFromZero;
+                default:
+                    if (c != 0) return c > 0 ? hi : lo;
+                    return mode == RoundingMode.HalfUp ? awayFromZero
+                         : mode == RoundingMode.HalfDown ? towardZero
+                         : lo.IsEven ? lo : hi;
+            }
+        }
+
+        private static BigInteger RandomBig(Random rnd, int maxWords)
+        {
+            var bytes = new byte[rnd.Next(1, maxWords * 8 + 1) + 1];
+            rnd.NextBytes(bytes);
+            bytes[bytes.Length - 1] = 0;
+            var v = new BigInteger(bytes);
+            return rnd.Next(2) == 0 ? v : -v;
+        }
+
+        private static void CheckDivide(BigInteger a, BigInteger b)
+        {
+            foreach (var mode in Modes)
+            {
+                var want = Reference(a, b, mode);
+                Assert.AreEqual(want, (BigInteger)FullInt.Divide((FullInt)a, (FullInt)b, mode), $"{a} / {b} {mode}");
+                FullInt x = (FullInt)a, y = (FullInt)b;
+                FullInt.Divide(x, x, y, mode);
+                Assert.AreEqual(want, (BigInteger)x, $"into the dividend {mode}");
+                x = (FullInt)a;
+                FullInt.Divide(y, x, y, mode);
+                Assert.AreEqual(want, (BigInteger)y, $"into the divisor {mode}");
+                Assert.AreEqual(a, (BigInteger)x, "the dividend kept");
+            }
+        }
+
+        [TestMethod]
+        public void Divide_Rounded_AsReference()
+        {
+            var rnd = new Random(1221);
+            for (int i = 0; i < 1500; i++)
+            {
+                var a = RandomBig(rnd, i % 50 == 0 ? 200 : 6);
+                var b = RandomBig(rnd, 1 + rnd.Next(i % 3 == 0 ? 1 : 5));
+                if (b.IsZero) b = 3;
+                CheckDivide(a, b);
+                CheckDivide(a * b, b);                       // exact
+                var b2 = b * 2;
+                CheckDivide(b2 * a + b, b2);                 // a tie
+                CheckDivide(b2 * a - b, b2);                 // a tie
+            }
+            foreach (int a in new[] { -7, -6, -5, -3, -2, -1, 0, 1, 2, 3, 5, 6, 7 })
+                foreach (int b in new[] { -4, -2, -1, 1, 2, 4 })
+                    CheckDivide(a, b);
+            Assert.ThrowsException<DivideByZeroException>(() => FullInt.Divide((FullInt)5, (FullInt)0, RoundingMode.HalfEven));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.Divide((FullInt)5, (FullInt)2, (RoundingMode)7));
+        }
+
+        [TestMethod]
+        public void Pow10_AsReference()
+        {
+            var rnd = new Random(1222);
+            var ks = new int[80];
+            for (int i = 0; i < 70; i++) ks[i] = i;
+            int[] far = { 100, 500, 1023, 1024, 1100, 2000, 19 * 3, 38, 39, 40 };
+            far.CopyTo(ks, 70);
+            foreach (int k in ks)
+            {
+                var p = BigInteger.Pow(10, k);
+                for (int i = 0; i < (k < 70 ? 30 : 6); i++)
+                {
+                    var v = RandomBig(rnd, i % 10 == 0 ? 60 : 4);
+                    if (i == 1) v = 0;
+                    if (i == 2) v = p * 7 + p / 2;    // a tie (k > 0)
+                    if (i == 3) v = -(p * 8 + p / 2);
+                    if (i == 4) v = p - 1;
+
+                    Assert.AreEqual(v * p, (BigInteger)FullInt.MultiplyByPow10((FullInt)v, k), $"{v}·10^{k}");
+                    var x = (FullInt)v;
+                    FullInt.MultiplyByPow10(x, x, k);
+                    Assert.AreEqual(v * p, (BigInteger)x, "in place");
+
+                    foreach (var mode in Modes)
+                    {
+                        var want = Reference(v, p, mode);
+                        Assert.AreEqual(want, (BigInteger)FullInt.DivideByPow10((FullInt)v, k, mode), $"{v} / 10^{k} {mode}");
+                        x = (FullInt)v;
+                        FullInt.DivideByPow10(x, x, k, mode);
+                        Assert.AreEqual(want, (BigInteger)x, "in place");
+                    }
+
+                    var q = BigInteger.DivRem(v, p, out var r);
+                    var (fq, fr) = FullInt.DivRemByPow10((FullInt)v, k);
+                    Assert.AreEqual(q, (BigInteger)fq, $"{v} div 10^{k}");
+                    Assert.AreEqual(r, (BigInteger)fr, $"{v} rem 10^{k}");
+                    FullInt a = (FullInt)v, b = new FullInt(9);
+                    FullInt.DivRemByPow10(a, b, a, k);
+                    Assert.AreEqual(q, (BigInteger)a, "q into value");
+                    Assert.AreEqual(r, (BigInteger)b, "r beside");
+                    a = (FullInt)v; b = new FullInt(9);
+                    FullInt.DivRemByPow10(b, a, a, k);
+                    Assert.AreEqual(q, (BigInteger)b, "q beside");
+                    Assert.AreEqual(r, (BigInteger)a, "r into value");
+                }
+            }
+            var one = new FullInt(1);
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.MultiplyByPow10(one, -1));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.DivideByPow10(one, -1, RoundingMode.Down));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.DivideByPow10(one, 2, (RoundingMode)(-1)));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.DivRemByPow10(one, -1));
+            Assert.ThrowsException<ArgumentException>(() => FullInt.DivRemByPow10(one, one, new FullInt(5), 1));
+            Assert.AreEqual(0, (int)default(RoundingMode));
+            Assert.AreEqual(RoundingMode.HalfEven, default(RoundingMode));
+        }
+
+#if NET5_0_OR_GREATER
+        [TestMethod]
+        public void InPlace_DoesNotAllocate()
+        {
+            var rnd = new Random(63);
+            var a = (FullInt)RandomBig(rnd, 40);
+            var b = (FullInt)RandomBig(rnd, 13);
+            FullInt q = new FullInt(), r = new FullInt(), p = new FullInt();
+            for (int warm = 0; warm < 3; warm++)   // buffers, the scratch remainder and the cached powers once
+            {
+                foreach (var mode in Modes) { FullInt.Divide(q, a, b, mode); FullInt.DivideByPow10(q, a, 30, mode); FullInt.DivideByPow10(q, a, 7, mode); }
+                FullInt.MultiplyByPow10(p, a, 7);
+                FullInt.MultiplyByPow10(p, a, 30);
+                FullInt.DivRemByPow10(q, r, a, 7);
+                FullInt.DivRemByPow10(q, r, a, 30);
+            }
+            void None(string what, Action op)
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 20; i++) op();
+                Assert.AreEqual(0L, GC.GetAllocatedBytesForCurrentThread() - before, $"bytes allocated by {what}");
+            }
+            foreach (var mode in Modes)
+            {
+                None($"Divide {mode}", () => FullInt.Divide(q, a, b, mode));
+                None($"DivideByPow10 30 {mode}", () => FullInt.DivideByPow10(q, a, 30, mode));
+                None($"DivideByPow10 7 {mode}", () => FullInt.DivideByPow10(q, a, 7, mode));
+            }
+            None("MultiplyByPow10 7", () => FullInt.MultiplyByPow10(p, a, 7));
+            None("MultiplyByPow10 30", () => FullInt.MultiplyByPow10(p, a, 30));
+            None("DivRemByPow10 7", () => FullInt.DivRemByPow10(q, r, a, 7));
+            None("DivRemByPow10 30", () => FullInt.DivRemByPow10(q, r, a, 30));
+        }
+#endif
+    }
+}

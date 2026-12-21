@@ -148,6 +148,11 @@ The same semantics with C++ conventions: value type (copies are deep, moves are 
 |---|---|
 | `GreatestCommonDivisor(a, b)` | At least 0, as `BigInteger`; `GreatestCommonDivisor(0, 0)` is 0. Binary on one word, Lehmer's algorithm on longer numbers (cofactors from the top 62 bits; from 96 words from the top 128) |
 | `LeastCommonMultiple(a, b)` | At least 0; 0 when either is 0 |
+| `RoundingMode` | `HalfEven` (= 0, the default), `HalfUp`, `HalfDown` (to the nearest, a tie to the even neighbour / away from zero / toward zero), `Down` (toward zero), `Up` (away from zero, as in Java and the decimal specification; not toward +∞ as in MPFR), `Floor`, `Ceiling`. C++: `enum class RoundingMode` in `<fullnumerics/RoundingMode.h>` |
+| `Divide(a, b, mode)`, `Divide(result, a, b, mode)` | The quotient rounded by the mode (`/` and `Divide(a, b)` truncate, as `Down`): the truncated quotient moved one step away from zero when the mode asks; halves by 2·\|remainder\| against \|b\|, no doubled copy |
+| `MultiplyByPow10(a, k)`, `MultiplyByPow10(result, a, k)` | a·10^k, k ≥ 0 (`ArgumentOutOfRangeException` otherwise): one word up to 10^19, beyond (a·2^k)·5^k |
+| `DivideByPow10(a, k, mode)`, `DivideByPow10(result, a, k, mode)` | a / 10^k rounded by the mode; up to 10^19 by one word, beyond through 10^k (cached below 1024) |
+| `DivRemByPow10(a, k)`, `DivRemByPow10(q, r, a, k)` | The truncated quotient and the remainder (the sign of a), as `DivRem`. C++: `DivRemByPow10(a, k, remainder)` returns the quotient |
 | `x.GetDecimalDigitCount()` | The decimal digits of the magnitude, exact (1 for 0; the sign not counted). In integers only: an estimate from the bit length, then the bit length of 10^d, the top 64 bits of 5^d with an error bound, and an exact comparison only when \|x\| is that close to a power of 10. A few nanoseconds; about 25 ns where the top bits leave it open |
 | `ModPow(value, exponent, modulus)` | As `BigInteger.ModPow`: the result has the sign of `value` (`ModPow(-2, 3, 5)` is −3), the sign of `modulus` does not matter, a negative exponent throws `ArgumentOutOfRangeException`, modulus 0 `DivideByZeroException`. A sliding window over the exponent; an odd modulus in Montgomery form (one word: on plain words; up to 7 words (C++: 11) a one-pass loop; longer: from the multiplication kernels), an even one by multiplication and division |
 
@@ -165,9 +170,5 @@ The API below is fixed for 1.0 and declared already (C# and C++: the arguments a
 | `JacobiSymbol(a, n)` | −1, 0 or 1; n odd and positive |
 | `Factorial(n)`, `Binomial(n, k)` | |
 | `IsProbablePrime(x)`, `IsProbablePrime(x, rounds)`, `NextProbablePrime(x)` | |
-| `RoundingMode` | `HalfEven` (= 0, the default), `HalfUp`, `HalfDown`, `Down` (toward zero), `Up` (away from zero, as in Java; not toward +∞), `Floor`, `Ceiling` |
-| `Divide(a, b, RoundingMode)` | The quotient rounded by the mode |
-| `MultiplyByPow10(result, a, k)` | result = a·10^k, k ≥ 0 |
-| `DivRemPow10(q, r, a, k)`, `DivRemPow10(q, a, k, RoundingMode)` | Division by 10^k: truncated with the remainder; rounded by the mode |
 
 Later: `TryFormat` without the string in between; UTF-8 parsing / formatting of its own; `TestBit` / `SetBit` / `ClearBit` / `FlipBit`.

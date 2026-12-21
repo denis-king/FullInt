@@ -17,7 +17,7 @@ namespace FullNumerics
         private const ulong Log2Of10Frac = 0x5269E12F346E2BF9UL;   // floor((log2(10) - 3)·2^64)
         private const int Pow5Cached = 1024;
 
-        private static readonly ulong[] SmallPow10 =
+        internal static readonly ulong[] SmallPow10 =
         {
             1UL, 10UL, 100UL, 1_000UL, 10_000UL, 100_000UL, 1_000_000UL, 10_000_000UL,
             100_000_000UL, 1_000_000_000UL, 10_000_000_000UL, 100_000_000_000UL,
@@ -108,7 +108,7 @@ namespace FullNumerics
             return uh != vh ? uh > vh : ul >= vl;
         }
 
-        private static FullInt Pow5(long d)
+        internal static FullInt Pow5(long d)
         {
             if (d < Pow5Cached)
             {

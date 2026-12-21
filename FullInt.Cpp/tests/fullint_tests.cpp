@@ -267,6 +267,130 @@ void ModPowAgainstGmp()
 
 // the in-place DivRem (every aliasing of the results and the operands) and the one-word
 // operations against GMP (mpz_tdiv_qr, mpz_mul_ui, mpz_tdiv_q_ui with |r|), signs and zeros
+// the rounded quotient from GMP's floor quotient and the two neighbours' distances
+void RoundedReference(mpz_t out, mpz_srcptr a, mpz_srcptr b, fullnumerics::RoundingMode mode)
+{
+    using fullnumerics::RoundingMode;
+    Mpz lo, hi, t, u;
+    mpz_fdiv_q(lo.v, a, b);
+    mpz_add_ui(hi.v, lo.v, 1);
+    mpz_mul(t.v, lo.v, b);
+    if (mpz_cmp(t.v, a) == 0) { mpz_set(out, lo.v); return; }
+    // the sign of 2a - (2lo + 1)b, times the sign of b
+    mpz_mul_2exp(t.v, lo.v, 1);
+    mpz_add_ui(t.v, t.v, 1);
+    mpz_mul(t.v, t.v, b);
+    mpz_mul_2exp(u.v, a, 1);
+    mpz_sub(u.v, u.v, t.v);
+    int c = mpz_sgn(u.v) * mpz_sgn(b);
+    mpz_srcptr towardZero = mpz_sgn(lo.v) >= 0 ? lo.v : hi.v, awayFromZero = mpz_sgn(lo.v) >= 0 ? hi.v : lo.v;
+    switch (mode)
+    {
+    case RoundingMode::Floor: mpz_set(out, lo.v); return;
+    case RoundingMode::Ceiling: mpz_set(out, hi.v); return;
+    case RoundingMode::Down: mpz_set(out, towardZero); return;
+    case RoundingMode::Up: mpz_set(out, awayFromZero); return;
+    default:
+        if (c != 0) { mpz_set(out, c > 0 ? hi.v : lo.v); return; }
+        if (mode == RoundingMode::HalfUp) mpz_set(out, awayFromZero);
+        else if (mode == RoundingMode::HalfDown) mpz_set(out, towardZero);
+        else mpz_set(out, mpz_even_p(lo.v) ? lo.v : hi.v);
+    }
+}
+
+void RoundingAgainstGmp()
+{
+    using namespace fullnumerics;
+    const RoundingMode modes[] = {RoundingMode::HalfEven, RoundingMode::HalfUp, RoundingMode::HalfDown, RoundingMode::Down,
+                                  RoundingMode::Up, RoundingMode::Floor, RoundingMode::Ceiling};
+    auto checkDivide = [&](const FullInt& a, const FullInt& b) {
+        Mpz ma, mb, want;
+        ToMpz(a, ma.v);
+        ToMpz(b, mb.v);
+        for (RoundingMode mode : modes)
+        {
+            RoundedReference(want.v, ma.v, mb.v, mode);
+            CHECK(Same(Divide(a, b, mode), want.v), "Divide rounded");
+            FullInt x = a, y = b;
+            Divide(x, x, y, mode);
+            CHECK(Same(x, want.v), "Divide rounded into the dividend");
+            x = a;
+            Divide(y, x, y, mode);
+            CHECK(Same(y, want.v), "Divide rounded into the divisor");
+        }
+    };
+    for (int i = 0; i < 1200; i++)
+    {
+        FullInt a = RandomValue(1 + (int)(rng() % (i % 50 == 0 ? 200 : 6)));
+        FullInt b = RandomValue(1 + (int)(rng() % (i % 3 == 0 ? 1 : 5)));
+        if (b.IsZero()) b = FullInt(3);
+        checkDivide(a, b);
+        checkDivide(a * b, b);
+        FullInt b2 = b * 2;
+        checkDivide(b2 * a + b, b2);   // ties
+        checkDivide(b2 * a - b, b2);
+    }
+    for (int a = -7; a <= 7; a++)
+        for (int b : {-4, -2, -1, 1, 2, 4}) checkDivide(FullInt(a), FullInt(b));
+
+    int ks[80];
+    for (int i = 0; i < 70; i++) ks[i] = i;
+    const int far[] = {100, 500, 1023, 1024, 1100, 2000, 57, 38, 39, 40};
+    for (int i = 0; i < 10; i++) ks[70 + i] = far[i];
+    for (int k : ks)
+    {
+        FullInt p = Pow(FullInt(10), k);
+        Mpz mp;
+        ToMpz(p, mp.v);
+        for (int i = 0; i < (k < 70 ? 30 : 6); i++)
+        {
+            FullInt v = RandomValue(1 + (int)(rng() % (i % 10 == 0 ? 60 : 4)));
+            if (i == 1) v = FullInt(0);
+            if (i == 2) v = p * 7 + p / 2;
+            if (i == 3) v = -(p * 8 + p / 2);
+            if (i == 4) v = p - 1;
+            Mpz mv, want, q, r;
+            ToMpz(v, mv.v);
+            mpz_mul(want.v, mv.v, mp.v);
+            CHECK(Same(MultiplyByPow10(v, k), want.v), "MultiplyByPow10");
+            FullInt x = v;
+            MultiplyByPow10(x, x, k);
+            CHECK(Same(x, want.v), "MultiplyByPow10 in place");
+            for (RoundingMode mode : modes)
+            {
+                RoundedReference(want.v, mv.v, mp.v, mode);
+                CHECK(Same(DivideByPow10(v, k, mode), want.v), "DivideByPow10");
+                x = v;
+                DivideByPow10(x, x, k, mode);
+                CHECK(Same(x, want.v), "DivideByPow10 in place");
+            }
+            mpz_tdiv_qr(q.v, r.v, mv.v, mp.v);
+            FullInt fr, fq = DivRemByPow10(v, k, fr);
+            CHECK(Same(fq, q.v) && Same(fr, r.v), "DivRemByPow10");
+            FullInt a = v, b(9);
+            DivRemByPow10(a, b, a, k);
+            CHECK(Same(a, q.v) && Same(b, r.v), "DivRemByPow10 q into value");
+            a = v;
+            b = FullInt(9);
+            DivRemByPow10(b, a, a, k);
+            CHECK(Same(b, q.v) && Same(a, r.v), "DivRemByPow10 r into value");
+        }
+    }
+    bool threw = false;
+    try { (void)MultiplyByPow10(FullInt(1), -1); } catch (const std::out_of_range&) { threw = true; }
+    CHECK(threw, "MultiplyByPow10 negative exponent");
+    threw = false;
+    try { (void)DivideByPow10(FullInt(1), 2, static_cast<RoundingMode>(7)); } catch (const std::invalid_argument&) { threw = true; }
+    CHECK(threw, "DivideByPow10 mode out of range");
+    threw = false;
+    try { (void)Divide(FullInt(1), FullInt(0), RoundingMode::HalfEven); } catch (const std::domain_error&) { threw = true; }
+    CHECK(threw, "Divide rounded by zero");
+    threw = false;
+    try { FullInt q(1); DivRemByPow10(q, q, FullInt(5), 1); } catch (const std::invalid_argument&) { threw = true; }
+    CHECK(threw, "DivRemByPow10 same quotient and remainder");
+    CHECK(static_cast<int>(RoundingMode{}) == 0 && FULLINT_VERSION >= FULLINT_MAKE_VERSION(1, 0, 0), "RoundingMode default, FULLINT_VERSION");
+}
+
 void DecimalDigitsAgainstGmp()
 {
     using namespace fullnumerics;
@@ -1821,6 +1945,7 @@ int main()
     ModPowAgainstGmp();
     WordOpsAgainstGmp();
     DecimalDigitsAgainstGmp();
+    RoundingAgainstGmp();
     SubCmpNKernel();
     CompareKernels();
     MultiplyThresholds();

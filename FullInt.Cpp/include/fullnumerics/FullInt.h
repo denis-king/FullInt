@@ -18,6 +18,8 @@
 #include <fullnumerics/FullHelper.h>
 #include <fullnumerics/Settings.h>
 #include <fullnumerics/FullIntCore.h>
+#include <fullnumerics/RoundingMode.h>
+#include <fullnumerics/Version.h>
 
 #include <compare>
 #include <concepts>
@@ -761,6 +763,19 @@ inline FullInt DivRem(const FullInt& dividend, const FullInt& divisor, FullInt& 
 {
     return FullIntEngine::div(dividend, divisor, remainder);
 }
+
+// rounded division and the powers of 10 (src/Rounding.cpp, as C# FullInt.Rounding.cs):
+// a negative exponent std::out_of_range, a mode out of range std::invalid_argument, a zero
+// divisor std::domain_error; a result may be an operand
+FullInt Divide(const FullInt& dividend, const FullInt& divisor, RoundingMode mode);
+void Divide(FullInt& result, const FullInt& dividend, const FullInt& divisor, RoundingMode mode);
+FullInt MultiplyByPow10(const FullInt& value, int exponent);
+void MultiplyByPow10(FullInt& result, const FullInt& value, int exponent);
+FullInt DivideByPow10(const FullInt& value, int exponent, RoundingMode mode);
+void DivideByPow10(FullInt& result, const FullInt& value, int exponent, RoundingMode mode);
+// truncated, as DivRem: the quotient returned, the remainder (the sign of value) into remainder
+FullInt DivRemByPow10(const FullInt& value, int exponent, FullInt& remainder);
+void DivRemByPow10(FullInt& quotient, FullInt& remainder, const FullInt& value, int exponent);
 
 // as C#: Max / Min / Clamp / CopySign / the magnitudes return values (copies); Clamp throws
 // std::invalid_argument for min > max
