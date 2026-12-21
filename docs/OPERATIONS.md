@@ -50,6 +50,16 @@ Every operator allocates a new result. Zero is never negative.
 
 `FullInt.Add(result, a, b)`, `Subtract`, `Multiply`, `Divide`, `Remainder`, `ShiftLeft`, `ShiftRight`, `And`, `Or`, `Xor`: `result = a op b`, reusing `result`'s storage when it is long enough (no allocation in a loop). `result` may be `a` or `b`. Storage shared with another object (a copy, an operator's result) is never written.
 
+| Member | Semantics |
+|---|---|
+| `DivRem(quotient, remainder, a, b)` | Both from one division (truncating, as `/` and `%`); `quotient` and `remainder` must be different objects (`ArgumentException`), either may be `a` or `b` |
+| `Multiply(result, a, ulong w)` | `result = a · w`; `result` may be `a` |
+| `ulong DivRem(quotient, a, ulong d)` | `quotient = a / d` truncated toward zero (the sign of `a`); returns the remainder's magnitude, \|a\| mod d (the remainder itself has the sign of `a`, as `%`). `quotient` may be `a`, or `null` for the remainder alone (no allocation). `DivideByZeroException` for d = 0 |
+
+C++: the same, with `DivRem(&quotient, a, d)` / `DivRem(nullptr, a, d)`; a signed `w` or `d` (`Multiply(r, a, -5)`) is not turned into 2^64 − |w|: a negative factor takes the general product, a negative divisor throws `std::out_of_range`.
+
+`Divide`, `Remainder` and `DivRem` work in stack or pooled buffers and write the results last: with results long enough from before they allocate nothing (.NET; C++ always wrote into the results).
+
 ## Bitwise operations
 
 Semantics of `System.Numerics.BigInteger`: a negative number behaves as an infinitely sign-extended two's complement value.

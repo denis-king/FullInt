@@ -264,6 +264,91 @@ void ModPowAgainstGmp()
     ModPowRedcFrom = savedRedc;
 }
 
+// the in-place DivRem (every aliasing of the results and the operands) and the one-word
+// operations against GMP (mpz_tdiv_qr, mpz_mul_ui, mpz_tdiv_q_ui with |r|), signs and zeros
+void WordOpsAgainstGmp()
+{
+    using namespace fullnumerics;
+    auto expect = [](const FullInt& got, mpz_srcptr want, const char* what) { CHECK(Same(got, want), what); };
+    for (int i = 0; i < 600; i++)
+    {
+        int wa = 1 + (int)(rng() % (i % 40 == 0 ? 300 : 12)), wb = 1 + (int)(rng() % std::max(1, wa / (1 + i % 3)));
+        FullInt a = i == 0 ? FullInt(0) : RandomValue(wa), b = RandomValue(wb);
+        if (b.IsZero()) b = FullInt(7);
+        Mpz ma, mb, q, r;
+        ToMpz(a, ma.v);
+        ToMpz(b, mb.v);
+        mpz_tdiv_qr(q.v, r.v, ma.v, mb.v);
+
+        FullInt fq, fr;
+        DivRem(fq, fr, a, b);
+        expect(fq, q.v, "DivRem q");
+        expect(fr, r.v, "DivRem r");
+        FullInt x = a, y = b;
+        DivRem(x, y, x, y);
+        expect(x, q.v, "q into a");
+        expect(y, r.v, "r into b");
+        x = a; y = b;
+        DivRem(y, x, x, y);
+        expect(y, q.v, "q into b");
+        expect(x, r.v, "r into a");
+
+        uint64_t w = (uint64_t)rng() << 32 | (uint32_t)rng();
+        if (i % 4 == 1) w >>= rng() % 64;
+        if (i % 4 == 2) w = 1 + rng() % 20;
+        if (w == 0) w = 3;
+        Mpz p, qw;
+        mpz_set_ui(p.v, 0);
+        mpz_import(qw.v, 1, 1, 8, 0, 0, &w);   // w as an mpz (unsigned long may be 32 bits)
+        mpz_mul(p.v, ma.v, qw.v);
+        FullInt fp;
+        Multiply(fp, a, w);
+        expect(fp, p.v, "a * w");
+        x = a;
+        Multiply(x, x, w);
+        expect(x, p.v, "a *= w");
+        Mpz wq, wr;
+        mpz_tdiv_qr(wq.v, wr.v, ma.v, qw.v);
+        mpz_abs(wr.v, wr.v);
+        uint64_t got = DivRem(&fq, a, w);
+        expect(fq, wq.v, "a / w");
+        FullInt rr(got);
+        expect(rr, wr.v, "|a mod w|");
+        CHECK(DivRem(nullptr, a, w) == got, "the remainder alone");
+        x = a;
+        DivRem(&x, x, w);
+        expect(x, wq.v, "a /= w");
+    }
+    // the remainder alone at every length the folding takes (and around its divisor bound), the
+    // stack scratch and the plain loop beyond it
+    for (size_t n : { 3, 4, 15, 16, 17, 18, 19, 20, 33, 80, 255, 256, 257, 400 })
+        for (uint64_t w : { 3ull, 0xFFFFFFF1ull, (1ull << 61) - 1, 1ull << 61, (1ull << 61) + 1, ~0ull, 0x8000000000000000ull })
+        {
+            FullInt a = RandomValue((int)n);
+            Mpz ma, mw, q, r;
+            ToMpz(a, ma.v);
+            mpz_import(mw.v, 1, 1, 8, 0, 0, &w);
+            mpz_tdiv_qr(q.v, r.v, ma.v, mw.v);
+            mpz_abs(r.v, r.v);
+            FullInt rr(DivRem(nullptr, a, w));
+            CHECK(Same(rr, r.v), "the remainder alone");
+        }
+    FullInt z;
+    Multiply(z, FullInt(-5), 0);
+    CHECK(z.IsZero() && !z.IsNegative(), "-5 * 0");
+    Multiply(z, FullInt(6), -7);
+    CHECK(z == FullInt(-42), "a signed factor");
+    bool threw = false;
+    try { (void)DivRem(&z, FullInt(5), -3); } catch (const std::out_of_range&) { threw = true; }
+    CHECK(threw, "a negative divisor");
+    threw = false;
+    try { (void)DivRem(nullptr, FullInt(5), 0); } catch (const std::domain_error&) { threw = true; }
+    CHECK(threw, "divisor 0");
+    threw = false;
+    try { DivRem(z, z, FullInt(5), FullInt(3)); } catch (const std::invalid_argument&) { threw = true; }
+    CHECK(threw, "the same quotient and remainder");
+}
+
 void ParityHelpers()
 {
     using namespace fullnumerics;
@@ -1703,6 +1788,7 @@ int main()
     ParityHelpers();
     GcdAgainstGmp();
     ModPowAgainstGmp();
+    WordOpsAgainstGmp();
     SubCmpNKernel();
     CompareKernels();
     MultiplyThresholds();

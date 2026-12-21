@@ -28,6 +28,7 @@
 #include <iosfwd>
 #include <span>
 #include <stdexcept>
+#include <type_traits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -475,6 +476,10 @@ public:
     {
         divRem(value1, value2, quotient, remainder);
     }
+    // one word (Words.cpp): result = value · w (result may be value); quotient = value / d
+    // truncated (may be value, or null), the remainder's magnitude returned
+    static void multWordInto(FullInt& result, const FullInt& value, uint64_t w);
+    static uint64_t divRemWordInto(FullInt* quotient, const FullInt& value, uint64_t d);
 private:
     // the into-functions' rare cases that build a new number (kept out of them: the temporary
     // gave each a large frame and an unwind state, several ns on every short call)
@@ -696,6 +701,31 @@ inline void Xor(FullInt& result, const FullInt& a, const FullInt& b) { FullIntEn
 // truncating, as / and %
 inline void Divide(FullInt& result, const FullInt& a, const FullInt& b) { FullIntEngine::divRemInto(&result, nullptr, a, b); }
 inline void Remainder(FullInt& result, const FullInt& a, const FullInt& b) { FullIntEngine::divRemInto(nullptr, &result, a, b); }
+// quotient and remainder in one division (different numbers; either may be an operand)
+inline void DivRem(FullInt& quotient, FullInt& remainder, const FullInt& a, const FullInt& b)
+{
+    if (&quotient == &remainder) throw std::invalid_argument("The quotient and the remainder must be different numbers.");
+    FullIntEngine::divRemInto(&quotient, &remainder, a, b);
+}
+// one word: result = a · w (result may be a)
+inline void Multiply(FullInt& result, const FullInt& a, uint64_t w) { FullIntEngine::multWordInto(result, a, w); }
+// a signed factor (a negative int would otherwise turn into 2^64 - |w|): the general product when negative
+template <class T, std::enable_if_t<std::is_integral_v<T> && std::is_signed_v<T>, int> = 0>
+inline void Multiply(FullInt& result, const FullInt& a, T w)
+{
+    if (w >= 0) FullIntEngine::multWordInto(result, a, uint64_t(w));
+    else Multiply(result, a, FullInt(static_cast<long long>(w)));
+}
+// one word: quotient = a / d truncated toward zero (the sign of a; quotient may be &a, or null for
+// the remainder alone), the remainder's magnitude |a| mod d returned; std::domain_error for d = 0
+inline uint64_t DivRem(FullInt* quotient, const FullInt& a, uint64_t d) { return FullIntEngine::divRemWordInto(quotient, a, d); }
+// a signed divisor: std::out_of_range when negative (it would otherwise turn into 2^64 - |d|)
+template <class T, std::enable_if_t<std::is_integral_v<T> && std::is_signed_v<T>, int> = 0>
+inline uint64_t DivRem(FullInt* quotient, const FullInt& a, T d)
+{
+    if (d < 0) throw std::out_of_range("The divisor must be non-negative.");
+    return FullIntEngine::divRemWordInto(quotient, a, uint64_t(d));
+}
 
 // compound assignment: in place where the operation allows it (+, - in a's own buffer)
 inline FullInt& operator+=(FullInt& a, const FullInt& b) { FullIntEngine::addInto(a, a, b, false); return a; }

@@ -529,9 +529,33 @@ namespace FullNumerics
         public static void And(FullInt result, FullInt left, FullInt right) => _engine.bitwiseInto(result, 0, left, right);
         public static void Or(FullInt result, FullInt left, FullInt right) => _engine.bitwiseInto(result, 1, left, right);
         public static void Xor(FullInt result, FullInt left, FullInt right) => _engine.bitwiseInto(result, 2, left, right);
-        // truncating, as / and %
-        public static void Divide(FullInt result, FullInt left, FullInt right) => result.Assign(_engine.div(left, right));
-        public static void Remainder(FullInt result, FullInt left, FullInt right) => result.Assign(_engine.mod(left, right));
+        // truncating, as / and % (the quotient has the sign of left · right, the remainder the sign of left)
+        public static void Divide(FullInt result, FullInt left, FullInt right) => _engine.divRemInto(result, null, left, right);
+        public static void Remainder(FullInt result, FullInt left, FullInt right) => _engine.divRemInto(null, result, left, right);
+        /// <summary>
+        /// quotient = dividend / divisor and remainder = dividend % divisor in one division
+        /// (truncating, as <see cref="Divide(FullInt, FullInt, FullInt)"/> and <see cref="Remainder(FullInt, FullInt, FullInt)"/>).
+        /// quotient and remainder must be different numbers; either may be an operand.
+        /// </summary>
+        public static void DivRem(FullInt quotient, FullInt remainder, FullInt dividend, FullInt divisor)
+        {
+            if (quotient is null) throw new ArgumentNullException(nameof(quotient));
+            if (remainder is null) throw new ArgumentNullException(nameof(remainder));
+            _engine.divRemInto(quotient, remainder, dividend, divisor);
+        }
+
+        // ---- one word: a number and a ulong ----
+
+        /// <summary>result = left · right (one word); result may be left.</summary>
+        public static void Multiply(FullInt result, FullInt left, ulong right) => _engine.multWordInto(result, left, right);
+
+        /// <summary>
+        /// quotient = dividend / divisor truncated toward zero (the sign of dividend), the
+        /// remainder's magnitude returned (|dividend| mod divisor; the remainder itself has the sign
+        /// of dividend). quotient may be dividend, or null for the remainder alone (no allocation).
+        /// DivideByZeroException for divisor 0.
+        /// </summary>
+        public static ulong DivRem(FullInt? quotient, FullInt dividend, ulong divisor) => _engine.divRemWordInto(quotient, dividend, divisor);
     }
 
 #if NET5_0_OR_GREATER

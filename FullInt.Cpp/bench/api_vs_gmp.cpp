@@ -283,6 +283,10 @@ int main(int argc, char** argv)
         row("divto", [&] { fullnumerics::Divide(ri, c, b); }, [&] { mpz_tdiv_q(gr, gc, gb); });
         row("mod", [&] { r = c % b; }, [&] { fresh([&](mpz_ptr t) { mpz_tdiv_r(t, gc, gb); }); });
         row("modto", [&] { fullnumerics::Remainder(ri, c, b); }, [&] { mpz_tdiv_r(gr, gc, gb); });
+        // one word into a result (a 32-bit word: unsigned long is 32 bits on Windows)
+        row("mulwto", [&] { fullnumerics::Multiply(ri, a, uint64_t(0xFFFFFFF1u)); }, [&] { mpz_mul_ui(gr, ga, 0xFFFFFFF1ul); });
+        row("divwto", [&] { (void)fullnumerics::DivRem(&ri, a, uint64_t(0xFFFFFFF1u)); }, [&] { (void)mpz_tdiv_q_ui(gr, ga, 0xFFFFFFF1ul); });
+        row("modw", [&] { sink = (int)fullnumerics::DivRem(nullptr, a, uint64_t(0xFFFFFFF1u)); }, [&] { sink = (int)mpz_tdiv_ui(ga, 0xFFFFFFF1ul); });
         row("shl", [&] { r = a << 13; }, [&] { fresh([&](mpz_ptr t) { mpz_mul_2exp(t, ga, 13); }); });
         row("shlto", [&] { fullnumerics::ShiftLeft(ri, a, 13); }, [&] { mpz_mul_2exp(gr, ga, 13); });
         row("shr", [&] { r = a >> 13; }, [&] { fresh([&](mpz_ptr t) { mpz_fdiv_q_2exp(t, ga, 13); }); });
