@@ -1,0 +1,702 @@
+# FullDecimal: design
+
+Status: **architecture settled; stages 1a, 1b and 2 start.** Nothing is implemented yet.
+General rule: the architecture is agreed; details not frozen by golden files may change during the
+work.
+
+History:
+- 2026-12-20: first draft; first review by a second model ([§12](#12-first-review-notes-2026-12-20)).
+- 2026-12-21: the owner's notes via the FullInt session ([§13](#13-notes-from-the-fullint-session-2026-12-21));
+  a second review ([§14](#14-second-review-notes-2026-12-21)) and the owner's decisions on it
+  ([§15](#15-decisions-after-the-second-review-2026-12-21)).
+- 2026-12-21: a third review, readiness ([§16](#16-third-review-notes-2026-12-21)), and the owner's
+  final decisions ([§17](#17-final-decisions-after-the-third-review-2026-12-21)).
+
+How to read this document:
+- §1-§8 describe the design as it stands, everything folded in.
+- [§9](#9-decisions) lists all decisions in one place.
+- [§10](#10-open-questions) lists what is still open, each with the stage that closes it.
+- [§11](#11-plan) is the plan, stage by stage, with entry and exit criteria.
+- §12-§17 are the notes and decisions as received.
+
+FullDecimal is the second member of the FullNumerics family: arbitrary-precision decimal numbers on
+top of FullInt. The goal is FullInt's: a fast library with a familiar .NET API, plus a C++ version
+that competes with the best native library in its class.
+
+---
+
+## 1. Principles
+
+1. **Exact wherever mathematics allows it.** `+ − ×`, `%`, comparisons, Parse / ToString, Round,
+   Truncate, Floor and Ceiling never lose a digit (bounded only by the resource rule, §3.4).
+   Inexact results appear only where the true result is infinite or does not fit the precision:
+   division, roots, Exp, Log, trigonometry, and the explicit rounded overloads. There the precision
+   and the rounding are always known: the default or explicit arguments. This is **Java BigDecimal's
+   model, deliberately** (D1): in the General Decimal Arithmetic specification and in Python
+   `decimal`, `+ − ×` are rounded to the context precision too.
+2. **Deterministic.** The same input and precision give the same bits on every CPU, on every kernel
+   variant (adx / baseline, ARM), in C# and C++, single- or multi-threaded. No `double` inside, no
+   precision that depends on the hardware, no per-thread or per-async-flow state, no global setting
+   (O4), no limit that depends on memory or time (§3.4).
+3. **Correct rounding.** A result is the nearest representable value at the requested precision and
+   rounding mode. Easy for division and Sqrt (the remainder is exact); for Exp / Log / trig guard
+   digits and a check for the rounding boundary (Ziv's strategy; the loop ends for rational
+   arguments). A side effect: C# and C++ may use different guard digits and still agree bit for bit.
+4. **Speed comes from FullInt.** The mantissa is a binary FullInt (O1); FullDecimal is a thin layer.
+   When an operation is slow, the fix goes into FullInt (×10^k, ÷10^k, digit count, radix
+   conversion), not into separate arithmetic.
+5. **Behaves like .NET `decimal` where they overlap:** ToString formats and NumberStyles, conversion
+   rules, scale preservation (`1.50m + 1 = 2.50m`), the scale of a quotient. The 28-digit limit is
+   gone. Deliberate differences (the default precision of division 19 digits, not 28-29; exact
+   `+ − ×`; no negative zero; no NaN) are listed on the "Coming from decimal" page.
+6. **Beyond `decimal`, borrow from the standards** (General Decimal Arithmetic / IEEE 754-2008
+   decimal, Python `decimal`, Java BigDecimal) where they fit principle 1: the ideal exponents of
+   results, the rounding-mode names, strict precision in explicit overloads.
+7. **FullDecimal values are immutable**; the API is extend-only (the FullInt 1.0 rule). FullInt
+   itself is mutable through its in-place API: FullDecimal takes from it only the extend-only rule,
+   and guards its own immutability (§2.3).
+8. **C# leads, C++ follows** (the FullInt rule): one semantics, bit-identical results. The C++ mirror
+   follows each plan stage at once, not in bulk. It mirrors semantics, not layout (§2.4).
+
+## 2. Representation
+
+### 2.1 The model
+
+```
+value = mantissa × 10^(−scale)          scale : int (signed, checked)
+mantissa: a binary integer               (O1: no decimal-radix words)
+```
+
+- Same model as Java BigDecimal, Python decimal and .NET `decimal` (96-bit mantissa, scale 0..28).
+- **The mantissa is binary** (O1): every FullInt kernel, algorithm and asm routine applies. The
+  project started as byte-column decimal arithmetic and left it; a base-10^19 engine would be a step
+  back and a second FullInt.
+- Rejected: base-10^19 words (libmpdec's way: linear alignment / rounding / printing at any size,
+  bought by losing every FullInt kernel); integer part + fraction part as two numbers; a fixed scale
+  per type (`FullDecimal<20>`).
+- Binary scale (× 2^k) is **FullFloat**, a separate type later ([§8](#8-fullfloat)).
+
+### 2.2 The C# struct
+
+```csharp
+public readonly struct FullDecimal        // 24 bytes on 64-bit
+{
+    private readonly FullInt? _big;       // null = compact form
+    private readonly ulong    _low;       // compact magnitude; 0 when _big != null
+    private readonly int      _scale;
+    private readonly int      _flags;     // bit 0: sign (compact form); the rest reserved
+                                          // (e.g. a cached digit count)
+}
+```
+
+**Invariants:**
+1. **The discriminator is `_big != null`**, no separate flag: a torn read of the struct (a race in
+   user code) gives a wrong but valid value, never a crash.
+2. **Canonical form: magnitude < 2^64 ⇒ always compact.** Every operation normalizes its result. A
+   `ulong` holds up to 2^64−1 (some 20-digit values); the rule is by word, not by "19 digits".
+   10^19 fits a `ulong`, so a rounding carry at 19 digits stays compact.
+3. **`_big` is never shared with a caller and never written after construction** (§2.3).
+4. **Zero has no sign**; its scale is kept (`0.00`); equality and the hash ignore the scale.
+5. **Trailing zeros are never stripped implicitly.**
+6. **The scale is checked on every operation**; the allowed range is `int` minus a margin so that
+   the adjusted exponent (digit count − scale) always fits a `long`. Overflow throws
+   `OverflowException` (also `Parse("1E+2147483648")`).
+7. `default(FullDecimal)` is an ordinary zero (unlike FullInt, a class, whose `default` is `null`).
+
+A default-precision quotient (19 digits) is compact and allocates nothing. A chain `a / b * c`
+leaves the compact form (38 digits): stage 1a measures it (data for Q11).
+
+### 2.3 Immutability over a mutable FullInt
+
+FullInt is a `sealed class` with an in-place API. The struct **copies at the boundary**: the public
+constructor taking a FullInt and the `Mantissa` accessor make a copy (`new FullInt(x)`: cheap, it
+shares the array and clears the source's owned flag). Results of FullInt operators are fresh
+objects, so internal code needs no copies. The copy writes a flag into the caller's object: a
+benign race under concurrent readers, to document.
+
+### 2.4 The C++ class
+
+```cpp
+class FullDecimal { FullInt mantissa_; int32_t scale_; };   // sign inside FullInt
+```
+
+No compact / big split: C++ `FullInt` already keeps 8 words inline (small-buffer optimization). The
+mirror is **semantic, not layout**: same values, same results, same rules (plain value semantics, no
+expression templates, in-place `Add(r, a, b)` / `Divide(r, a, b, digits, mode)` for hot loops).
+`Words()` is public in C++, so "FullDecimal uses only FullInt's public API" is a weaker check there.
+
+### 2.5 Result scales
+
+Ideal exponents from the specification, then rounding if the precision requires it.
+
+| Operation | Scale of the result |
+|---|---|
+| `+`, `−` | the larger of the two |
+| `×` | the sum |
+| `/` | `scale(a) − scale(b)`, raised as far as needed, within the working precision (§3.2) |
+| `%` | the larger of the two |
+| quotient of DivRem | 0 |
+| `Sqrt` | half the scale (the specification's ideal exponent floor(exponent/2); for an odd scale to verify against the references), raised as needed |
+| `Pow(x, n)`, integer n ≥ 0 | `n · scale` |
+| `Pow(x, n)`, integer n < 0 | by the division rule (decided before stage 9a) |
+| `Round(x, decimals)` | `decimals` |
+| explicit `digits` overloads | the ideal scale, reduced by rounding to `digits` |
+| from integers and FullInt | 0 |
+| from `decimal` | its scale |
+| Parse | as written (`"1.50"` → 2) |
+
+### 2.6 Cost of operations with the binary mantissa
+
+| Operation | How (FullInt methods, §5.4) | Exact |
+|---|---|---|
+| `+ −` | align scales: `MultiplyByPow10` (one-word pass for k ≤ 19), add | yes |
+| `×` | multiply mantissas, add scales | yes |
+| `÷` | `MultiplyByPow10` + `Divide(a, b, RoundingMode)` | rounded (§3.2) |
+| `%`, DivRem | exact integer quotient, independent of the precision | yes |
+| compare | by sign, then adjusted exponent (`GetDecimalDigitCount` − scale), only then align (D5) | yes |
+| Round / cut k digits | `DivRemPow10(q, a, k, RoundingMode)` | as asked |
+| ToString / Parse | radix conversion: sub-quadratic (FullInt's divide and conquer) | yes |
+| Sqrt | `IntegerSqrt(mantissa × 10^(2p))` | yes when the root fits |
+| Exp / Log / trig | Newton and binary splitting on FullInt mul / div | rounded |
+| hash | `DivRem(null, m, p)`: a one-word fold, no allocation (§3.5) | — |
+
+## 3. Precision, rounding, limits
+
+### 3.1 Precision
+
+- **The default precision is a constant: one word = 19 significant decimal digits** (O2). n words =
+  floor(64·n·log10 2) digits: 19, 38, 57, 77. Rounding is always at a **decimal digit**, never at a
+  word or bit boundary.
+- **No global setting in 0.1-preview** (O4); it may come later (extend-only) under the rules
+  recorded in §14 C3: an invalid value throws, C++ reads only an environment variable, libraries
+  call the explicit overloads.
+- **The API counts precision in significant decimal digits** (O3). Parameter names in every
+  signature: **`digits`** = significant digits, **`decimals`** = digits after the point (as
+  `Math.Round(decimal, int decimals)`).
+- **No "max(default, input length)" rule** (O5): trailing zeros are kept, so equal values have
+  different lengths.
+
+### 3.2 Division: the default path and the explicit path
+
+- **The default path** (operator `/`, overloads without `digits`): working precision =
+  max(19, integer digits of the quotient). **Never round left of the point** (A1), decided by the
+  value only. So `x / 1 == x` and `x / 1.0 == x` for integers of any length.
+- **The explicit path** (`Divide(a, b, digits, mode)`): rounds to **exactly `digits`**, also left of
+  the point (strict, as libmpdec and Python). This is the bounded-cost form and the one the
+  references check.
+- **A quotient is exact when it fits the working precision** (D3); otherwise rounded.
+- `%` and DivRem always use the exact integer quotient.
+- The magnitude blow-up (e.g. `1E+1000000 / 3` on the default path) is caught by the resource rule
+  (§3.4), not by changing the precision rule. (A rule both value-only and bounded by the input
+  length is impossible: the value 10^1000000 has a one-digit representation.)
+
+### 3.3 Rounding
+
+- **The default rounding mode is `HalfEven`, fixed.**
+- **`RoundingMode`, an enum in the FullInt assembly** (O9, §17): `HalfEven = 0` (so
+  `default(RoundingMode)` is the default), `HalfUp`, `HalfDown`, `Down` (toward zero), `Up` (away
+  from zero, as Java; **not** toward +∞ as MPFR's "U"), `Floor`, `Ceiling`. C++: its own small
+  header in the fullint port. FullInt uses it itself (`Divide(a, b, RoundingMode)`,
+  `DivRemPow10(q, a, k, RoundingMode)`), so rounding lives in one place.
+- Overloads taking `MidpointRounding`; they handle the directed values numerically (a netstandard2.0
+  build running on .NET 8 can receive `ToZero` etc.).
+- **Rounded arithmetic in 0.1-preview:** `Add`, `Subtract`, `Multiply(a, b, digits, mode)` and a
+  round-to-significant-digits method, besides `Round(x, decimals, mode)`. They keep repeated
+  multiplication bounded (exact `x *= 1.05` n times grows to about 2n digits) and match Python's
+  context semantics, so low-precision reference vectors apply directly.
+- No NaN / ±Infinity: division by zero throws.
+
+### 3.4 The resource rule
+
+- The length of a result is **estimated from the exponents and the input lengths before any memory
+  is allocated**; if the estimate exceeds a **constant limit**, the operation throws.
+- Applies to arithmetic (`+ − × / %`, alignment, Parse) and to functions (e.g. `Sin(1E+1000000)`
+  needs a million digits of π).
+- The limit is a constant: not a setting, not dependent on memory or time, so C# and C++ throw in
+  exactly the same places (principle 2).
+- The value of the constant is chosen at stage 9; stage 7 implements the mechanism with a
+  provisional value.
+
+### 3.5 Equality and the hash
+
+- Trailing zeros kept; `Equals`, `CompareTo` and the hash by value (D6).
+- **hash = (m mod p) · (10⁻¹)^scale mod p, p = 2^61 − 1**:
+  - by itself independent of the scale (1.5 and 1.50 give the same value) and the same for the
+    compact and the big form;
+  - `m mod p` through `FullInt.DivRem(null, m, p)`: a one-word fold, no division of a big number, no
+    allocation;
+  - powers of 10⁻¹ mod p from a table, by exponentiation for large scales.
+- `Equals(object)` is true only for a FullDecimal; `==`, `<` etc. with `decimal`, FullInt and
+  integers work through the implicit conversions; the hash is consistent within FullDecimal.
+- The hash is not promised stable across versions; the text format is.
+
+## 4. Function scope
+
+The rule (agreed 2026-12-19): **the type of the result decides the place.**
+
+- **FullDecimal**: the FullInt arithmetic set (incl. `%`, DivRem, integer Pow, mixed operators with
+  integers, FullInt and `decimal`), division with precision and rounding, the rounded arithmetic
+  overloads, scale / precision control, Floor / Ceiling / Truncate / Round, and elementary functions
+  **as static members of the type**: Sqrt, Cbrt, RootN, Pow (fractional exponent), Exp, Log,
+  Log(base), Log2, Log10, Sin / Cos / Tan and the inverse and hyperbolic ones, constants Pi / E / Ln2
+  (cached). C++: free functions in `fullnumerics` (ADL).
+- **Precision of roots and functions** (proposed, decided before stage 9a): roots on the default
+  path with max(precision, integer digits of the root) (the A1 analogue, value-only, so
+  `Sqrt(x²) == x`); Exp / Log / trig exactly to `digits`.
+- **FullInt only**: number theory (Gcd, ModPow, primes, Factorial, Binomial). Convert explicitly.
+- **The same math, two flavours:** FullInt gives exact integer results (`IntegerSqrt(10) = 3`);
+  FullDecimal gives FullDecimal, exact when the result fits, otherwise rounded. Shared code, not
+  shared API.
+- **Generic math** (A13, §17): first `INumber<T>` + `ISignedNumber<T>` (net8 only).
+  `IFloatingPoint<T>` inherits `IFloatingPointConstants<T>` (Pi, E, Tau), so it is decided at stage
+  10 together with the constants. The function interfaces are deferred (adding is extend-only,
+  removing is not). `IFloatingPointIeee754` is impossible (no NaN).
+- C# 14 extension blocks in the FullDecimal package may add fractional helpers to FullInt (e.g.
+  `x.Sqrt(digits)` returning FullDecimal), never reusing an integer method's name.
+- A separate math library (later, if ever) holds only non-elementary functions.
+
+## 5. Architecture
+
+### 5.1 Layers
+
+```
+┌─────────────────────────────────────────────────────────┐
+│ Functions       Sqrt, Cbrt, RootN, Pow, Exp, Log*, trig, │
+│                 constants (cached); Series/ (binary      │
+│                 splitting, radix-neutral)                │
+├─────────────────────────────────────────────────────────┤
+│ Public API      operators, statics, INumber (net8),      │
+│                 conversions, Parse / ToString, Round*    │
+├─────────────────────────────────────────────────────────┤
+│ Precision       constant default, A1 on the default      │
+│                 path, strict digits, resource rule       │
+├─────────────────────────────────────────────────────────┤
+│ Core (internal) compact path / big path, normalization,  │
+│                 Align, RoundMantissa (over DivRemPow10)  │
+├─────────────────────────────────────────────────────────┤
+│ FullInt 1.0     public API: RoundingMode, Divide(mode),  │
+│                 MultiplyByPow10, DivRemPow10 (trunc and  │
+│                 rounding), GetDecimalDigitCount,         │
+│                 one-word ops, IntegerSqrt / Root;        │
+│                 powers-of-10 cache + reciprocals inside  │
+├─────────────────────────────────────────────────────────┤
+│ FullInt.Asm     the native kernels (shared, unchanged)   │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 5.2 What lives where
+
+| Code | Place | Notes |
+|---|---|---|
+| native kernels | `FullInt.Asm` | FullDecimal has **no native library of its own**; its NuGet is pure managed and gets the asm through FullInt |
+| `RoundingMode`, `Divide(a, b, RoundingMode)`, `MultiplyByPow10`, `DivRemPow10`, `GetDecimalDigitCount`, `IntegerSqrt(Rem)` / `IntegerRoot` | FullInt 1.0 public API (preview.3), by the FullInt session | stable, no `[Experimental]` (§17) |
+| one-word ops: `Multiply(result, a, ulong)`, `ulong DivRem(q or null, a, ulong)`, `DivRem(q, r, a, b)` | FullInt public API | done (bc90afa) |
+| powers-of-10 cache, prepared reciprocals | inside FullInt, behind these methods | extends the existing private cache (`_decimalPowers`, `ShiftedPower`, `Pow10_19`; C++ `FullIntEngine.Decimal.cpp`): an arbitrary k, a memory bound |
+| netstandard2.0 helpers (`BigMul` with its fallback, `Div128` ≈ 7 ns) | `FullInt.Core/FullHelper.cs`, compiled into FullDecimal as a linked source file | internal types in both assemblies are fine; never `InternalsVisibleTo` between packages (CS0433) |
+| binary splitting | `FullDecimal.Core/Series/`, no FullDecimal types in it | moved to shared sources only when FullFloat starts |
+| constants cache | FullDecimal | radix-specific |
+| representation, alignment, rounding, text, conversions, the hash | FullDecimal.Core | |
+
+- **No `FullNumerics.Shared` project.**
+- **FullDecimal.Core uses only FullInt's public API.** The prototype works through the same public
+  methods; it gets `InternalsVisibleTo` only for measuring what is not in the public API. If a
+  signature proves inconvenient, the FullInt session hears about it before stable 1.0.
+
+### 5.3 Repository layout
+
+- One repository, a project per package; each type has its own Core, Tests, Benchmarks and Cpp.
+  `.Core` suffix for symmetry with `FullInt.Core`; assembly `FullDecimal`, namespace `FullNumerics`.
+- **The existing FullInt folders stay until after the 1.0 tag** (D14): the move touches about 300
+  relative paths, breaks the `SOURCE_SUBDIR FullInt.Cpp` recipe and the vcpkg port's source path.
+
+```
+FullInt.Asm/  FullInt.AsmForNet/  FullInt.Core/  FullInt.Tests/  FullInt.Benchmarks/  FullInt.Cpp/
+                                  (stay where they are until after 1.0)
+FullDecimal/
+  FullDecimal.Prototype/          stage 1a (thrown away)
+  FullDecimal.Core/               (Series/ inside)
+  FullDecimal.Tests/  FullDecimal.Benchmarks/  FullDecimal.Cpp/
+  tools/                          the golden-vector generator (Python)
+FullInt.sln                       solution folders per type
+```
+
+### 5.4 How FullDecimal reaches FullInt
+
+- **Public API only, ordinary stable methods of FullInt 1.0** (§17, Q9 closed). The signatures:
+  - `RoundingMode` (§3.3);
+  - `Divide(a, b, RoundingMode)`: the quotient rounded by the mode;
+  - `MultiplyByPow10(result, a, int k)`: result = a·10^k;
+  - `DivRemPow10(q, r, a, int k)`: truncating, with the remainder;
+  - `DivRemPow10(q, a, int k, RoundingMode)`: rounding;
+  - `GetDecimalDigitCount()`: next in FullInt, integer-only;
+  - done: `Multiply(result, a, ulong)`, `ulong DivRem(q or null, a, ulong)` (remainder without
+    allocation), `DivRem(q, r, a, b)`.
+- In-place style, no word order exposed.
+- **The dependency is ordinary: FullDecimal → FullInt `>= 1.0`.** No minor pin, no lockstep releases.
+  FullDecimal 0.1-preview may depend on FullInt 1.0.0-preview.3; stable FullDecimal ships after
+  stable FullInt 1.0. C++: FullDecimal's header checks `FULLINT_VERSION` at compile time (vcpkg
+  expresses only minimum versions).
+
+## 6. The family: dependencies, packages, releases
+
+### 6.1 Dependency rules (decided)
+
+1. **Every family package depends on FullInt.** FullInt depends on nothing in the family.
+2. **Family-wide public types live in the FullInt assembly** (`RoundingMode` first; later e.g. a
+   neutral conversion interface).
+3. **Conversions with FullInt** are defined by each type itself.
+4. **Conversions between siblings are defined by the younger type**: FullFloat knows FullDecimal,
+   not the reverse. So a younger sibling may reference an older one, never the reverse: the graph
+   has no cycles. Binary → decimal is exact; decimal → binary takes a precision and a mode (the
+   receiving type owns the conversion).
+5. For generic math (`CreateChecked` / `TryConvertFrom` between siblings) a small neutral interface
+   in FullInt (mantissa, exponent, radix) may come when FullFloat starts (extend-only).
+6. Whether C# 14 extension blocks allow conversion operators: checked in the prototype.
+
+### 6.2 Packages
+
+| | NuGet | vcpkg | C++ target |
+|---|---|---|---|
+| integers | `FullInt` | port `fullint` | `FullInt::FullInt` |
+| decimals | `FullDecimal`, depends on FullInt `>= 1.0` | port `fulldecimal`, depends on `fullint` | `FullDecimal::FullDecimal` |
+
+- Each package has its own version and release tag with a prefix: `v1.0.0` (FullInt),
+  `fulldecimal-v0.1.0` (FullDecimal).
+- vcpkg: a separate port. `FullDecimal.Cpp/CMakeLists.txt` builds standalone against an installed
+  FullInt (`if(NOT TARGET FullInt::FullInt) find_package(FullInt)`).
+- **The release tooling is FullInt-only today** (stage 5): `update-registry.sh` hardcodes
+  `ports/fullint` and a one-port baseline; the portfile's `REF "v${VERSION}"`; `publish.yml` and
+  `pipeline.yml` read the version from `FullInt.Core.csproj`; `pack/pack-nuget.ps1` packs FullInt
+  only.
+- C++ release archives: one per package. The curated vcpkg catalog will probably apply its six-month
+  rule to the new port; our own registry takes it at once.
+- Reserve / check the NuGet id `FullDecimal` (free on 2026-12-19).
+- **Stability promise:** the text format is stable (`Parse(ToString(x))` round-trips value and
+  scale; a negative scale prints in scientific form, `1E+3`); the hash is not.
+
+## 7. References: correctness first, then speed
+
+GMP has no decimal type: `mpz` integers, `mpq` exact fractions, `mpf` an old binary float (no correct
+rounding, no modes, only `sqrt`; GMP's manual points new code to MPFR). MPFR (binary, correctly
+rounded functions) and MPC (complex) are separate libraries on top of GMP. None is decimal.
+
+| What | Reference | Notes |
+|---|---|---|
+| exact results, text, Round within `decimal`'s range | **.NET `decimal`** | not for the precision of division (96 bits: `7/3` 29 digits, `2/3` 28) |
+| `+ − ×`, compare, scale, `%` | **GMP `mpq`**, Python `decimal` with `prec` above the exact size | a FullDecimal is the fraction m/10^s |
+| explicit-`digits` division, rounded arithmetic, Round, Sqrt | **libmpdec / Python `decimal`** with `prec = digits` | strict precision matches directly |
+| default-path division | Python `decimal` with `prec = max(19, integer digits)` | A1 |
+| Exp, Ln, Log10 | **libmpdec / Python `decimal`**, half-even only | correctly rounded only with half-even; libmpdec's `allcr` flag (from memory: to verify) |
+| other modes for functions, Pow, trig, Cbrt, constants | **MPFR** (C++), **`gmpy2`** (Python) | `mpmath` is not MPFR. MPFR is binary: spare bits, `mpfr_get_str` with the wanted rounding; near-ties checked separately |
+
+- **Tooling before the skeleton** (stage 2): the Python generator (`decimal`, `gmpy2`) in
+  `FullDecimal/tools`, committed vector files, the `decimal` differential harness, the C++ harness
+  against libmpdec / MPFR / `mpq`.
+- **Tests:** vectors for both paths (default and explicit `digits`); C# vs C++ bit-identical
+  cross-checks; fuzz and property tests (`a + b − b == a`, `x / 1 == x`, rounding identities). The
+  default path needs no hook: the default is a constant.
+- **Speed:** C++ against libmpdec (stage 1b measures alignment with a large k, Round, printing;
+  expect to lose there at large sizes and win on `×` / `÷`) and against MPFR on functions; .NET
+  against `decimal` on small numbers (the compact path) and against NuGet BigDecimal packages.
+- **Licences, clean room:** MPFR LGPL, libmpdec BSD, tests and benchmarks only. Outputs only; never
+  read or copy their code; comments name techniques, not libraries.
+
+## 8. FullFloat
+
+- Binary scale: `mantissa × 2^k`, MPFR-like. Later, only if needed.
+- Same API and interfaces as FullDecimal; the same `RoundingMode` from FullInt; the same resource
+  rule. Reason to exist: speed for heavy computation (shifts instead of 10^k), scientific use.
+- Depends on FullInt; defines the conversions with FullDecimal (§6.1 rule 4).
+- Same structure: `FullFloat/FullFloat.Core|Tests|Benchmarks|Cpp`, NuGet `FullFloat`, port
+  `fullfloat`. Binary splitting moves from `FullDecimal.Core/Series/` to shared sources then.
+- Precision in bits. Reference and rival: MPFR.
+- FullRational (exact p/q): only on demand; FullInt's Lehmer GCD is ready for it.
+
+---
+
+## 9. Decisions
+
+### 9.1 The owner's decisions
+
+| # | Decision | Where |
+|---|---|---|
+| O1 | The mantissa is binary (FullInt + the compact one-word form) | §2.1 |
+| O2 | The default precision: one word = 19 digits; rounding at a decimal digit | §3.1 |
+| O3 | The API counts precision in decimal digits | §3.1 |
+| O4 | No global precision setting in 0.1-preview; a constant default + explicit overloads | §3.1 |
+| O5 | No "max(default, input length)" rule | §3.1 |
+| O6 | The compact form: `ulong` magnitude + sign | §2.2 |
+| O7 | The prototype starts now, in parallel with FullInt | §11 |
+| O8 | One-word ops and in-place division in FullInt's public API (done: bc90afa) | §5.4 |
+| O9 | `RoundingMode` in the FullInt assembly: `HalfEven = 0`, `HalfUp`, `HalfDown`, `Down`, `Up` (away from zero), `Floor`, `Ceiling`; FullInt's own consumers `Divide(a, b, mode)` / `DivRemPow10(…, mode)`; a separate C++ header | §3.3 |
+| O10 | **Q9 closed:** `MultiplyByPow10`, `DivRemPow10` (both forms), `Divide(a, b, mode)`, `RoundingMode`, `GetDecimalDigitCount` are stable FullInt 1.0 API (preview.3), no `[Experimental]`; the cache stays inside | §5.4 |
+| O11 | Ordinary dependency FullDecimal → FullInt `>= 1.0`; no minor pin, no lockstep; 0.1-preview may depend on 1.0.0-preview.3; stable FullDecimal after stable FullInt 1.0; C++ checks `FULLINT_VERSION` | §5.4 |
+| O12 | **D1, D3, D6, D7 confirmed** (wording below) | §1, §3 |
+| O13 | **A1 on the default path only**; explicit `digits` strict; the "ideal exponent" variant of C1 withdrawn | §3.2 |
+| O14 | **The resource rule**: estimate before allocating, a constant limit, the same in C# and C++; covers arithmetic and functions; the value chosen at stage 9 | §3.4 |
+| O15 | Rounded `Add` / `Subtract` / `Multiply(a, b, digits, mode)` and round-to-significant-digits in 0.1-preview | §3.3 |
+| O16 | Conversions between siblings are defined by the younger type (FullFloat knows FullDecimal) | §6.1 |
+
+### 9.2 Accepted (from the reviews and the FullInt session)
+
+| # | Decision | Where |
+|---|---|---|
+| A1 | Never round left of the point on the default path (working precision = max(19, integer digits of the quotient)); `%` / DivRem exact | §3.2 |
+| A2 | Canonical form: magnitude < 2^64 ⇒ always compact | §2.2 |
+| A3 | The 24-byte struct and its invariants | §2.2 |
+| A4 | C++: `{ FullInt mantissa; int32_t scale; }`, a semantic mirror | §2.4 |
+| A5 | Result scales: §2.5; scale overflow throws `OverflowException` | §2.5 |
+| A6 | Default rounding `HalfEven`, fixed | §3.3 |
+| A7 | `digits` = significant, `decimals` = after the point, in every signature | §3.1 |
+| A8 | Negative scale prints in scientific form; `Parse(ToString(x))` keeps the scale | §6.2 |
+| A9 | Comparisons through implicit conversions; `Equals(object)` only for FullDecimal | §3.5 |
+| A10 | From `decimal`: the scale kept; negative zero becomes zero with the same scale | §4 |
+| A11 | Stable text format promised; stable hash not | §6.2 |
+| A12 | Ziv ends for rational arguments; Pow / Log(base) exact cases via `IsPerfectPower` / `IntegerRoot` | §1, §4 |
+| A13 | Generic math: first `INumber` + `ISignedNumber`; `IFloatingPoint` with constants at stage 10 | §4 |
+| A14 | netstandard2.0 helpers: `FullHelper.cs` linked; compact division on net48 measured in 1a | §5.2 |
+| A15 | `InternalsVisibleTo` for the prototype only for measuring what is not public | §5.2 |
+| A16 | The powers-of-10 cache extended inside FullInt | §5.2 |
+| A17 | `GetDecimalDigitCount` (FullInt session, integer-only) is a prerequisite of **stage 4** | §11 |
+| A18 | No `FullNumerics.Shared`; binary splitting in `FullDecimal.Core/Series/` | §5.2 |
+| A19 | The plan as in §11 | §11 |
+
+### 9.3 Confirmed rules from the first rounds
+
+| # | Rule |
+|---|---|
+| D1 | `+ − ×` exact (Java's model), bounded by the resource rule |
+| D2 | Quotient scale = the ideal exponent, raised as needed (in A5) |
+| D3 | A quotient is exact when it fits the **working** precision, otherwise rounded |
+| D4 | Signed `int` scale, checked (in A3 / A5) |
+| D5 | Compare by sign, then adjusted exponent, only then align |
+| D6 | Trailing zeros kept; `Equals`, `CompareTo`, the hash by value; the hash of §3.5 |
+| D7 | No −0, NaN or Infinity |
+
+Working rules, not contradicted, changeable until golden files freeze them: D10 (correct rounding
+everywhere from the first version), D11 (from `double`: explicit cast = shortest round-trip;
+`FromDoubleExact`; no implicit conversion from `double` / `float`; implicit from integers, FullInt,
+`decimal`), D12 (to `double` correctly rounded), D14 (folders stay until after FullInt 1.0), D15
+(`FullDecimal::FullDecimal`, standalone CMake), D17 (`decimal` only for exact results, text and
+Round; `gmpy2`; `allcr`).
+
+## 10. Open questions
+
+| # | Question | Close by |
+|---|---|---|
+| Q1 | The struct layout confirmed by measurement (A3 as the start): size, sign, compact division on net48 | 1a |
+| Q2 | Where FullInt needs speed for FullDecimal (alignment with a large k, Round, printing vs libmpdec) | 1b |
+| Q3 | Conversion operators in C# 14 extension blocks: allowed? | 1a |
+| Q4 | Public accessors: `Mantissa`, `Scale`, `Precision`, `Sign`; is `Normalize()` / `StripTrailingZeros()` public | 4 |
+| Q5 | The exact scale margin (A3 invariant 6); the Sqrt scale for odd scales | 4 / 9a |
+| Q6 | Binary serialization (the compact layout must not leak); JSON (number or string) | 5 / 10 |
+| Q7 | The resource limit's value; the estimate formulas per operation | 7 (mechanism) / 9 (value) |
+| Q8 | Roots on the default path with max(precision, integer digits of the root); Exp / Log / trig exactly to `digits`; `Pow` with negative n by the division rule; Pow's exact cases | 9a |
+| Q10 | A global precision setting (not in 0.1-preview): needed at all? | after 0.1-preview |
+| Q11 | A two-word inline form (38 digits): from the `a / b * c` measurement | 1a data, decide later |
+| Q12 | A convenience precision form in words | later |
+| Q13 | `IFloatingPoint` with constants; the function interfaces | 10 / later |
+| Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
+
+(Q9 closed by O10.)
+
+## 11. Plan
+
+Rules for every stage: C# first, the C++ mirror in the same or the next commit (principle 8); tests
+against the references from stage 2 on; a stage is done only when its exit criterion is met.
+
+| Stage | What | Needs | Done when | Parallel with |
+|---|---|---|---|---|
+| **1a** | C# layout spike in `FullDecimal/FullDecimal.Prototype` (`FullHelper.cs` linked; FullInt's public methods of §5.4, local stand-ins with the same signatures where the FullInt session has not delivered yet): compact `+ × ÷` against `decimal` on net8 and net48, incl. compact division; the chain `a / b * c`; conversion operators in extension blocks | — | measured; the layout written into §2.2; Q1, Q3 closed; Q11 data; signature feedback sent to the FullInt session | 1b, 2, 3 |
+| **1b** | C++ cost of the binary mantissa against libmpdec, 1 to 10^4 words: alignment with a large k, Round, printing; the benchmark harness stage 11 reuses | libmpdec built | a table in docs; a list of FullInt hotspots; Q2 closed | 1a, 2 |
+| **2** | Reference tooling: the Python generator (`decimal`, `gmpy2`) in `FullDecimal/tools` with vectors for both division paths (default: prec = max(19, integer digits); explicit: prec = digits), vector files, the `decimal` differential harness (C#), the C++ harness (libmpdec, MPFR, `mpq`) | the rules of §3 (fixed) | generator committed; harnesses run a trivial suite in CI | 1a, 1b |
+| **3** | FullInt prerequisites, by the FullInt session, in FullInt 1.0 preview.3: `RoundingMode`, `Divide(a, b, mode)`, `MultiplyByPow10`, `DivRemPow10` (both), `GetDecimalDigitCount` (next), `IntegerSqrt(Rem)` / `IntegerRoot`; the cache with a memory bound; C# and C++ | 1a feedback on signatures | released in preview.3, tested against BigInteger / GMP | 1, 2 |
+| **4** | Skeleton core: the struct and invariants, `+ − ×`, compare / Equals / the hash, conversions from integers and FullInt, invariant Parse / ToString (scientific form for negative scale); the C++ mirror | 1a, 2, `GetDecimalDigitCount` | golden vectors and `decimal` differential tests pass in C# and C++; Q4, Q5 (margin) closed | — |
+| **5** | Release tooling for two packages: NuGet id, `pack`, `publish.yml` / `pipeline.yml` per package, vcpkg port `fulldecimal`, `update-registry.sh` for two ports, prefixed tags, the `FULLINT_VERSION` check; binary serialization decided (Q6) | 4 | a dry-run release of both packages from CI (artifacts, no upload) | 6 |
+| **6** | Skeleton rest: Round / Truncate / Floor / Ceiling with `RoundingMode`, round-to-significant-digits, `%`, DivRem, conversions with `decimal` and `double` (D11, D12), mixed operators | 4 | references pass, all modes | 5 |
+| **7** | Division and rounded arithmetic: the default path (A1), the explicit path (strict `digits`), D3, the ideal exponent; `Add` / `Subtract` / `Multiply(a, b, digits, mode)`; the resource rule's mechanism with a provisional limit | 6, FullInt preview.3 | references pass for both paths at precisions 1..10^4 in all modes; `x / 1 == x`, `x / 1.0 == x` properties | — |
+| **7.1** | **0.1-preview** on FullInt 1.0.0-preview.3: NuGet + C++ archive + port in our registry; "Coming from decimal" page, OPERATIONS-style reference, CHANGELOG | 5, 7 | published | 8 |
+| **8** | Formats: `decimal`'s format strings and NumberStyles, cultures | 6 | every format in every culture against `decimal` within its range (the FullInt text-test approach) | 7.1 |
+| **9** | Functions, each sub-stage done when it matches the gmpy2 / libmpdec vectors in all modes: **9a** roots (Q8 decided first); **9b** Exp, Log family, Pow; **9c** trig, inverse, hyperbolic; **9d** constants. The resource limit's final value (Q7) | 7; `IntegerRoot`, `IsPerfectPower` | per sub-stage | 10 |
+| **10** | Generic math (net8): `INumber` + `ISignedNumber`; `IFloatingPoint` with constants decided (Q13); JSON (Q6) | 7 | the FullInt generic-math test approach passes | 9 |
+| **11** | Benchmarks and speed: .NET vs `decimal` and NuGet BigDecimal packages; C++ vs libmpdec and MPFR; speed work in FullInt first | 1b harness, 9 | published tables in docs/benchmarks | — |
+| **12** | Stable FullDecimal after stable FullInt 1.0 | FullInt 1.0, 8-11 | released | — |
+| **13** | Later: Q10-Q14, fused kernels (×10^k + add), multithreading per the FullInt 1.x plans, FullFloat | — | — | — |
+
+Docs at the first preview: a **"Coming from decimal"** page (the default precision 19 instead of
+28-29 and the explicit overloads; exact `+ − ×` and rounding in loops (`Multiply(a, b, digits,
+mode)`); no negative zero; no NaN; no 28-digit limit; `default(FullDecimal)` is zero, unlike
+FullInt's `null`), an OPERATIONS-style reference, README, CHANGELOG. CI matrix: 32-bit, ARM, net48,
+as FullInt.
+
+---
+
+## 12. First review notes (2026-12-20)
+
+An independent review of the first draft by a second model, read-only; `decimal` claims measured on
+this machine, Python's context printed, the rest from the repository or memory. Condensed.
+
+**Factual corrections**
+1. The quotient scale was a false choice: `decimal` already follows the ideal exponent (`1.00/1 =
+   1.00`, `6.0/2 = 3.0`, `2.0/1.0 = 2`, `1/4 = 0.25`). → §2.5.
+2. `decimal` is no 28-digit reference for division (96 bits: `7/3` 29 digits, `2/3` 28). → §7.
+3. `MidpointRounding` on netstandard2.0 / .NET Framework has only `ToEven` and `AwayFromZero`. → O9.
+4. "ToString / Parse cheap" is wrong with a binary mantissa; alignment / rounding at large k are not
+   linear; libmpdec uses base-10^19 words. (k ≤ 19 is a one-word pass.) → §2.6, O1.
+5. Principle 6 contradicted principle 1: the specification and Python round `+ − ×` too; exact
+   `+ − ×` is Java's model. → §1, D1.
+6. Python: `exp`, `ln`, `log10` correctly rounded with half-even only; libmpdec needs `allcr`; power
+   only "almost always". → §7.
+7. `mpmath` is not MPFR; use `gmpy2`. → §7.
+8. The `[Experimental]` polyfill works, reported by C# 12+ only. (Later moot: O10.)
+9. Verified correct: `1.50m + 1 = 2.50`; `decimal` equality / hash by value; `-0.0m` keeps its sign;
+   `(decimal)double` 15 digits; Python prec 28 half-even; Java `equals` vs `compareTo`,
+   `intCompact`; GMP `mpq` / `mpf`; `mpfr_get_str` rounding; one version per vcpkg port.
+
+**Design flaws and gaps**
+1. Struct over a mutable class: copy at the boundary. → §2.3.
+2. Two heap objects per value: the compact path. → §2.2, O6.
+3. "Exact whenever it terminates" needs a GCD per division. → D3.
+4. An ambient context breaks determinism. → O4.
+5. max(default, input digits) proposed. → rejected, O5.
+6. Signed scale as a DoS vector: compare by adjusted exponent, checked scale. → D5, §2.2, §3.4.
+7. Value hash with kept zeros: modular hash. → §3.5.
+8. A Span layer freezes the word order. → §5.4.
+9. Pin one minor while experimental. → later moot: O10, O11.
+10. `FullDecimal::FullDecimal`; `find_package` guard. → §6.2.
+11. The restructure touches ~300 paths: move after 1.0. → §5.3.
+12. Generic math limits. → A13.
+
+## 13. Notes from the FullInt session (2026-12-21)
+
+1. **Binary mantissa only** (owner): consistent with the project's history; a base-10^19 engine would
+   be a second FullInt; the prototype measures the cost instead of choosing the radix. → O1.
+2. **Default precision one word** (owner): rounding by decimal digit; floor(64·n·log10 2) digits; the
+   compact field a `ulong` + sign; less than `decimal`'s 28: on the "Coming from decimal" page;
+   digits in the API. → O2, O3, O6.
+3. **Global + per-operation precision** (owner): per operation by overloads; globally first an
+   application setting read once, later revised to none in 0.1-preview; no max-with-inputs rule.
+   → O4, O5.
+4. **Text corrections:** `GetDecimalDigitCount` is an instance method in the 1.0 API;
+   `IntegerSqrt(Rem)` in preview.3; GCD / LCM done (Lehmer, a703ba8); principle 7 clarified.
+5. **Work order:** the prototype now, in parallel. → O7.
+6. **`default(FullDecimal)` is zero**, unlike FullInt's `null`.
+
+## 14. Second review notes (2026-12-21)
+
+A second review (architecture, reuse, representation, plan), read-only, checked against the code.
+Condensed; outcomes named.
+
+**Conflicts**
+- **C1** At 19 digits `x / 1 != x` for long integers; `(a*b)/b != a`. Never round left of the point;
+  `%` / DivRem exact. → A1 (default path only: O13).
+- **C2** Result scale defined only for `/`. → §2.5.
+- **C3** A read-once global vs determinism and tests: an invalid value must throw; environment before
+  `AppContext`; C++ environment only (a build setting in a static library is an ODR trap); libraries
+  use explicit overloads; the default rounding mode unstated. → O4 (no setting now; these rules if
+  one comes), A6.
+- **C4** The compact invariant must be by word, always normalized. → A2.
+- **C5** The hash needs `FullInt mod ulong` without allocation. → O8 (done).
+- **C6** Ziv ends for rational arguments; exact cases a finite list; a resource policy missing.
+  → A12, O14.
+- **C7** Function interfaces depend on the default; defer. → A13.
+- **C8** netstandard2.0 lacks `BigMul(ulong)`, `UInt128`, `BitOperations`; no stable 128/64
+  division; `MidpointRounding` directed values. → A14, §3.3.
+- **C9** Copy at the boundary verified; a benign race on the owned flag. → §2.3.
+
+**Architecture and reuse:** the powers cache exists privately (extend it); the prototype needs
+`InternalsVisibleTo` to measure fairly (later: public methods first, O10); missing one-word
+primitives (done); `GetDecimalDigitCount` on every rounding path; `FullNumerics.Shared` premature;
+no compact split in C++; vcpkg / CI / pack are FullInt-only. → §5, §6.
+
+**Representation:** the 24-byte struct and invariants. → A3.
+
+**Plan:** split stages 1, 3 (skeleton), 7 (functions); reference tooling before the skeleton; C++
+per stage; release tooling after the core skeleton; 0.1-preview after division. → §11.
+
+## 15. Decisions after the second review (2026-12-21)
+
+As received from the FullInt session with the owner's decisions; condensed.
+
+1. No global precision setting in 0.1-preview. → O4.
+2. One-word operations public in FullInt preview.3 (done since: bc90afa). → O8.
+3. `RoundingMode` in the FullInt assembly with the specification's / Java's names. → O9.
+4. Accepted: C1, C4, C6, C7, C8, `InternalsVisibleTo` for the prototype, extend the cache,
+   `GetDecimalDigitCount` by the FullInt session, no compact form in C++, no `FullNumerics.Shared`,
+   the 24-byte struct, the plan split. → A1-A19.
+5. Answers: never round left of the point; the scale table of §2.5 with `OverflowException`;
+   negative scale in scientific form with a round-trip; comparisons through implicit conversions,
+   `Equals(object)` only for FullDecimal; from `decimal` keep the scale, −0 → 0; `digits` vs
+   `decimals`; stable text, unstable hash.
+
+## 16. Third review notes (2026-12-21)
+
+A third review by a second model: readiness, the main session's three comments, remaining global
+issues; read-only, the one-word FullInt methods verified in the code (bc90afa). Condensed.
+
+**Verdict:** ready to start 1a / 1b / 2; before the division vectors: the A1 variant and whether it
+applies to explicit `digits`; the owner's yes on D1, D3, D6, D7.
+
+**The main session's comments**
+1. *C1 via the ideal exponent* (working precision down to the ideal scale, to bound `1E+1000000 / 3`):
+   the claims hold, but it makes results depend on the inputs' representation (`1E+25 / 3` 19
+   digits vs `10000000000000000000000000 / 3` 25: O5's objection) and loses `x / 1.0 == x`. No rule
+   is both value-only and bounded by input length; the blow-up exists in exact `+` too
+   (`1E+1000000 + 1`). Recommended: A1 value-only on the default path, explicit `digits` strict, a
+   resource rule for all arithmetic; D3 "working precision". → O13, O14, D3.
+2. *Family dependency rule*: agreed, with amendments: generic-math conversions between siblings need
+   one side to know the other (a neutral interface in FullInt later); decimal → binary needs a
+   precision and a mode (the receiver owns it); conversion operators must live in one of the two
+   types (extension blocks probably cannot declare them: unverified); a one-minor pin breaks at two
+   siblings (later moot: O11); C++: vcpkg has only minimum versions, so check the version macro;
+   `RoundingMode` in its own header. → §6.1, O11, O16.
+3. *Exact `×` grows*: not a flaw in D1, but ship rounded `Multiply` / `Add` / `Subtract` overloads
+   and round-to-digits in 0.1-preview (they also match Python's semantics); measure `a / b * c`
+   (leaves the compact form). → O15, 1a.
+
+**New global issues**
+1. Explicit `digits` must be strict or stage 7 fails against libmpdec. → O13.
+2. `IFloatingPoint<T>` inherits `IFloatingPointConstants<T>`: A13 contradicted itself. → A13 revised.
+3. No A1 analogue for roots: `Sqrt(x²) != x`; roots by max(precision, integer digits of the root),
+   functions strict; negative-n `Pow` missing from the table. → Q8, §2.5.
+4. `GetDecimalDigitCount` is a stage 4 prerequisite (D5, scientific ToString). → A17.
+5. `RoundingMode` details freeze at FullInt 1.0: `HalfEven = 0`; a FullInt consumer
+   (`Divide(a, b, mode)`, rounding `DivRemPow10`); `Up` = away from zero. → O9.
+6. 0.1-preview was gated by FullInt 1.0 + a later release (Q9). → O10, O11.
+7. The resource rule must depend on the arguments only. → O14.
+8. The default-path test hook is a leftover. → removed.
+
+## 17. Final decisions after the third review (2026-12-21)
+
+As received from the FullInt session with the owner's decisions; condensed. General rule: the
+architecture is agreed; details not frozen by golden files may change during the work.
+
+1. **Q9 closed: the primitives are stable FullInt 1.0 API** (preview.3), no `[Experimental]`:
+   `RoundingMode` (`HalfEven = 0` default, `HalfUp`, `HalfDown`, `Down` toward zero, `Up` away from
+   zero as Java, not toward +∞, `Floor`, `Ceiling`; a small separate C++ header);
+   `Divide(a, b, RoundingMode)` (FullInt's own consumer of the enum); `MultiplyByPow10(result, a,
+   int k)`; `DivRemPow10(q, r, a, int k)` truncating and `DivRemPow10(q, a, k, RoundingMode)`
+   rounding; `GetDecimalDigitCount()` next, integer-only. One-word operations done:
+   `Multiply(result, a, ulong)`, `ulong DivRem(q | null, a, ulong)`, `DivRem(q, r, a, b)`. The
+   powers-of-10 cache and the reciprocals stay inside FullInt. The dependency is ordinary `>= 1.0`:
+   no minor pin, no lockstep releases; 0.1-preview may depend on 1.0.0-preview.3; stable FullDecimal
+   after stable FullInt 1.0; C++ checks `FULLINT_VERSION`. The prototype works through these
+   methods; inconvenient signatures go back to the FullInt session before stable 1.0;
+   `InternalsVisibleTo` only for measuring what is not public. → O10, O11, §5.
+2. **D1, D3, D6, D7 confirmed**: D1 bounded by the resource rule; D3 "fits the working precision";
+   D6 with the hash (m mod p) · (10⁻¹)^scale mod p, p = 2^61 − 1, `m mod p` through
+   `FullInt.DivRem(null, m, p)`, powers of 10⁻¹ from a table, exponentiation for large scales; D7.
+   → O12, §3.5.
+3. **A1 by the third review's scheme**: the default path only; explicit `Divide(a, b, digits, mode)`
+   rounds to exactly `digits`; the ideal-exponent variant withdrawn. → O13.
+4. **The resource rule** (Q7 widened to arithmetic): estimate the result length from exponents and
+   input lengths before allocating; a constant limit (not a setting, not memory- or time-based) so
+   C# and C++ throw in the same places; the value chosen at stage 9. → O14.
+5. **The rest accepted:** `GetDecimalDigitCount` at stage 4; rounded `Add` / `Subtract` /
+   `Multiply(a, b, digits, mode)` and round-to-significant-digits in 0.1-preview; measure
+   `a / b * c` in 1a; the test hook removed; A13 first `INumber` + `ISignedNumber`, `IFloatingPoint`
+   at stage 10. Deferred: roots / functions precision and negative-n `Pow` (before 9a); the sibling
+   conversion interface (when FullFloat starts). Conversion operators: check in the prototype whether
+   C# 14 extension blocks allow them; the rule: conversions are defined by the younger family type
+   (FullFloat knows FullDecimal, not the reverse). → O15, O16, A13, A17, Q3, Q8, Q14.
+6. **Start 1a, 1b and 2 in parallel.**
