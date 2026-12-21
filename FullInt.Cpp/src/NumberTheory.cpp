@@ -35,21 +35,9 @@ FullInt IntegerRootRem(const FullInt& value, int degree, FullInt& /*remainder*/)
 
 bool IsPerfectPower(const FullInt& /*value*/) { NotYet("IsPerfectPower"); }
 // GreatestCommonDivisor, LeastCommonMultiple: Gcd.cpp
-FullInt ExtendedGcd(const FullInt& /*left*/, const FullInt& /*right*/, FullInt& /*x*/, FullInt& /*y*/) { NotYet("ExtendedGcd"); }
+// ExtendedGcd, ModInverse, TryModInverse: ExtendedGcd.cpp
 
 // ModPow: ModPow.cpp
-
-FullInt ModInverse(const FullInt& /*value*/, const FullInt& modulus)
-{
-    if (modulus.IsZero()) throw std::domain_error("division by zero");
-    NotYet("ModInverse");
-}
-
-bool TryModInverse(const FullInt& /*value*/, const FullInt& modulus, FullInt& /*result*/)
-{
-    if (modulus.IsZero()) throw std::domain_error("division by zero");
-    NotYet("TryModInverse");
-}
 
 int JacobiSymbol(const FullInt& /*a*/, const FullInt& n)
 {

@@ -144,6 +144,7 @@ add_library(fullint STATIC
     src/DecimalDigits.cpp
     src/Rounding.cpp
     src/Sqrt.cpp
+    src/ExtendedGcd.cpp
     src/Gcd.cpp
     src/ModPow.cpp
     src/Words.cpp)

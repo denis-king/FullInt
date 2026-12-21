@@ -290,6 +290,8 @@ int main(int argc, char** argv)
         // exact here; mpz_sizeinbase may be one too many - a timing reference, not the same contract
         row("digits", [&] { sink = (int)a.GetDecimalDigitCount(); }, [&] { sink = (int)mpz_sizeinbase(ga, 10); });
         row("sqrt", [&] { r = fullnumerics::IntegerSqrt(fullnumerics::Abs(c)); }, [&] { fresh([&](mpz_ptr t) { mpz_abs(t, gc); mpz_sqrt(t, t); }); });
+        row("gcdext", [&] { fullnumerics::FullInt x, y; r = fullnumerics::ExtendedGcd(a, b, x, y); }, [&] { fresh([&](mpz_ptr t) { mpz_t s, u; mpz_init(s); mpz_init(u); mpz_gcdext(t, s, u, ga, gb); mpz_clear(s); mpz_clear(u); }); });
+        row("invert", [&] { sink = (int)fullnumerics::TryModInverse(a, b, r); }, [&] { fresh([&](mpz_ptr t) { sink = mpz_invert(t, ga, gb); }); });
         row("shl", [&] { r = a << 13; }, [&] { fresh([&](mpz_ptr t) { mpz_mul_2exp(t, ga, 13); }); });
         row("shlto", [&] { fullnumerics::ShiftLeft(ri, a, 13); }, [&] { mpz_mul_2exp(gr, ga, 13); });
         row("shr", [&] { r = a >> 13; }, [&] { fresh([&](mpz_ptr t) { mpz_fdiv_q_2exp(t, ga, 13); }); });

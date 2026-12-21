@@ -427,6 +427,60 @@ void SqrtAgainstGmp()
     CHECK(threw, "IntegerSqrt negative");
 }
 
+void ExtendedGcdAgainstGmp()
+{
+    using namespace fullnumerics;
+    auto check = [](const FullInt& a, const FullInt& b) {
+        FullInt x, y, g = ExtendedGcd(a, b, x, y);
+        Mpz ma, mb, mg, t;
+        ToMpz(a, ma.v);
+        ToMpz(b, mb.v);
+        mpz_gcd(mg.v, ma.v, mb.v);
+        CHECK(Same(g, mg.v), "ExtendedGcd gcd");
+        CHECK(a * x + b * y == g, "ExtendedGcd Bezout");
+        if (b.IsZero()) CHECK(x == FullInt(a.Sign()) && y.IsZero(), "ExtendedGcd b = 0");
+        else
+        {
+            FullInt m = Abs(b) / g, x2 = x << 1;
+            CHECK(x2 > -m && x2 <= m, "ExtendedGcd canonical");
+        }
+        if (!b.IsZero())
+        {
+            Mpz inv;
+            bool has = mpz_invert(inv.v, ma.v, mb.v) != 0;
+            bool one = Abs(b).IsOne();
+            FullInt fi;
+            bool got = TryModInverse(a, b, fi);
+            CHECK(got == (has || one), "TryModInverse exists");
+            if (has && !one) CHECK(Same(fi, inv.v), "TryModInverse value");
+            if (one) CHECK(fi.IsZero(), "TryModInverse modulo 1");
+            if (got) CHECK(ModInverse(a, b) == fi, "ModInverse");
+        }
+    };
+    for (int a = -30; a <= 30; a++)
+        for (int b = -30; b <= 30; b++) check(FullInt(a), FullInt(b));
+    for (int i = 0; i < 1200; i++)
+    {
+        int words = i < 1000 ? 12 : 200;
+        FullInt a = RandomValue(1 + (int)(rng() % words)), b = RandomValue(1 + (int)(rng() % (i % 4 == 0 ? 1 : words)));
+        check(a, b);
+        check(b, a);
+        FullInt c = RandomValue(1 + (int)(rng() % 3));
+        check(a * c, b * c);
+    }
+    FullInt f0(0), f1(1);
+    for (int i = 0; i < 3000; i++)
+    {
+        FullInt t = f0 + f1;
+        f0 = f1;
+        f1 = t;
+        if (i % 97 == 0) check(f1, f0);
+    }
+    bool threw = false;
+    try { (void)ModInverse(FullInt(2), FullInt(4)); } catch (const std::domain_error&) { threw = true; }
+    CHECK(threw, "ModInverse without an inverse");
+}
+
 void DecimalDigitsAgainstGmp()
 {
     using namespace fullnumerics;
@@ -1983,6 +2037,7 @@ int main()
     DecimalDigitsAgainstGmp();
     RoundingAgainstGmp();
     SqrtAgainstGmp();
+    ExtendedGcdAgainstGmp();
     SubCmpNKernel();
     CompareKernels();
     MultiplyThresholds();

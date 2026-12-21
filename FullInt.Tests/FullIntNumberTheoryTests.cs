@@ -264,5 +264,55 @@ namespace FullNumerics.Tests
             Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.IntegerSqrt((FullInt)(-1)));
             Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.IntegerSqrtRem((FullInt)(-1)));
         }
+
+        private static void CheckExtendedGcd(BigInteger a, BigInteger b)
+        {
+            var (g, x, y) = FullInt.ExtendedGcd((FullInt)a, (FullInt)b);
+            BigInteger bg = (BigInteger)g, bx = (BigInteger)x, by = (BigInteger)y;
+            Assert.AreEqual(BigInteger.GreatestCommonDivisor(a, b), bg, $"gcd({a}, {b})");
+            Assert.AreEqual(bg, a * bx + b * by, $"Bezout({a}, {b})");
+            if (b.IsZero) { Assert.AreEqual((BigInteger)a.Sign, bx); Assert.AreEqual(BigInteger.Zero, by); }
+            else
+            {
+                var m = BigInteger.Abs(b) / bg;
+                Assert.IsTrue(2 * bx > -m && 2 * bx <= m, $"canonical x {bx} for m {m}");
+            }
+            if (!bg.IsZero && !b.IsZero)
+            {
+                var mod = BigInteger.Abs(b);
+                bool has = bg.IsOne;
+                Assert.AreEqual(has || mod.IsOne, FullInt.TryModInverse((FullInt)a, (FullInt)b, out var inv), $"inverse exists {a} mod {b}");
+                if (has || mod.IsOne)
+                {
+                    var bi = (BigInteger)inv;
+                    Assert.IsTrue(bi.Sign >= 0 && bi < mod, "inverse range");
+                    Assert.AreEqual(BigInteger.One % mod, ((a * bi) % mod + mod) % mod, $"inverse of {a} mod {b}");
+                    Assert.AreEqual(bi, (BigInteger)FullInt.ModInverse((FullInt)a, (FullInt)b));
+                }
+                else Assert.ThrowsException<ArithmeticException>(() => FullInt.ModInverse((FullInt)a, (FullInt)b));
+            }
+        }
+
+        [TestMethod]
+        public void ExtendedGcd_ModInverse_ByDefinition()
+        {
+            for (int a = -30; a <= 30; a++)
+                for (int b = -30; b <= 30; b++) CheckExtendedGcd(a, b);
+            var rnd = new Random(1224);
+            for (int i = 0; i < 1200; i++)
+            {
+                int words = i < 1000 ? 12 : 200;
+                var a = RandomBig(rnd, words);
+                var b = RandomBig(rnd, i % 4 == 0 ? 1 : words);
+                CheckExtendedGcd(a, b);
+                CheckExtendedGcd(b, a);
+                var c = RandomBig(rnd, 3);
+                CheckExtendedGcd(a * c, b * c);   // a common factor
+            }
+            BigInteger f0 = 0, f1 = 1;   // Fibonacci neighbours: the longest Euclid
+            for (int i = 0; i < 3000; i++) { var t = f0 + f1; f0 = f1; f1 = t; if (i % 97 == 0) CheckExtendedGcd(f1, f0); }
+            Assert.ThrowsException<DivideByZeroException>(() => FullInt.ModInverse((FullInt)3, (FullInt)0));
+            Assert.ThrowsException<DivideByZeroException>(() => FullInt.TryModInverse((FullInt)3, (FullInt)0, out _));
+        }
     }
 }

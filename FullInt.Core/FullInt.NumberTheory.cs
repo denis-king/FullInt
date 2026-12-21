@@ -70,8 +70,12 @@ namespace FullNumerics
             return Abs(left) / Gcd.Of(left, right) * Abs(right);
         }
 
-        /// <summary>Gcd (at least 0) and X, Y with left·X + right·Y = Gcd (the minimal pair).</summary>
-        public static (FullInt Gcd, FullInt X, FullInt Y) ExtendedGcd(FullInt left, FullInt right) => throw NotYet(nameof(ExtendedGcd));
+        /// <summary>
+        /// Gcd (at least 0) and X, Y with left·X + right·Y = Gcd. The pair is canonical: for right ≠ 0,
+        /// X in (-m/2, m/2] with m = |right| / Gcd (so |X| &lt;= |right| / (2·Gcd)); for right = 0,
+        /// X = Sign(left), Y = 0.
+        /// </summary>
+        public static (FullInt Gcd, FullInt X, FullInt Y) ExtendedGcd(FullInt left, FullInt right) => ExtendedGcdImpl.Of(left, right);
 
         // ---- modular ----
 
@@ -93,14 +97,16 @@ namespace FullNumerics
         public static FullInt ModInverse(FullInt value, FullInt modulus)
         {
             if (modulus.IsZero) throw new DivideByZeroException();
-            throw NotYet(nameof(ModInverse));
+            return ExtendedGcdImpl.Inverse(value, modulus) ?? throw new ArithmeticException("value has no inverse modulo modulus.");
         }
 
         /// <summary>The inverse of <see cref="ModInverse"/>; false when there is none. DivideByZeroException for modulus 0.</summary>
         public static bool TryModInverse(FullInt value, FullInt modulus, out FullInt result)
         {
             if (modulus.IsZero) throw new DivideByZeroException();
-            throw NotYet(nameof(TryModInverse));
+            var inverse = ExtendedGcdImpl.Inverse(value, modulus);
+            result = inverse ?? new FullInt(0);
+            return inverse != null;
         }
 
         /// <summary>The Jacobi symbol (a/n): -1, 0 or 1; ArgumentException unless n is odd and positive.</summary>

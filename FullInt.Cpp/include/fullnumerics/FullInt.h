@@ -806,7 +806,8 @@ bool IsPerfectSquare(const FullInt& value);
 bool IsPerfectPower(const FullInt& value);
 FullInt GreatestCommonDivisor(const FullInt& left, const FullInt& right);   // >= 0; (0, 0) gives 0
 FullInt LeastCommonMultiple(const FullInt& left, const FullInt& right);     // >= 0; 0 when either is 0
-FullInt ExtendedGcd(const FullInt& left, const FullInt& right, FullInt& x, FullInt& y);   // left·x + right·y = gcd
+// left·x + right·y = gcd >= 0; canonical: right != 0: x in (-m/2, m/2], m = |right| / gcd; right = 0: x = sign(left), y = 0
+FullInt ExtendedGcd(const FullInt& left, const FullInt& right, FullInt& x, FullInt& y);
 // as C# / BigInteger: the sign of value; std::out_of_range for a negative exponent,
 // std::domain_error for modulus 0
 FullInt ModPow(const FullInt& value, const FullInt& exponent, const FullInt& modulus);
