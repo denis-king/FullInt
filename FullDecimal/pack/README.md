@@ -27,7 +27,9 @@ FullDecimal third = FullDecimal.Divide(1, 3, 50, RoundingMode.Down);   // 50 dig
 - `Round`, `Truncate`, `Floor`, `Ceiling`, `RoundToPrecision` (significant digits), `%` and `DivRem`
   (the integer quotient), conversions from and to every integer type, FullInt, `decimal`, `double`
   and `float` (correctly rounded; from `double` the shortest decimal that converts back).
-- The text form is invariant and stable: `Parse(x.ToString())` gives back the same value and scale.
+- Text as `decimal`'s: every standard and custom format, `NumberStyles`, cultures, for every value.
+  The stable form is `x.ToString(CultureInfo.InvariantCulture)`: `Parse` with the same culture gives
+  back the value and the scale. Reference: [docs/FULLDECIMAL_OPERATIONS.md](https://github.com/denis-king/FullInt/blob/master/docs/FULLDECIMAL_OPERATIONS.md).
 
 ## Coming from `decimal`
 

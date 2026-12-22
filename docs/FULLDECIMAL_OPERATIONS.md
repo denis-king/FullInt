@@ -1,0 +1,170 @@
+# FullDecimal operations
+
+The public surface of `FullNumerics.FullDecimal` (C#, assembly and package `FullDecimal`, on top of FullInt). A value is an integer mantissa (a `FullInt`) and a decimal scale: value = mantissa × 10^(−scale), so `1.50` is 150 with scale 2. The same members on every target framework (`netstandard2.0` and `net8.0`). The C++ `fullnumerics::FullDecimal` follows the same rules (see the notes at the end). Design and decisions: [FULLDECIMAL_DESIGN.md](FULLDECIMAL_DESIGN.md).
+
+## Coming from `decimal`
+
+What stays the same: `FullDecimal` is an immutable struct with value semantics; `default(FullDecimal)` is 0; equality, ordering and the hash go by value (`1.5 == 1.50`, the same hash); trailing zeros are kept (`1.50 + 1` is `2.50`); the scale of a quotient follows `decimal`'s rule (`10 / 4` is `2.5`, `1.00 / 1` is `1.00`); integers convert implicitly, `double` and `float` explicitly; the text follows `decimal`'s formats, `NumberStyles` and cultures. Where they differ:
+
+- **`+ − ×` are exact.** `decimal` rounds every result to 28–29 digits; `FullDecimal` never does, so repeated multiplication grows the mantissa (`x *= 1.05` n times: about 2n digits). Round in loops: `Round`, `RoundToPrecision`, or the rounded `Multiply(a, b, digits, mode)`.
+- **The default division gives 19 significant digits** (one word), not 28–29: `1 / 3` is `0.3333333333333333333`. It never rounds left of the point (more digits when the quotient has more integer digits). Pass `digits` for more: `FullDecimal.Divide(1, 3, 28)`.
+- **No −0, NaN or Infinity.** Division by zero throws. `decimal`'s negative zero converts to 0 with the same scale.
+- **No range limit.** No 7.9 × 10^28, no 28 decimals: the scale ranges over ±(2^30 − 64) (`FullDecimal.MaxScale`) and may be negative (`1E+3` is 1 with scale −3). Only the [resource rule](#resource-rule) bounds the length.
+- **A product's scale is the sum of the scales, zero included.** `decimal` caps it at 28 (rounding the product) and loses it on a zero product in places (`0.0000000000000000000000000000m * 0.0000000000000000000000000001m` is `0`).
+- **`Round(x, decimals)` gives exactly `decimals` digits after the point**, appending zeros: `Round(1.5, 2)` is `1.50` (`Math.Round(1.5m, 2)` is `1.5`). Negative `decimals` round left of the point (`decimal` throws for `decimals` outside 0..28).
+- **`%` is exact.** `decimal %` rounds when its intermediate overflows, and on .NET Framework is wrong in the last digits at times.
+- **Conversion to `decimal` rounds** half to even to the largest scale ≤ 28 that fits; `OverflowException` above `decimal.MaxValue`.
+- **Conversion from `double` gives the shortest decimal that converts back** (`(FullDecimal)(1.0 / 3)` is `0.3333333333333333`, 16 digits; `(decimal)` keeps 15). `FromDoubleExact` gives the exact binary value.
+- **Text follows .NET 8/10's `decimal` on every target framework.** .NET Framework's `decimal` differs in places, `FullDecimal` does not: it rejects `"R"`, reads a precision above 99 (`"G100"`) as a custom format, and does not take a space for a no-break group separator (fr-FR) when parsing.
+- **`Parse` accepts an exponent by default** (`NumberStyles.Number | NumberStyles.AllowExponent`; `decimal.Parse(string)` uses `NumberStyles.Number` and rejects `"1E+3"`). The scale is as written: `"1.50"` has scale 2, `"1E+3"` scale −3 (`decimal.Parse("1E+3", NumberStyles.Float)` is 1000 with scale 0).
+- **Text with more than 28–29 digits is exact** (`decimal.Parse` rounds it).
+- **Values outside `decimal`'s range print in scientific form:** a negative scale, or more than 28 zeros after the point (`"1E+3"`, `"1E-29"`). Every value `decimal` can hold prints as `decimal` prints it.
+- **`Equals(object)` is true only for a `FullDecimal`** (a boxed `decimal` is not equal); `x == 1.5m`, `x < 2` work through the implicit conversions.
+
+## Construction
+
+| Source | Example | Result |
+|---|---|---|
+| Any integer type (implicit) | `FullDecimal x = -5;` | `sbyte`, `byte`, `short`, `ushort`, `char`, `int`, `uint`, `long`, `ulong`; scale 0 |
+| `FullInt` (implicit) | `FullDecimal x = big;` | Scale 0, the value copied; `ArgumentNullException` for `null` |
+| `decimal` (implicit) | `FullDecimal x = 1.50m;` | The same value and scale (`1.50`); `-0.00m` gives `0.00` |
+| Mantissa and scale | `new FullDecimal(150, 2)`, `new FullDecimal(fullInt, -3)` | mantissa × 10^(−scale) (`long` or `FullInt`, copied); `OverflowException` when \|scale\| > `MaxScale` |
+| `double`, `float` (explicit) | `(FullDecimal)0.1` | The shortest decimal that converts back: `0.1`; `1e20` gives `1E+20` (scale −20); −0 gives 0. NaN and the infinities throw `OverflowException` |
+| `FullDecimal.FromDoubleExact(d)` | `FromDoubleExact(0.1)` | The exact value: `0.1000000000000000055511151231257827021181583404541015625` |
+| Text | `FullDecimal.Parse("19.99")`, `TryParse(s, out x)` | See [Text](#text) |
+| Constants | `FullDecimal.Zero`, `One`, `MinusOne` | Scale 0 |
+| `FullDecimal.MaxScale` | | 2^30 − 64, the largest scale and the negated smallest |
+
+## Properties
+
+| Member | Semantics |
+|---|---|
+| `Scale` | value = `Mantissa` × 10^(−`Scale`); negative for `1E+3` |
+| `Mantissa` | The integer mantissa with the sign, a new `FullInt` (writing to it does not change the value) |
+| `Sign`, `IsZero`, `IsNegative` | −1 / 0 / 1; zero of any scale; below zero |
+| `Precision` | The digits of the mantissa, trailing zeros included, 1 for zero (`long`): `1.50` has 3 |
+| `StripTrailingZeros()` | The same value without the mantissa's trailing zeros: `1.50` → `1.5`, `100` → `1E+2` (the scale goes below zero), zero → `0` with scale 0 |
+
+## Arithmetic
+
+| Operator / method | Semantics |
+|---|---|
+| `a + b`, `a - b`, `FullDecimal.Add(a, b)`, `Subtract(a, b)` | Exact; the scale of the result is the larger of the two (`1.5 + 0.25` is `1.75`, `1.50 + 1` is `2.50`) |
+| `a * b`, `FullDecimal.Multiply(a, b)` | Exact; the scale is the sum (`1.5 * 1.5` is `2.25`, `2.00 * 3.0` is `6.000`) |
+| `-a`, `+a`, `Negate(a)`, `Abs(a)` | The scale kept; zero is never negative |
+| `Add(a, b, digits, mode)`, `Subtract(a, b, digits, mode)`, `Multiply(a, b, digits, mode)` | The exact result rounded by the mode to at most `digits` significant digits, as `RoundToPrecision` of it (`Multiply(1.05, 1.05, 3)` is `1.10`). `mode` defaults to `HalfEven`. An addend far below the other's last kept digit costs nothing: `1E+600000000 + 1E-600000000` to 10 digits does not build the exact sum |
+| `Max(a, b)`, `Min(a, b)` | By value; `a` when equal (its scale) |
+
+## Division
+
+| Operator / method | Semantics |
+|---|---|
+| `a / b`, `FullDecimal.Divide(a, b)` | The default precision: max(19, the integer digits of the quotient) significant digits (`FullDecimal.DefaultDigits` = 19), half to even. **Never rounds left of the point**, decided by the value only: `x / 1 == x` and `x / 1.0 == x` for integers of any length |
+| `Divide(a, b, digits)`, `Divide(a, b, digits, mode)` (`RoundingMode` or `MidpointRounding`) | Exactly `digits` significant digits by the mode, also left of the point: `Divide(1000, 3, 2)` is `3.3E+2` |
+| `FullDecimal.DivRem(a, b)` | A `(Quotient, Remainder)` tuple: the quotient truncated toward zero with scale 0, the remainder a − b·q: `DivRem(7.5, 2)` is `(3, 1.5)` |
+| `a % b`, `FullDecimal.Remainder(a, b)` | The remainder of `DivRem`: the sign of the dividend, the larger of the two scales (`-7.5 % 2` is `-1.5`, `7.50 % 2` is `1.50`). Exact, independent of any precision |
+
+A zero divisor throws `DivideByZeroException`. **The scale of a quotient:** the ideal scale is scale(a) − scale(b). A quotient that fits the working precision is exact, at the scale closest to the ideal one that the precision allows: `10 / 4` is `2.5` (ideal 0, raised to 1), `1.00 / 1` is `1.00`, `1 / 8` is `0.125`, `6.0 / 2` is `3.0`. An inexact quotient has the working precision's digits: `2 / 3` is `0.6666666666666666667`. An exact quotient on the explicit path keeps the scale closest to the ideal one that fits `digits` (`Divide(1000, 5, 2)` is `2.0E+2`).
+
+## Rounding
+
+| Method | Semantics |
+|---|---|
+| `Round(x)`, `Round(x, mode)` | To an integer (scale 0), half to even by default: `Round(2.5)` is `2`, `Round(2.5, MidpointRounding.AwayFromZero)` is `3` |
+| `Round(x, decimals)`, `Round(x, decimals, mode)` | To `decimals` digits after the point; the scale of the result is `decimals`: fewer digits are rounded (`Round(2.345, 2)` is `2.34`), more are zeros appended (`Round(1.5, 2)` is `1.50`). Negative `decimals` round left of the point (`Round(1234, -2)` is `1.2E+3`). `OverflowException` when \|decimals\| > `MaxScale` |
+| `Truncate(x)`, `Floor(x)`, `Ceiling(x)` | Toward zero, toward −∞, toward +∞; scale 0, as `decimal` (`Truncate(2.50)` is `2`, `Floor(-2.5)` is `-3`) |
+| `RoundToPrecision(x, digits)`, `RoundToPrecision(x, digits, mode)` | To at most `digits` significant digits: a value with no more digits is returned unchanged (`1.50` to 5 digits stays `1.50`); otherwise the mantissa has exactly `digits` digits and the scale is lowered, also below zero (`123456` to 2 digits is `1.2E+5`) |
+
+Every `mode` parameter takes a `RoundingMode` or a `MidpointRounding` (`ToEven` → `HalfEven`, `AwayFromZero` → `HalfUp`, `ToZero` → `Down`, `ToNegativeInfinity` → `Floor`, `ToPositiveInfinity` → `Ceiling`; the directed values work from a `netstandard2.0` build running on .NET Core too).
+
+`RoundingMode` lives in the FullInt assembly (namespace `FullNumerics`), shared with FullInt's rounded division:
+
+| Value | Rounds |
+|---|---|
+| `HalfEven` (= 0, the default) | To the nearest, a tie to the even neighbour (banker's rounding) |
+| `HalfUp` | To the nearest, a tie away from zero |
+| `HalfDown` | To the nearest, a tie toward zero |
+| `Down` | Toward zero |
+| `Up` | Away from zero (Java's meaning; **not** toward +∞) |
+| `Floor` | Toward −∞ |
+| `Ceiling` | Toward +∞ |
+
+## Comparison and hashing
+
+| Member | Semantics |
+|---|---|
+| `==`, `!=`, `<`, `<=`, `>`, `>=`, `Compare(a, b)`, `CompareTo` | By value: `1.5 == 1.50`, zeros of any scale are equal. With integers, `FullInt` and `decimal` through the implicit conversions. `IComparable<FullDecimal>`, `IComparable` (`null` is below every value; another type throws `ArgumentException`), `IEquatable<FullDecimal>` |
+| `Equals(object)` | True only for a `FullDecimal` of the same value |
+| `GetHashCode()` | Equal values, equal hashes (`1.5` and `1.50`), whatever the scale and the length; not stable across versions |
+
+Comparison never aligns across a far scale difference: by the sign, then the position of the leading digit, only then digit by digit (`1E-1000000000 < 1E+1000000000` costs nothing).
+
+## Conversions
+
+| Call | Semantics |
+|---|---|
+| `(long)x`, `(ulong)x`, `(int)x`, `(uint)x`, `(short)x`, `(ushort)x`, `(sbyte)x`, `(byte)x`, `(char)x` | The integer part (truncated toward zero); `OverflowException` when out of range |
+| `(FullInt)x` | The integer part, truncated toward zero, a new `FullInt` |
+| `(decimal)x` | Exact when `decimal` holds the value (scale 0..28, the mantissa below 2^96); otherwise rounded half to even to the largest scale ≤ 28 that fits (a value too small becomes 0). A negative scale gives scale 0 (`1E+3` → `1000m`). `OverflowException` above `decimal.MaxValue` |
+| `(double)x`, `(float)x` | Correctly rounded (to the nearest, ties to even, one rounding, subnormals included); beyond the range ±infinity, below it ±0 |
+| `(FullDecimal)d`, `(FullDecimal)f`, `FromDoubleExact(d)` | See [Construction](#construction) |
+
+## Text
+
+`FullDecimal` is `IFormattable` (and `ISpanFormattable` on .NET 8), so the formats work in `string.Format` and interpolation (`$"{x:N2}"`). `ToString()` is `"G"` with the current culture, as `decimal`; `ToString(IFormatProvider)`, `ToString(string)`, `ToString(string, IFormatProvider)`, `TryFormat(Span<char>, out int, ReadOnlySpan<char> format, IFormatProvider)`.
+
+**The stable text form**, promised across versions, is `ToString(CultureInfo.InvariantCulture)`: plain for scale ≥ 0 while the leading digit is at most 28 places after the point (`"1.50"`, `"0.0001"`, `"12"`, `"-0.003"`), scientific otherwise (`"1E+3"`, `"1.20E+4"`, `"1E-29"`, `"0E-40"`). `Parse(s, CultureInfo.InvariantCulture)` gives back the value and the scale. Every `decimal` value prints as `decimal` prints it.
+
+| Format | Output (`decimal`'s rules, .NET 8/10) |
+|---|---|
+| `null`, `""`, `"G"`, `"R"` | Every digit, trailing zeros kept (`1.50` → `"1.50"`); the stable form's shape |
+| `"Gn"` | n significant digits, trailing zeros removed; scientific when the exponent is ≥ n or < −4, the exponent at least two digits (`12345.678` with `"G3"` → `"1.23E+04"`, `0.00001234` with `"G2"` → `"1.2E-05"`) |
+| `"G0"` | Every significant digit, trailing zeros removed (`1.50` → `"1.5"`); scientific when the exponent is < −4 or ≥ max(29, the mantissa's digits), so every `decimal` value prints as with `decimal` (`1E+40` → `"1E+40"`) |
+| `"F"`, `"N"`, `"C"`, `"P"` | n decimals (`"F2"`, `"N0"`), by default the culture's `NumberFormatInfo`; the culture's separators, groups and patterns |
+| `"E"` / `"e"` | Scientific, 6 decimals by default, the exponent at least three digits (`1.50` → `"1.500000E+000"`) |
+| `"D"`, `"X"`, `"B"` | `FormatException`, as `decimal` |
+| Anything else | A custom format (`"#,##0.00"`, `"0.###E+0"`, sections with `;`, `%`, `‰`, quotes, `\`, scaling by `,`): `decimal`'s rules for every value, inside or outside `decimal`'s range |
+
+Rounding in formats is half away from zero, as `decimal`'s formatting (`0.25` with `"F1"` → `"0.3"`), not the `HalfEven` of the arithmetic. A value that rounds to zero prints without a sign (`-0.001` with `"F2"` → `"0.00"`).
+
+**Parsing:** `Parse` and `TryParse` have `decimal`'s overloads: a `string` or a `ReadOnlySpan<char>`, with a `NumberStyles` and an `IFormatProvider`. Without them `NumberStyles.Number | NumberStyles.AllowExponent` and the current culture. `Parse` throws `FormatException` for invalid text, `OverflowException` when the scale is outside ±`MaxScale`, `ArgumentNullException` for a `null` string; `TryParse` returns false and 0. The scale is as written: `"1.50"` has scale 2, `"1E+3"` scale −3, `"150e-2"` is `1.50`; `"1,234.50"` is 123450 with scale 2 (invariant culture). `AllowHexSpecifier` and `AllowBinarySpecifier` throw `ArgumentException`.
+
+## Resource rule
+
+The length of a result is estimated from the exponents and the operands' lengths **before any memory is taken**; when the estimate is above a constant limit, the operation throws `OverflowException`. The limit is a constant, not a setting, and does not depend on memory or time, so C# and C++ throw at the same places. It is currently 10^9 digits (about 415 MB of mantissa), provisional: the value is fixed before 1.0.
+
+| Example | Result |
+|---|---|
+| `1E+600000000 + 1E-600000000` | `OverflowException` (the exact sum has 1.2 × 10^9 digits) |
+| `Add(1E+600000000, 1E-600000000, 10)`, `1E+600000000 > 1E-600000000` | Fine: the rounded sum and the comparison need no alignment |
+| `(FullInt)FullDecimal.Parse("1E+1000000000")` | `OverflowException` |
+| `FullDecimal.Divide(1, 3, 2_000_000_000)` | `OverflowException` |
+| `Round(1E-1000000000, 0)`, `Ceiling` of it | Fine: no power of 10 is built when every digit is dropped |
+
+The rule guards the alignment of `+ −`, `×`, `Round` to more decimals, the integer part of a negative scale, `%` / `DivRem`, both divisions, and the plain digits of the formats `"F"`, `"N"`, `"C"`, `"P"` and custom formats (`1E+1073741760` with `"F0"` throws instead of building a billion digits). Comparison, the hash, `ToString()`, `Parse` and the binary conversions are bounded by the operands already.
+
+## Errors
+
+| Exception | When |
+|---|---|
+| `DivideByZeroException` | `/`, `Divide`, `%`, `Remainder`, `DivRem` by zero |
+| `OverflowException` | A scale outside ±`MaxScale` (a product's scale, `new FullDecimal(m, scale)`, `Round` with such `decimals`, `Parse`); the resource rule; a conversion out of range (the integer types, `decimal`); NaN or an infinity converted from `double` / `float` |
+| `ArgumentOutOfRangeException` | `digits` < 1; an undefined `RoundingMode` or `MidpointRounding` |
+| `ArgumentNullException` | A `null` `FullInt` or string |
+| `ArgumentException` | `CompareTo(object)` with another type; `AllowHexSpecifier` / `AllowBinarySpecifier` or an undefined `NumberStyles` |
+| `FormatException` | Invalid text; the formats `"D"`, `"X"`, `"B"` or an invalid format string |
+
+## C++ (`fullnumerics::FullDecimal`)
+
+`<fullnumerics/FullDecimal.h>`, target `FullDecimal::FullDecimal`. The same values, results and rules with C++ conventions: a value type `{ FullInt mantissa; int32_t scale; }` (copies are deep, moves cheap), no expression templates.
+
+- **Members:** `FullDecimal()` (0), from every integer type and `FullInt` (implicit, scale 0), `FullDecimal(FullInt mantissa, int32_t scale)`; `Mantissa()` (a `const FullInt&`), `Scale()`, `Sign()`, `IsZero()`, `IsNegative()`, `Precision()`, `StripTrailingZeros()`; `FullDecimal::Compare(a, b)`; `MaxScale`, `DefaultDigits` (19), `ResourceDigits` (the resource limit, public here).
+- **Conversions:** `explicit operator double` / `float` (correctly rounded); `FromDouble`, `FromFloat` (the shortest form), `FromDoubleExact`; `explicit operator FullInt` and the integer types (truncated toward zero), `TruncatedInteger()`. No `decimal`.
+- **Free functions:** `+ - *` (exact), `/` and `Divide(a, b)`, `Divide(a, b, digits, mode)`, the rounded `Add` / `Subtract` / `Multiply(a, b, digits, mode)`, `Round(value, decimals = 0, mode)`, `Round(value, mode)`, `Truncate`, `Floor`, `Ceiling`, `RoundToPrecision`, `DivRem(a, b, remainder)` (returns the quotient, writes the remainder, as FullInt), `Remainder`, `%`, `Abs`, `Max`, `Min`, `==` and `<=>` by value, `std::hash`. `mode` is `RoundingMode` from `<fullnumerics/RoundingMode.h>` (no `MidpointRounding`).
+- **In place for hot loops:** `Add(result, a, b)`, `Subtract`, `Multiply`; `+=`, `-=`, `*=`, `/=`. `result` may be an operand.
+- **Text:** the invariant form only: `ToString()`, `operator<<`, `Parse(std::string_view)`, `TryParse(text, result)` (white space, a sign, digits with a point, an exponent). No cultures, format strings or `NumberStyles`.
+- **Exceptions:** `std::domain_error` for a zero divisor, `std::overflow_error` for the scale, the resource rule, NaN / infinity and integer conversions out of range, `std::out_of_range` for `digits` < 1 and an undefined mode, `std::invalid_argument` for invalid text.
+
+## Planned
+
+Elementary functions as static members (`Sqrt`, `Exp`, `Log`, `Pow`, trigonometry, `Pi`, `E`), integer `Pow`, generic math (`INumber<FullDecimal>`), JSON. See the plan in [FULLDECIMAL_DESIGN.md](FULLDECIMAL_DESIGN.md#11-plan).

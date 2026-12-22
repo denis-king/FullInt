@@ -1,8 +1,9 @@
 # FullDecimal: design
 
-Status: **stages 1a, 1b, 2, 4, 5, 6 and 7 done (§18-§23), stage 3 on FullInt's master (release
+Status: **stages 1a, 1b, 2, 4, 5, 6, 7 and 8 done (§18-§24), stage 3 on FullInt's master (release
 pending); next: 7.1 (0.1-preview), which waits for FullInt 1.0.0-preview.3 on nuget.org.** The
-arithmetic of 0.1-preview and its release tooling exist in C# and C++.
+arithmetic, the text (formats, NumberStyles, cultures), the reference
+([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)) and the release tooling exist.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
 work.
 
@@ -25,6 +26,8 @@ History:
   ([§22](#22-stage-7-results-2026-12-22)).
 - 2026-12-22: stage 5, the release tooling of the second package; Q6 (binary part) closed
   ([§23](#23-stage-5-results-2026-12-22)).
+- 2026-12-22: stage 8, `decimal`'s formats, number styles and cultures; the operations reference
+  with "Coming from decimal" ([§24](#24-stage-8-results-2026-12-22)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
@@ -146,7 +149,8 @@ class FullDecimal { FullInt mantissa_; int32_t scale_; };   // sign inside FullI
 
 No compact / big split: C++ `FullInt` already keeps 8 words inline (small-buffer optimization). The
 mirror is **semantic, not layout**: same values, same results, same rules (plain value semantics, no
-expression templates, in-place `Add(r, a, b)` / `Divide(r, a, b, digits, mode)` for hot loops).
+expression templates, in-place `Add(r, a, b)` / `Subtract` / `Multiply` and the compound operators
+for hot loops; an in-place rounded `Divide` is not there yet).
 `Words()` is public in C++, so "FullDecimal uses only FullInt's public API" is a weaker check there.
 
 ### 2.5 Result scales
@@ -462,8 +466,8 @@ rounded functions) and MPC (complex) are separate libraries on top of GMP. None 
 | O6 | The compact form: `ulong` magnitude + sign | §2.2 |
 | O7 | The prototype starts now, in parallel with FullInt | §11 |
 | O8 | One-word ops and in-place division in FullInt's public API (done: bc90afa) | §5.4 |
-| O9 | `RoundingMode` in the FullInt assembly: `HalfEven = 0`, `HalfUp`, `HalfDown`, `Down`, `Up` (away from zero), `Floor`, `Ceiling`; FullInt's own consumers `Divide(a, b, mode)` / `DivRemPow10(…, mode)`; a separate C++ header | §3.3 |
-| O10 | **Q9 closed:** `MultiplyByPow10`, `DivRemPow10` (both forms), `Divide(a, b, mode)`, `RoundingMode`, `GetDecimalDigitCount` are stable FullInt 1.0 API (preview.3), no `[Experimental]`; the cache stays inside | §5.4 |
+| O9 | `RoundingMode` in the FullInt assembly: `HalfEven = 0`, `HalfUp`, `HalfDown`, `Down`, `Up` (away from zero), `Floor`, `Ceiling`; FullInt's own consumers `Divide(a, b, mode)` / `DivRemPow10(…, mode)` (shipped as `DivideByPow10(a, k, mode)`); a separate C++ header | §3.3 |
+| O10 | **Q9 closed:** `MultiplyByPow10`, `DivRemPow10` (both forms; shipped as `DivRemByPow10` truncating and `DivideByPow10` rounding), `Divide(a, b, mode)`, `RoundingMode`, `GetDecimalDigitCount` are stable FullInt 1.0 API (preview.3), no `[Experimental]`; the cache stays inside | §5.4 |
 | O11 | Ordinary dependency FullDecimal → FullInt `>= 1.0`; no minor pin, no lockstep; 0.1-preview may depend on 1.0.0-preview.3; stable FullDecimal after stable FullInt 1.0; C++ checks `FULLINT_VERSION` | §5.4 |
 | O12 | **D1, D3, D6, D7 confirmed** (wording below) | §1, §3 |
 | O13 | **A1 on the default path only**; explicit `digits` strict; the "ideal exponent" variant of C1 withdrawn | §3.2 |
@@ -482,10 +486,10 @@ rounded functions) and MPC (complex) are separate libraries on top of GMP. None 
 | A5 | Result scales: §2.5; scale overflow throws `OverflowException` | §2.5 |
 | A6 | Default rounding `HalfEven`, fixed | §3.3 |
 | A7 | `digits` = significant, `decimals` = after the point, in every signature | §3.1 |
-| A8 | Negative scale prints in scientific form, and so does an adjusted exponent below −28 (§20); `Parse(ToString(x))` keeps the scale | §6.2 |
+| A8 | Negative scale prints in scientific form, and so does an adjusted exponent below −28 (§20); `Parse(ToString(x))` keeps the scale (in the same culture: `ToString()` is `decimal`'s current-culture "G", §24) | §6.2 |
 | A9 | Comparisons through implicit conversions; `Equals(object)` only for FullDecimal | §3.5 |
 | A10 | From `decimal`: the scale kept; negative zero becomes zero with the same scale | §4 |
-| A11 | Stable text format promised; stable hash not | §6.2 |
+| A11 | Stable text format promised (the invariant culture's `ToString`, §24); stable hash not | §6.2 |
 | A12 | Ziv ends for rational arguments; Pow / Log(base) exact cases via `IsPerfectPower` / `IntegerRoot` | §1, §4 |
 | A13 | Generic math: first `INumber` + `ISignedNumber`; `IFloatingPoint` with constants at stage 10 | §4 |
 | A14 | netstandard2.0 helpers: `FullHelper.cs` linked; compact division on net48 measured in 1a | §5.2 |
@@ -555,7 +559,7 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | **6** ✅ done (§21) | Skeleton rest: Round / Truncate / Floor / Ceiling with `RoundingMode`, round-to-significant-digits, `%`, DivRem, conversions with `decimal` and `double` (D11, D12), mixed operators | 4 | references pass, all modes | 5 |
 | **7** ✅ done (§22) | Division and rounded arithmetic: the default path (A1), the explicit path (strict `digits`), D3, the ideal exponent; `Add` / `Subtract` / `Multiply(a, b, digits, mode)`; the resource rule's mechanism with a provisional limit | 6, FullInt preview.3 | references pass for both paths at precisions 1..10^4 in all modes; `x / 1 == x`, `x / 1.0 == x` properties | — |
 | **7.1** | **0.1-preview** on FullInt 1.0.0-preview.3: NuGet + C++ archive + port in our registry; "Coming from decimal" page, OPERATIONS-style reference, CHANGELOG | 5, 7 | published | 8 |
-| **8** | Formats: `decimal`'s format strings and NumberStyles, cultures | 6 | every format in every culture against `decimal` within its range (the FullInt text-test approach) | 7.1 |
+| **8** ✅ done (§24) | Formats: `decimal`'s format strings and NumberStyles, cultures | 6 | every format in every culture against `decimal` within its range (the FullInt text-test approach) | 7.1 |
 | **9** | Functions, each sub-stage done when it matches the gmpy2 / libmpdec vectors in all modes: **9a** roots (Q8 decided first); **9b** Exp, Log family, Pow; **9c** trig, inverse, hyperbolic; **9d** constants. The resource limit's final value (Q7) | 7; `IntegerRoot`, `IsPerfectPower` | per sub-stage | 10 |
 | **10** | Generic math (net8): `INumber` + `ISignedNumber`; `IFloatingPoint` with constants decided (Q13); JSON (Q6) | 7 | the FullInt generic-math test approach passes | 9 |
 | **11** | Benchmarks and speed: .NET vs `decimal` and NuGet BigDecimal packages; C++ vs libmpdec and MPFR; speed work in FullInt first | 1b harness, 9 | published tables in docs/benchmarks | — |
@@ -765,7 +769,9 @@ division): no failures. Found on the way:
   itself: after a carry a digit is dropped only while the scale stays ≥ 0. A case for the golden
   vectors (stage 2): `9999999999999999999.5 / 1 = 10000000000000000000`;
 - `decimal` drops the scale of a zero product (`0.0000000000m * x == 0m` with scale 0): a
-  difference for the "Coming from decimal" page.
+  difference for the "Coming from decimal" page. *Corrected in §24:* `decimal` caps a product's
+  scale at 28 (`0.0000000000m * 1e-19m` is zero with scale 28) and gives a plain `0` only when the
+  scales add up far beyond (two scales of 28); the same on .NET 8 and .NET Framework.
 
 **Small values, compact form against `decimal`** (ns per operation, money-like operands; in-run
 comparison on a busy machine, so ±20%; no allocations anywhere):
@@ -1084,6 +1090,57 @@ only run for real.
 2. **A Trusted Publishing policy on nuget.org** for this repository, the workflow
    `fulldecimal-release.yml` and the environment `nuget` (the existing policy names publish.yml),
    and the id `FullDecimal` checked free on nuget.org again.
-3. The "Coming from decimal" page and an OPERATIONS-style reference in docs (the README has the
-   short form).
+3. ~~The "Coming from decimal" page and an OPERATIONS-style reference in docs~~: done with stage 8
+   ([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)).
+
+## 24. Stage 8 results (2026-12-22)
+
+**What exists:** `decimal`'s text in C# (`FullDecimal.Text.cs`, `FullDecimal.Format.cs`), by the
+rules of .NET 8 and 10 on every target framework, for every value (also outside `decimal`'s
+range). C++ keeps the invariant form only (C++ FullInt has no cultures or format strings either).
+- **`ToString()` is "G" with the current culture**, as `decimal` (and FullInt) - principle 5. The
+  stable form of A8 / A11 is `ToString(CultureInfo.InvariantCulture)`; the bounded shape (plain
+  down to 28 zeros after the point, scientific otherwise) is unchanged, now with the culture's
+  signs and decimal separator. `IFormattable`, `ISpanFormattable` on .NET 8, `TryFormat`.
+- **Standard formats:** "G" / "R" / null (every digit, trailing zeros kept), "Gn" (n significant
+  digits, trailing zeros removed, scientific for an exponent ≥ n or < −4), "G0" (every significant
+  digit: the precision is max(29, the mantissa's digits) - decimal's 29 for every decimal value,
+  no lost digit beyond), "F", "N", "C", "P", "E"; rounding half away from zero on the digits and a
+  value rounded to zero without a sign, as `decimal`'s formatting; "D", "X", "B" and other letters
+  throw `FormatException`; a precision up to 999,999,999.
+- **Custom formats:** an own engine, the rules of .NET's custom numeric formats (sections with the
+  zero section chosen after rounding, '0' / '#', '.', ',' as groups or scaling, '%', '‰',
+  E0 / E+0 / E-0, quotes, '\'), on the digit buffer of the value: no conversion to `decimal`, so
+  every value formats.
+- **Parse / TryParse:** `decimal`'s overloads (string or span, NumberStyles, IFormatProvider) and
+  number styles, the state machine of FullInt's parser (signs, parentheses, currency symbol,
+  group and decimal separators, a space for a no-break separator, minus-like characters for '-',
+  trailing '\0'), keeping every digit: the scale is as written. The default style is
+  NumberStyles.Number plus AllowExponent (decimal's default plus the exponent, so that every
+  `ToString()` parses back). AllowHexSpecifier / AllowBinarySpecifier throw ArgumentException.
+- **The resource rule** also guards the plain digits of "F", "N", "C", "P" and custom formats
+  (`1E+1073741760` with "F0" throws instead of a billion digits).
+- **The reference** `docs/FULLDECIMAL_OPERATIONS.md` with "Coming from decimal" first (the plan's
+  7.1 docs item), in FullInt's OPERATIONS.md style.
+
+**Checked (0 differences):** every standard format in every culture of .NET against `decimal`
+(2.1 million texts: 54 formats, 45 values per culture, also the exceptions); the fixed custom
+formats in every culture and 1,500 random custom formats in 13 cultures (1.1 million); parsing in
+every culture with 11 styles on formatted texts and random junk (2.9 million: success, failure, and
+value and scale where `decimal` holds the value exactly); the round trip of "G" / "R" / null for
+random values up to 120 digits and scales up to ±`MaxScale` in every culture; and outside
+`decimal`'s range, every rounding format against the rounding operations with `HalfUp` ("F" =
+`Round`, "E" / "Gn" / "0.###E+0" = `RoundToPrecision`, "#,##0.00" = "N2"). On .NET 8 and on .NET
+Framework 4.8; there three .NET Framework differences are skipped, where we follow .NET 8: its
+`decimal` rejects "R", reads a precision above 99 as a custom format, and does not read a space
+for a no-break group separator. A probe of `decimal` gave the same text on .NET 8 and .NET 10.
+
+**Speed** (net8.0, `1234567.89`, a quick run on a lightly loaded machine): `ToString()` 61 ns
+(`decimal` 68), `Parse` 77 ns (114), "N2" 185 ns (76), "#,##0.00" 311 ns (215). Later: "N" reads
+`NumberFormatInfo.NumberGroupSizes`, which copies an array on every call (`decimal` reads the
+field); a per-culture cache of the format data would close most of the gap.
+
+**Found on the way:**
+- The zero-product note of §18 was wrong (corrected there).
+- Old tests assumed an invariant `ToString()`; they now pass the invariant culture explicitly.
 

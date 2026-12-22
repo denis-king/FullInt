@@ -79,8 +79,8 @@ public class VectorTests
     private static void CheckToken(string token, string line, Report report)
     {
         var a = Num(token);
-        report.Expect("Parse(token)", Show(FullDecimal.Parse(token)), token, line);
-        report.Expect("Parse(ToString)", Show(FullDecimal.Parse(a.ToString())), token, line);
+        report.Expect("Parse(token)", Show(FullDecimal.Parse(token, CultureInfo.InvariantCulture)), token, line);
+        report.Expect("Parse(ToString)", Show(FullDecimal.Parse(a.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)), token, line);
     }
 
     private static void Binary(string op, Func<FullDecimal, FullDecimal, FullDecimal> f) =>
@@ -98,7 +98,7 @@ public class VectorTests
         int c = FullDecimal.Compare(a, b);
         r.Expect("cmp", c.ToString(CultureInfo.InvariantCulture), p[3], line);
         r.Expect("-cmp", (-FullDecimal.Compare(b, a)).ToString(CultureInfo.InvariantCulture), p[3], line);
-        r.Expect("Equals", (a == b).ToString(), (p[3] == "0").ToString(), line);
+        r.Expect("Equals", (a == b).ToString(CultureInfo.InvariantCulture), (p[3] == "0").ToString(CultureInfo.InvariantCulture), line);
         if (c == 0) r.Expect("hash", b.GetHashCode().ToString(CultureInfo.InvariantCulture), a.GetHashCode().ToString(CultureInfo.InvariantCulture), line);
     });
 

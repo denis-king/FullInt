@@ -19,8 +19,11 @@ The first preview: the arithmetic of the type, C# and C++.
 - Conversions: implicit from the integer types, FullInt and `decimal`; explicit to them; to
   `double` / `float` correctly rounded; from them the shortest round-trip decimal, and
   `FromDoubleExact`.
-- The invariant text form: plain down to 28 zeros after the point, scientific otherwise;
-  `Parse(ToString(x))` keeps value and scale.
+- Text as `decimal`'s (the rules of .NET 8 and 10 on every target framework): `ToString()` with the
+  current culture, the standard formats ("G", "R", "F", "N", "C", "P", "E") and custom formats for
+  every value, `Parse` / `TryParse` with `NumberStyles` and cultures (the default style also takes an
+  exponent). The stable form is the invariant culture's: plain down to 28 zeros after the point,
+  scientific otherwise; `Parse` gives back value and scale. C++: the invariant form.
 - A resource limit: a result estimated above 10^9 digits throws before any memory is taken.
 - Checked against golden vectors computed with Python's `decimal` (libmpdec) and an independent
   integer reference, against `System.Decimal`, and against the correctly rounded parsers of .NET and

@@ -43,9 +43,9 @@ public class DecimalDifferentialTests
             FullDecimal x = d;
             string text = d.ToString(CultureInfo.InvariantCulture);
             Assert.AreEqual(ScaleOf(d), x.Scale, text);
-            Assert.AreEqual(text.TrimStart('-'), x.ToString().TrimStart('-'), "digits");
-            if (d != 0) Assert.AreEqual(text, x.ToString(), "text");
-            Assert.AreEqual(Show(x), Show(FullDecimal.Parse(text)), "Parse");
+            Assert.AreEqual(text.TrimStart('-'), x.ToString(CultureInfo.InvariantCulture).TrimStart('-'), "digits");
+            if (d != 0) Assert.AreEqual(text, x.ToString(CultureInfo.InvariantCulture), "text");
+            Assert.AreEqual(Show(x), Show(FullDecimal.Parse(text, CultureInfo.InvariantCulture)), "Parse");
             CheckCanonical(x);
         }
     }

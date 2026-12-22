@@ -11,7 +11,7 @@ namespace FullNumerics.DecimalTests;
 public class DivisionTests
 {
     private static string Show(FullDecimal x) => VectorTests.Show(x);
-    private static FullDecimal P(string s) => FullDecimal.Parse(s);
+    private static FullDecimal P(string s) => FullDecimal.Parse(s, CultureInfo.InvariantCulture);
 
     private static FullDecimal RandomValue(Random rnd, int maxDigits, int minScale, int maxScale)
     {
@@ -80,10 +80,10 @@ public class DivisionTests
             Assert.AreEqual(Show(FullDecimal.RoundToPrecision(a * b, digits, mode)), Show(FullDecimal.Multiply(a, b, digits, mode)), $"Multiply {a} {b}");
         }
         // far apart: no exact sum built
-        Assert.AreEqual("1.000000000E+1000000", FullDecimal.Add(P("1E+1000000"), P("1E-1000000"), 10).ToString());
-        Assert.AreEqual("1.000000001E+1000000", FullDecimal.Add(P("1E+1000000"), P("1E-1000000"), 10, RoundingMode.Up).ToString());
-        Assert.AreEqual("9.999999999E+999999", FullDecimal.Subtract(P("1E+1000000"), P("1E-1000000"), 10, RoundingMode.Down).ToString());
-        Assert.AreEqual("1E+1073741760", FullDecimal.Add(P("1E+1073741760"), P("1E-1073741760"), 1).ToString());
+        Assert.AreEqual("1.000000000E+1000000", FullDecimal.Add(P("1E+1000000"), P("1E-1000000"), 10).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("1.000000001E+1000000", FullDecimal.Add(P("1E+1000000"), P("1E-1000000"), 10, RoundingMode.Up).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("9.999999999E+999999", FullDecimal.Subtract(P("1E+1000000"), P("1E-1000000"), 10, RoundingMode.Down).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("1E+1073741760", FullDecimal.Add(P("1E+1073741760"), P("1E-1073741760"), 1).ToString(CultureInfo.InvariantCulture));
     }
 
     [TestMethod]
@@ -96,7 +96,7 @@ public class DivisionTests
         Assert.ThrowsException<OverflowException>(() => P("1E+1073741760") % 3);
         Assert.ThrowsException<OverflowException>(() => FullDecimal.Divide(1, 3, 1_000_000_001));
         // within the limit, and bounded alternatives stay cheap
-        Assert.AreEqual("3.3E+1073741759", FullDecimal.Divide(P("1E+1073741760"), 3, 2).ToString());
+        Assert.AreEqual("3.3E+1073741759", FullDecimal.Divide(P("1E+1073741760"), 3, 2).ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual(0, P("1E+1073741760").CompareTo(P("10E+1073741759")));
         Assert.AreEqual(double.PositiveInfinity, (double)P("1E+1073741760"));
     }
@@ -104,21 +104,21 @@ public class DivisionTests
     [TestMethod]
     public void Cases()
     {
-        Assert.AreEqual("0.3333333333333333333", (P("1") / 3).ToString());
-        Assert.AreEqual("2.5", (P("10") / 4).ToString());
-        Assert.AreEqual("0.5", (P("1.0") / 2).ToString());
-        Assert.AreEqual("1.00", (P("1.00") / 1).ToString());
-        Assert.AreEqual("3.0", (P("6.0") / 2).ToString());
-        Assert.AreEqual("2", (P("2.0") / P("1.0")).ToString());
-        Assert.AreEqual("0E+2", (P("0") / P("0.01")).ToString());
-        Assert.AreEqual("-0.6666666666666666667", (P("-2") / 3).ToString());
-        Assert.AreEqual("3.3E+2", FullDecimal.Divide(1000, 3, 2).ToString());
+        Assert.AreEqual("0.3333333333333333333", (P("1") / 3).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("2.5", (P("10") / 4).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0.5", (P("1.0") / 2).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("1.00", (P("1.00") / 1).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("3.0", (P("6.0") / 2).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("2", (P("2.0") / P("1.0")).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0E+2", (P("0") / P("0.01")).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("-0.6666666666666666667", (P("-2") / 3).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("3.3E+2", FullDecimal.Divide(1000, 3, 2).ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual("20e1", Show(FullDecimal.Divide(1000, 5, 2)));
-        Assert.AreEqual("12345678901234567890123", (P("12345678901234567890123") / 1).ToString());
-        Assert.AreEqual("4115226300411522630041", (P("12345678901234567890123") / 3).ToString());
-        Assert.AreEqual("0.3333", FullDecimal.Divide(1, 3, 4, RoundingMode.Down).ToString());
-        Assert.AreEqual("0.3334", FullDecimal.Divide(1, 3, 4, RoundingMode.Up).ToString());
-        Assert.AreEqual("-0.3334", FullDecimal.Divide(-1, 3, 4, RoundingMode.Floor).ToString());
+        Assert.AreEqual("12345678901234567890123", (P("12345678901234567890123") / 1).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("4115226300411522630041", (P("12345678901234567890123") / 3).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0.3333", FullDecimal.Divide(1, 3, 4, RoundingMode.Down).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0.3334", FullDecimal.Divide(1, 3, 4, RoundingMode.Up).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("-0.3334", FullDecimal.Divide(-1, 3, 4, RoundingMode.Floor).ToString(CultureInfo.InvariantCulture));
         Assert.ThrowsException<DivideByZeroException>(() => P("1") / 0);
         Assert.ThrowsException<DivideByZeroException>(() => P("0") / P("0.0"));
         Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullDecimal.Divide(1, 3, 0));

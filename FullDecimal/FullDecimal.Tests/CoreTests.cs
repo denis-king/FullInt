@@ -7,7 +7,7 @@ namespace FullNumerics.DecimalTests;
 public class CoreTests
 {
     private static string Show(FullDecimal x) => VectorTests.Show(x);
-    private static FullDecimal P(string s) => FullDecimal.Parse(s);
+    private static FullDecimal P(string s) => FullDecimal.Parse(s, CultureInfo.InvariantCulture);
     private static readonly FullInt Two96 = FullInt.One << 96;
 
     [TestMethod]
@@ -17,7 +17,7 @@ public class CoreTests
         Assert.IsTrue(z.IsZero);
         Assert.AreEqual(0, z.Sign);
         Assert.AreEqual(0, z.Scale);
-        Assert.AreEqual("0", z.ToString());
+        Assert.AreEqual("0", z.ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual(FullDecimal.Zero, z);
         Assert.AreEqual(z, P("0.000"));
         Assert.AreEqual(0, z.GetHashCode());
@@ -30,7 +30,7 @@ public class CoreTests
         Assert.IsFalse(big.IsCompact);
         var small = big - new FullDecimal(Two96, 0);
         Assert.IsTrue(small.IsCompact);
-        Assert.AreEqual("5", small.ToString());
+        Assert.AreEqual("5", small.ToString(CultureInfo.InvariantCulture));
         Assert.IsTrue(new FullDecimal(Two96 - 1, 3).IsCompact);
         Assert.IsFalse(new FullDecimal(Two96, 3).IsCompact);
         Assert.IsFalse(new FullDecimal(-Two96, 3).IsCompact);
@@ -47,13 +47,13 @@ public class CoreTests
     public void ZeroHasNoSign()
     {
         var z = P("1.50") - P("1.5");
-        Assert.AreEqual("0.00", z.ToString());
+        Assert.AreEqual("0.00", z.ToString(CultureInfo.InvariantCulture));
         Assert.IsFalse(z.IsNegative);
         Assert.AreEqual(0, (-z).Sign);
-        Assert.AreEqual("0.00", (-z).ToString());
-        Assert.AreEqual("0.000", (P("-0.0") * P("0.00")).ToString());
-        Assert.AreEqual("0.00", P("-0.00").ToString());
-        Assert.AreEqual("0.00", ((FullDecimal)new decimal(0, 0, 0, true, 2)).ToString());
+        Assert.AreEqual("0.00", (-z).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0.000", (P("-0.0") * P("0.00")).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0.00", P("-0.00").ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0.00", ((FullDecimal)new decimal(0, 0, 0, true, 2)).ToString(CultureInfo.InvariantCulture));
         var bz = new FullDecimal(Two96, 0) - new FullDecimal(Two96, 0);
         Assert.IsTrue(bz.IsCompact && bz.IsZero && !bz.IsNegative);
     }
@@ -79,8 +79,8 @@ public class CoreTests
         {
             var x = P(text);
             Assert.AreEqual(ms, Show(x), text);
-            Assert.AreEqual(back, x.ToString(), text);
-            Assert.AreEqual(ms, Show(P(x.ToString())), "round trip " + text);
+            Assert.AreEqual(back, x.ToString(CultureInfo.InvariantCulture), text);
+            Assert.AreEqual(ms, Show(P(x.ToString(CultureInfo.InvariantCulture))), "round trip " + text);
         }
         Assert.AreEqual(1073741760, P("1e-1073741760").Scale);
     }
@@ -88,19 +88,20 @@ public class CoreTests
     [TestMethod]
     public void ParseRejects()
     {
-        foreach (string bad in new[] { "", " ", "-", "+", ".", "1e", "e5", "1.2.3", "1e+", "--1", "1 2", "0x10", "1,5", "NaN", "Infinity", "1e5.0", "١" })
+        foreach (string bad in new[] { "", " ", "-", "+", ".", "1e", "e5", "1.2.3", "1e+", "--1", "1 2", "0x10", "NaN", "Infinity", "1e5.0", "١" })
         {
-            Assert.IsFalse(FullDecimal.TryParse(bad, out var r), bad);
+            Assert.IsFalse(FullDecimal.TryParse(bad, CultureInfo.InvariantCulture, out var r), bad);
             Assert.AreEqual(FullDecimal.Zero, r);
-            Assert.ThrowsException<FormatException>(() => FullDecimal.Parse(bad), bad);
+            Assert.ThrowsException<FormatException>(() => FullDecimal.Parse(bad, CultureInfo.InvariantCulture), bad);
         }
         foreach (string over in new[] { "1E+2147483648", "1e-1073741761", "1e1073741761", "1e99999999999999999999999", "0.5e-1073741760" })
         {
-            Assert.IsFalse(FullDecimal.TryParse(over, out _), over);
-            Assert.ThrowsException<OverflowException>(() => FullDecimal.Parse(over), over);
+            Assert.IsFalse(FullDecimal.TryParse(over, CultureInfo.InvariantCulture, out _), over);
+            Assert.ThrowsException<OverflowException>(() => FullDecimal.Parse(over, CultureInfo.InvariantCulture), over);
         }
-        Assert.ThrowsException<ArgumentNullException>(() => FullDecimal.Parse((string)null!));
-        Assert.IsFalse(FullDecimal.TryParse((string?)null, out _));
+        Assert.AreEqual(new FullDecimal(15, 0), FullDecimal.Parse("1,5", CultureInfo.InvariantCulture));   // a group separator, as decimal.Parse
+        Assert.ThrowsException<ArgumentNullException>(() => FullDecimal.Parse((string)null!, CultureInfo.InvariantCulture));
+        Assert.IsFalse(FullDecimal.TryParse((string?)null, CultureInfo.InvariantCulture, out _));
     }
 
     [TestMethod]
@@ -142,13 +143,13 @@ public class CoreTests
         var m = FullInt.Parse("123456789012345678901234567890123456789");
         var x = new FullDecimal(m, 5);
         FullInt.Add(m, m, FullInt.One);            // the caller changes its number in place
-        Assert.AreEqual("1234567890123456789012345678901234.56789", x.ToString());
+        Assert.AreEqual("1234567890123456789012345678901234.56789", x.ToString(CultureInfo.InvariantCulture));
         var got = x.Mantissa;
         FullInt.Add(got, got, FullInt.One);        // and the one it got back
-        Assert.AreEqual("1234567890123456789012345678901234.56789", x.ToString());
+        Assert.AreEqual("1234567890123456789012345678901234.56789", x.ToString(CultureInfo.InvariantCulture));
         FullDecimal y = m;
         FullInt.Add(m, m, FullInt.One);
-        Assert.AreEqual("123456789012345678901234567890123456790", y.ToString());
+        Assert.AreEqual("123456789012345678901234567890123456790", y.ToString(CultureInfo.InvariantCulture));
     }
 
     [TestMethod]
@@ -186,18 +187,18 @@ public class CoreTests
         Assert.AreEqual(-1, x.Sign);
         Assert.IsTrue(x.IsNegative);
         Assert.AreEqual(5L, x.Precision);
-        Assert.AreEqual("-12300", x.Mantissa.ToString());
+        Assert.AreEqual("-12300", x.Mantissa.ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual(1L, P("0.000").Precision);
         Assert.AreEqual(29L, P("79228162514264337593543950336").Precision);
         Assert.AreEqual(39L, P("-1.23456789012345678901234567890123456789").Precision);
-        Assert.AreEqual("12.3", P("12.300").StripTrailingZeros().ToString());
-        Assert.AreEqual("1E+2", P("100").StripTrailingZeros().ToString());
-        Assert.AreEqual("0", P("0.000").StripTrailingZeros().ToString());
-        Assert.AreEqual("1E+40", P("10000000000000000000000000000000000000000").StripTrailingZeros().ToString());
-        Assert.AreEqual("-1.2345678901234567890123456789", P("-1.23456789012345678901234567890000000000000000").StripTrailingZeros().ToString());
+        Assert.AreEqual("12.3", P("12.300").StripTrailingZeros().ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("1E+2", P("100").StripTrailingZeros().ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0", P("0.000").StripTrailingZeros().ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("1E+40", P("10000000000000000000000000000000000000000").StripTrailingZeros().ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("-1.2345678901234567890123456789", P("-1.23456789012345678901234567890000000000000000").StripTrailingZeros().ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual(Show(P("1.5")), Show(FullDecimal.Abs(P("-1.5"))));
-        Assert.AreEqual("-1.50", FullDecimal.Max(P("-1.50"), P("-1.5")).ToString());
-        Assert.AreEqual("2", FullDecimal.Max(P("-1.50"), 2).ToString());
+        Assert.AreEqual("-1.50", FullDecimal.Max(P("-1.50"), P("-1.5")).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("2", FullDecimal.Max(P("-1.50"), 2).ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual(-1, FullDecimal.Compare(P("1e-1073741760"), P("1e1073741760")));
         Assert.AreEqual(1, P("1.5").CompareTo((object?)null));
         Assert.ThrowsException<ArgumentException>(() => P("1.5").CompareTo((object)1.5m));

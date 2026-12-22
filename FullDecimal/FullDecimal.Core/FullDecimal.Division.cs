@@ -4,7 +4,7 @@ namespace FullNumerics
 {
     // The exact integer division (design §3.2, A1): the quotient truncated toward zero (scale 0),
     // the remainder a − b·q with the sign of a and the larger of the two scales. Independent of any
-    // precision. The rounded division (operator /, Divide with digits) comes with stage 7.
+    // precision. The rounded division (operator /, Divide with digits) is in FullDecimal.Divide.cs.
     public readonly partial struct FullDecimal
     {
         /// <summary>

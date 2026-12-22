@@ -12,7 +12,7 @@ namespace FullNumerics.DecimalTests;
 public class ConversionTests
 {
     private static string Show(FullDecimal x) => VectorTests.Show(x);
-    private static FullDecimal P(string s) => FullDecimal.Parse(s);
+    private static FullDecimal P(string s) => FullDecimal.Parse(s, CultureInfo.InvariantCulture);
     private static readonly FullDecimal Half = P("0.5");
 
     private static double RandomDouble(Random rnd)
@@ -80,7 +80,7 @@ public class ConversionTests
             int scale = rnd.Next(4) switch { 0 => rnd.Next(-30, 30), 1 => rnd.Next(280, 380), 2 => -rnd.Next(250, 330), _ => rnd.Next(1050, 1120) };
             var x = new FullDecimal(FullInt.Parse(sb.ToString()), scale);
             if (rnd.Next(2) == 0) x = -x;
-            string text = x.ToString();
+            string text = x.ToString(CultureInfo.InvariantCulture);
             Assert.AreEqual(double.Parse(text, CultureInfo.InvariantCulture), (double)x, text);
             Assert.AreEqual(float.Parse(text, CultureInfo.InvariantCulture), (float)x, text);
         }
@@ -123,16 +123,16 @@ public class ConversionTests
             float f = (float)d;
             if (!float.IsInfinity(f)) Assert.AreEqual(f, (float)(FullDecimal)f, $"float {f:R}");
         }
-        Assert.AreEqual("0.1", ((FullDecimal)0.1).ToString());
-        Assert.AreEqual("0.1", ((FullDecimal)0.1f).ToString());
-        Assert.AreEqual("0.1000000000000000055511151231257827021181583404541015625", FullDecimal.FromDoubleExact(0.1).ToString());
-        Assert.AreEqual("1E+20", ((FullDecimal)1e20).ToString());
-        Assert.AreEqual("100", ((FullDecimal)100.0).ToString());
-        Assert.AreEqual("0", ((FullDecimal)(-0.0)).ToString());
+        Assert.AreEqual("0.1", ((FullDecimal)0.1).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0.1", ((FullDecimal)0.1f).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0.1000000000000000055511151231257827021181583404541015625", FullDecimal.FromDoubleExact(0.1).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("1E+20", ((FullDecimal)1e20).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("100", ((FullDecimal)100.0).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0", ((FullDecimal)(-0.0)).ToString(CultureInfo.InvariantCulture));
 #if NET
-        Assert.AreEqual("5E-324", ((FullDecimal)double.Epsilon).ToString());
+        Assert.AreEqual("5E-324", ((FullDecimal)double.Epsilon).ToString(CultureInfo.InvariantCulture));
 #endif
-        Assert.AreEqual("9007199254740992", FullDecimal.FromDoubleExact(9007199254740992.0).ToString());
+        Assert.AreEqual("9007199254740992", FullDecimal.FromDoubleExact(9007199254740992.0).ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual(1074, FullDecimal.FromDoubleExact(double.Epsilon).Scale);
         Assert.ThrowsException<OverflowException>(() => (FullDecimal)double.NaN);
         Assert.ThrowsException<OverflowException>(() => (FullDecimal)double.PositiveInfinity);
@@ -237,9 +237,9 @@ public class ConversionTests
         Assert.AreEqual(0, (int)P("9e-1073741760"));
         Assert.ThrowsException<OverflowException>(() => (byte)P("256.5"));
         Assert.AreEqual((byte)255, (byte)P("255.9"));
-        Assert.AreEqual("1.2E+3", FullDecimal.Round(P("1234"), -2).ToString());
+        Assert.AreEqual("1.2E+3", FullDecimal.Round(P("1234"), -2).ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual("12e2", Show(FullDecimal.Round(P("1234"), -2)));
-        Assert.AreEqual("1.50", FullDecimal.Round(P("1.5"), 2).ToString());
+        Assert.AreEqual("1.50", FullDecimal.Round(P("1.5"), 2).ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual("1e1", Show(FullDecimal.RoundToPrecision(P("9.99"), 1)));
         Assert.AreEqual("10e0", Show(FullDecimal.RoundToPrecision(P("9.99"), 2)));
         Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullDecimal.RoundToPrecision(P("1.5"), 0));

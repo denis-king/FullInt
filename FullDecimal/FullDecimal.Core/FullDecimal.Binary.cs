@@ -138,7 +138,7 @@ namespace FullNumerics
         public static explicit operator FullDecimal(double value)
         {
             if (double.IsNaN(value) || double.IsInfinity(value)) throw new OverflowException("FullDecimal: NaN and the infinities have no decimal value.");
-            FullDecimal r = Parse(value.ToString("R", CultureInfo.InvariantCulture));
+            FullDecimal r = Parse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
 #if !NETCOREAPP3_0_OR_GREATER
             // .NET Framework: "R" is checked by its own parser, which does not always round
             // correctly; checked here by the correctly rounded conversion instead
@@ -151,7 +151,7 @@ namespace FullNumerics
         public static explicit operator FullDecimal(float value)
         {
             if (float.IsNaN(value) || float.IsInfinity(value)) throw new OverflowException("FullDecimal: NaN and the infinities have no decimal value.");
-            FullDecimal r = Parse(value.ToString("R", CultureInfo.InvariantCulture));
+            FullDecimal r = Parse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
 #if !NETCOREAPP3_0_OR_GREATER
             if ((float)r != value) r = ShortestFromExact(FromDoubleExact(value), value, single: true);
 #endif
