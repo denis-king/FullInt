@@ -17,7 +17,7 @@ namespace FullNumerics
         // x64 .NET 8 against BigInteger, loop / products: 4 words 4.1x / 2.3x, 8 7.0x / 7.8x, 16 4.7x / 8.6x;
         // the x64 native core with the loop in asm (MontMul.asm), its time / the products': 8 words 0.44,
         // 12 0.65, 16 0.84, 20 0.87, 24 0.96, 32 1.11
-        internal static int RedcFrom = FullIntEngine.Core is FullIntCoreNative64 ? 24 : 8;   // tests set it to run either way
+        internal static int RedcFrom = HasNativeMontMul() ? 24 : 8;   // tests set it to run either way
 
         public static FullInt Of(FullInt value, FullInt exponent, FullInt modulus)
         {
@@ -123,7 +123,7 @@ namespace FullNumerics
             if (NativeMontMul)   // x64: the whole window in the native core (pinned once, the kernel by pointer)
             {
                 var res = new ulong[n];
-                FullIntCoreNative64.MontPow(res, Words((b << (64 * n)) % FullInt.FromWords(mw, WordOrder.LeastSignificantFirst), n),
+                NativeMontPow(res, Words((b << (64 * n)) % FullInt.FromWords(mw, WordOrder.LeastSignificantFirst), n),
                     e, bits, Window(bits), mw, inv);
                 return FullInt.FromWords(res, WordOrder.LeastSignificantFirst);
             }
@@ -279,7 +279,22 @@ namespace FullNumerics
         }
 
         // the x64 native core: the Montgomery product is MontMul.asm (the running sum in r, no scratch)
-        private static readonly bool NativeMontMul = FullIntEngine.Core is FullIntCoreNative64;
+        private static readonly bool NativeMontMul = HasNativeMontMul();
+
+        // x64 only: on AArch64 the native core is FullIntCoreNative64 too, without this kernel
+        private static bool HasNativeMontMul() =>
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64
+            && FullIntEngine.Core is FullIntCoreNative64;
+
+        // apart: Mono (iOS, Android) runs FullIntCoreNative64's type initializer when it compiles a
+        // method that names the class
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void NativeMontPow(ulong[] r, ulong[] x, ulong[] e, long bits, int k, ulong[] m, ulong inv) =>
+            FullIntCoreNative64.MontPow(r, x, e, bits, k, m, inv);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void NativeMontMulCall(ulong[] r, ulong[] x, ulong[] y, ulong[] m, ulong inv) =>
+            FullIntCoreNative64.MontMul(r, x, y, m, inv);
 
         // -m^-1 mod 2^64 for odd m: Newton's iteration doubles the correct bits (3, 6, ... 96)
         internal static ulong NegInverse(ulong m)
@@ -294,7 +309,7 @@ namespace FullNumerics
         // moves down a word. t: n + 2 words of scratch.
         internal static void MontMul(ulong[] r, ulong[] x, ulong[] y, ulong[] m, ulong inv, ulong[] t)
         {
-            if (NativeMontMul) { FullIntCoreNative64.MontMul(r, x, y, m, inv); return; }   // x64/MontMul.asm
+            if (NativeMontMul) { NativeMontMulCall(r, x, y, m, inv); return; }   // x64/MontMul.asm
             int n = m.Length;
             Array.Clear(t, 0, n + 2);
             for (int i = 0; i < n; i++)

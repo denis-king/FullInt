@@ -372,8 +372,16 @@ namespace FullNumerics
 
         public void Sqr(Span<ulong> a, Span<ulong> r) => Mult(a, a, r);
 
-        public void Quotient(Span<ulong> dividend, Span<ulong> divisor, Span<ulong> quotient) =>
-            Div(dividend, divisor, quotient, new ulong[divisor.Length + 2]);
+        // the remainder's work room on the stack (pooled when long): the in-place a / b allocates nothing
+        public void Quotient(Span<ulong> dividend, Span<ulong> divisor, Span<ulong> quotient)
+        {
+            ulong[]? rented = null;
+            Span<ulong> room = divisor.Length + 2 <= FullHelper.StackAllocLimitWords
+                ? stackalloc ulong[divisor.Length + 2]
+                : FullHelper.RentZeroed(divisor.Length + 2, out rented);
+            Div(dividend, divisor, quotient, room);
+            FullHelper.Return(rented);
+        }
 
         public void MultLow(Span<ulong> a, Span<ulong> b, Span<ulong> r)
         {
