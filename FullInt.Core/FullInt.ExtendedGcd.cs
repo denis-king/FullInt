@@ -9,7 +9,8 @@ namespace FullNumerics
     // Any matrix of determinant ±1 keeps both the gcd and the relation, so a pass whose top bits
     // went wrong (a negative result, or no progress) is dropped for one division step. The other cofactor comes
     // at the end from an exact division: y = (g - a·x) / b. The result is made canonical so that
-    // every implementation gives the same: x in (-m/2, m/2] for m = |b| / g (b != 0).
+    // every implementation gives the same: x in (-m/2, m/2] for m = |b| / g (b != 0). Long numbers
+    // first go through the half gcd (FullInt.HalfGcd.cs), its matrices applied to (xu, xv) too.
     internal static class ExtendedGcdImpl
     {
         // in-place temporaries (one set a call)
@@ -82,6 +83,26 @@ namespace FullNumerics
                 // one plain step swaps them: (u, v) = (v, u), (xu, xv) = (0, 1)
                 (w.U, w.V) = (w.V, w.U);
                 (w.Xu, w.Xv) = (w.Xv, w.Xu);
+            }
+            if (w.V.GetBitLength() > 64L * Gcd.ExtendedHalfFrom)
+            {
+                // long: the half gcd brings them down, its matrices applied to the cofactors as well
+                FullInt u = w.U, v = w.V, xu = w.Xu, xv = w.Xv;
+                while (!v.IsZero && v.GetBitLength() > 64L * Gcd.ExtendedHalfFrom)
+                {
+                    long before = u.GetBitLength();
+                    if (before - v.GetBitLength() <= 128)
+                    {
+                        var m = Gcd.Reduce(ref u, ref v);
+                        m.Apply(ref xu, ref xv);
+                        if (v.IsZero || u.GetBitLength() < before) continue;
+                    }
+                    // far apart, or no reduction (v already near half of u): one division
+                    var q = FullInt.DivRem(u, v, out var r);
+                    (u, v) = (v, r);
+                    (xu, xv) = (xv, xu - q * xv);
+                }
+                w.U = u; w.V = v; w.Xu = xu; w.Xv = xv;
             }
             while (!w.V.IsZero)
             {

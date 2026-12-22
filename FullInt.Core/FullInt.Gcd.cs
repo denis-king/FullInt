@@ -9,7 +9,7 @@ namespace FullNumerics
     // determinant ±1 keeps the gcd, so a quotient that the top bits got wrong costs only progress,
     // never the result: the new numbers are taken as absolute values. The numbers are worked in
     // place as little-endian words.
-    internal static class Gcd
+    internal static partial class Gcd
     {
         private const long Limit = 1L << 62;   // the cofactors stay below it
 
@@ -17,6 +17,17 @@ namespace FullNumerics
         {
             if (left.IsZero) return FullInt.Abs(right);
             if (right.IsZero) return FullInt.Abs(left);
+            if (left.GetBitLength() > 64L * HalfFrom && right.GetBitLength() > 64L * HalfFrom)
+            {
+                // long: the half gcd brings them down, Lehmer's passes finish
+                var x = FullInt.Abs(left);
+                var y = FullInt.Abs(right);
+                if (x < y) (x, y) = (y, x);
+                HalfDown(ref x, ref y);
+                if (y.IsZero) return x;
+                left = x;
+                right = y;
+            }
             var u = left.ToWords(WordOrder.LeastSignificantFirst);
             var v = right.ToWords(WordOrder.LeastSignificantFirst);
             int nu = Length(u, u.Length), nv = Length(v, v.Length);

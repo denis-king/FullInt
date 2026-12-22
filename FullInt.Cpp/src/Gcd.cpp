@@ -7,6 +7,7 @@
 // values. The numbers are worked in place as little-endian words.
 #include <fullnumerics/FullInt.h>
 #include <fullnumerics/FullHelper.h>
+#include "HalfGcd.h"
 
 #include <algorithm>
 #include <cassert>
@@ -23,6 +24,7 @@ namespace fullnumerics
 // over the numbers, dearer steps); below, from 62 bits (31-bit cofactors, steps of one division).
 // Tests move it to run either way.
 int GcdDoubleFrom = 96;
+
 
 namespace
 {
@@ -437,10 +439,270 @@ int JacobiLehmer(const std::vector<uint64_t>& xw, const std::vector<uint64_t>& y
 }
 }  // namespace detail
 
+// ---- the half gcd (as FullInt.Core/FullInt.HalfGcd.cs) ----
+//
+// For long numbers the Euclidean steps are found from the top half of the bits, recursively, and
+// applied to the whole numbers by matrix products (Schönhage's idea, as in Brent and Zimmermann's
+// Modern Computer Arithmetic, 1.6.3): O(M(n) log n) instead of the n² of Lehmer's passes.
+// Reduce(a, b), a >= b >= 0 of n bits, gives a matrix M of determinant ±1 with (a', b') = M·(a, b),
+// a' >= b' >= 0 and b' of about n/2 bits: the top n - n/2 bits reduced recursively (their matrix
+// leaves about 3n/4 bits of the whole numbers), one division step, then the top part of the rest
+// sized to leave about n/2. Below GcdLeafBits Lehmer's passes (Knuth's algorithm L) with the matrix
+// kept as magnitudes. A top part's last steps can go wrong; the stop keeps a word's margin, and the
+// values are made non-negative and ordered again after every product (rows negated or swapped with
+// them): any matrix of determinant ±1 keeps the gcd and the cofactors' relation.
+
+int GcdHalfFrom = 1024;          // words: the gcd goes through the half gcd from here (below, Lehmer with 128-bit
+                                 // cofactors is as fast; tests move it)
+int GcdLeafBits = 64 * 64;       // the recursion's base: Lehmer's passes with the matrix
+int ExtendedGcdHalfFrom = 8;     // the extended gcd: its own Lehmer passes (on FullInt) are dearer than the leaf from 24 words
+
+namespace detail
+{
+
+void GcdMatrix::LeftMultiply(const GcdMatrix& s)
+{
+    FullInt n00 = s.M00 * M00 + s.M01 * M10, n01 = s.M00 * M01 + s.M01 * M11;
+    FullInt n10 = s.M10 * M00 + s.M11 * M10, n11 = s.M10 * M01 + s.M11 * M11;
+    M00 = std::move(n00); M01 = std::move(n01); M10 = std::move(n10); M11 = std::move(n11);
+}
+
+void GcdMatrix::Apply(FullInt& a, FullInt& b) const
+{
+    FullInt na = M00 * a + M01 * b, nb = M10 * a + M11 * b;
+    a = std::move(na);
+    b = std::move(nb);
+}
+
+void GcdMatrix::Normalize(FullInt& a, FullInt& b)
+{
+    if (a.IsNegative()) { a = -a; M00 = -M00; M01 = -M01; }
+    if (b.IsNegative()) { b = -b; M10 = -M10; M11 = -M11; }
+    if (a < b)
+    {
+        std::swap(a, b);
+        std::swap(M00, M10);
+        std::swap(M01, M11);
+    }
+}
+
+void GcdMatrix::Step(const FullInt& q)
+{
+    FullInt n10 = M00 - q * M10, n11 = M01 - q * M11;
+    M00 = std::move(M10); M01 = std::move(M11);
+    M10 = std::move(n10); M11 = std::move(n11);
+}
+
+}  // namespace detail
+
+namespace
+{
+
+using detail::GcdMatrix;
+constexpr int Margin = 64;   // bits kept above half by every reduction
+
+int64_t BitLength(const Words& x, int n) { return (n - 1) * int64_t(64) + (64 - std::countl_zero(x[n - 1])); }
+
+// Knuth's algorithm L on the top 62 bits, the cofactors signed
+void CofactorsSigned(const Words& u, int nu, const Words& v, int nv, int64_t& sa, int64_t& sb, int64_t& sc, int64_t& sd)
+{
+    int shift = (nu - 1) * 64 + (64 - std::countl_zero(u[nu - 1])) - 62;
+    uint64_t uh = Bits62(u, nu, shift), vh = Bits62(v, nv, shift);
+    sa = 1; sb = 0; sc = 0; sd = 1;
+    while (true)
+    {
+        int64_t vc = (int64_t)vh + sc, vd = (int64_t)vh + sd;
+        if (vc <= 0 || vd <= 0) break;
+        int64_t q = ((int64_t)uh + sa) / vc;
+        if (q != ((int64_t)uh + sb) / vd) break;
+        int64_t t = sa - q * sc; sa = sc; sc = t;
+        t = sb - q * sd; sb = sd; sd = t;
+        uint64_t tu = uh - (uint64_t)q * vh; uh = vh; vh = tu;
+    }
+}
+
+// r0 = p·x + q·y, r1 = c·x + d·y over l words (unsigned; p, q, c, d below 2^62), r0[l], r1[l] the
+// carries; the length used returned
+int MulAdd2(const Words& x, const Words& y, uint64_t p, uint64_t q, uint64_t c, uint64_t d, int l, Words& r0, Words& r1)
+{
+    uint64_t k0 = 0, k1 = 0;
+    for (int i = 0; i < l; i++)
+    {
+        uint64_t xi = x[i], yi = y[i], lo, lo2;
+        uint64_t h = FullHelper::BigMul(xi, p, &lo), h2 = FullHelper::BigMul(yi, q, &lo2);
+        lo += lo2; h += h2 + (lo < lo2 ? 1 : 0);
+        lo += k0; h += lo < k0 ? 1 : 0;
+        r0[i] = lo; k0 = h;
+        h = FullHelper::BigMul(xi, c, &lo);
+        h2 = FullHelper::BigMul(yi, d, &lo2);
+        lo += lo2; h += h2 + (lo < lo2 ? 1 : 0);
+        lo += k1; h += lo < k1 ? 1 : 0;
+        r1[i] = lo; k1 = h;
+    }
+    r0[l] = k0;
+    r1[l] = k1;
+    return k0 != 0 || k1 != 0 ? l + 1 : l;
+}
+
+void Put(Words& w, const FullInt& v)   // w = v, grown when short, zeros above
+{
+    Words vw = v.ToWords(WordOrder::LeastSignificantFirst);
+    if (vw.size() + 1 > w.size()) w.assign(vw.size() + 2, 0);
+    else std::fill(w.begin(), w.end(), 0);
+    std::copy(vw.begin(), vw.end(), w.begin());
+}
+
+// Lehmer's passes until b has at most stop bits, the matrix kept; a >= b. The matrix is a product of
+// Euclidean steps, so its entries alternate in sign by a fixed pattern - after k steps the rows are
+// ((-1)^k·m00, -(-1)^k·m01) and (-(-1)^k·m10, (-1)^k·m11) - and a step adds magnitudes
+// (|c - q·a| = |c| + q·|a|): the entries are kept as magnitudes in words, updated in place, with the
+// parity of k
+GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop)
+{
+    Words aw = a.ToWords(WordOrder::LeastSignificantFirst), bw = b.ToWords(WordOrder::LeastSignificantFirst);
+    size_t n = aw.size() + 1;
+    Words u(n), v(n), t1(n), t2(n);
+    std::copy(aw.begin(), aw.end(), u.begin());
+    std::copy(bw.begin(), bw.end(), v.begin());
+    int nu = Length(u, (int)n), nv = Length(v, (int)n);
+    Words m00(n + 1), m01(n + 1), m10(n + 1), m11(n + 1), s0(n + 1), s1(n + 1);
+    m00[0] = 1;
+    m11[0] = 1;
+    int lm = 1;
+    bool odd = false;
+    auto resizeAll = [&](size_t size)
+    {
+        for (Words* w : {&m00, &m01, &m10, &m11}) w->resize(size, 0);
+        if (s0.size() < size) { s0.assign(size, 0); s1.assign(size, 0); }
+    };
+    while (BitLength(v, nv) > stop)
+    {
+        int64_t sa = 0, sb = 0, sc = 0, sd = 0;
+        if (nu - nv < 2) CofactorsSigned(u, nu, v, nv, sa, sb, sc, sd);
+        if (sb == 0)
+        {
+            // a large quotient: one division (u, v) = (v, u mod v)
+            FullInt r, q = DivRem(FromLsf(u, nu), FromLsf(v, nv), r);
+            std::swap(u, v);
+            nu = nv;
+            Words rw = r.ToWords(WordOrder::LeastSignificantFirst);
+            std::fill(v.begin(), v.end(), 0);
+            std::copy(rw.begin(), rw.end(), v.begin());
+            nv = Length(v, (int)rw.size());
+            // rows (r0, r1) = (r1, r0 + q·r1) in magnitude, both columns
+            FullInt c00 = FromLsf(m10, lm), c01 = FromLsf(m11, lm);
+            FullInt n10 = FromLsf(m00, lm) + q * c00, n11 = FromLsf(m01, lm) + q * c01;
+            int ln = (int)std::max(n10.ToWords(WordOrder::LeastSignificantFirst).size(), n11.ToWords(WordOrder::LeastSignificantFirst).size());
+            Put(m00, c00);
+            Put(m01, c01);
+            Put(m10, n10);
+            Put(m11, n11);
+            resizeAll(std::max(std::max(m00.size(), m01.size()), std::max(m10.size(), m11.size())));
+            lm = std::max(lm, ln);
+            odd = !odd;
+            continue;
+        }
+        // Knuth's algorithm L: the quotients are the whole numbers' ones, so u' = sa·u + sb·v and
+        // v' = sc·u + sd·v exactly, both non-negative, the cofactors of each row of opposite signs
+        auto mag = [](int64_t x) { return (uint64_t)(x < 0 ? -x : x); };
+        Combine(u, v, nu, mag(sa), mag(sb), mag(sc), mag(sd), t1, t2);
+        std::swap(u, t1);
+        std::swap(v, t2);
+        int len = nu + 1;
+        nu = Length(u, len);
+        nv = Length(v, len);
+        if ((size_t)lm + 1 >= m00.size()) resizeAll(lm + 2);
+        int l0 = MulAdd2(m00, m10, mag(sa), mag(sb), mag(sc), mag(sd), lm, s0, s1);
+        std::swap(m00, s0);
+        std::swap(m10, s1);
+        int l1 = MulAdd2(m01, m11, mag(sa), mag(sb), mag(sc), mag(sd), lm, s0, s1);
+        std::swap(m01, s0);
+        std::swap(m11, s1);
+        lm = std::max(l0, l1);
+        if (sb > 0) odd = !odd;   // an odd number of steps (the second cofactor of u's row is + then)
+    }
+    a = FromLsf(u, nu);
+    b = FromLsf(v, nv);
+    auto e = [&](const Words& w, bool negative) { FullInt x = FromLsf(w, lm); return negative ? -x : x; };
+    GcdMatrix m;
+    m.M00 = e(m00, odd);
+    m.M01 = e(m01, !odd);
+    m.M10 = e(m10, !odd);
+    m.M11 = e(m11, odd);
+    return m;
+}
+
+}  // namespace
+
+namespace detail
+{
+
+// the reduction above; a >= b >= 0
+GcdMatrix GcdReduce(FullInt& a, FullInt& b)
+{
+    int64_t n = a.GetBitLength(), half = n / 2;
+    if (b.GetBitLength() <= half + Margin) return GcdMatrix();
+    if (n < GcdLeafBits) return Leaf(a, b, half + Margin);
+    // 1. the top half
+    FullInt a1 = a >> (int)half, b1 = b >> (int)half;
+    GcdMatrix m = GcdReduce(a1, b1);
+    m.Apply(a, b);
+    m.Normalize(a, b);
+    if (b.GetBitLength() <= half + Margin) return m;
+    // 2. one division step
+    FullInt r, q = DivRem(a, b, r);
+    a = std::move(b);
+    b = std::move(r);
+    m.Step(q);
+    if (b.GetBitLength() <= half + Margin) return m;
+    // 3. the top part that reduces to about half: k + (n2 - k) / 2 = half
+    int64_t n2 = a.GetBitLength(), k = std::max<int64_t>(2 * half - n2, 0);
+    FullInt a2 = a >> (int)k, b2 = b >> (int)k;
+    GcdMatrix s = GcdReduce(a2, b2);
+    s.Apply(a, b);
+    s.Normalize(a, b);
+    m.LeftMultiply(s);
+    return m;
+}
+
+}  // namespace detail
+
+namespace
+{
+
+// long a >= b >= 0 brought down to GcdHalfFrom words by the half gcd (the matrices dropped)
+void HalfDown(FullInt& a, FullInt& b)
+{
+    while (!b.IsZero() && b.GetBitLength() > int64_t(64) * GcdHalfFrom)
+    {
+        int64_t before = a.GetBitLength();
+        if (before - b.GetBitLength() <= 128)
+        {
+            detail::GcdReduce(a, b);
+            if (b.IsZero() || a.GetBitLength() < before) continue;
+        }
+        // far apart, or no reduction (b already near half of a): one division
+        FullInt r = a % b;
+        a = std::move(b);
+        b = std::move(r);
+    }
+}
+
+}  // namespace
+
 FullInt GreatestCommonDivisor(const FullInt& left, const FullInt& right)
 {
     if (left.IsZero()) return Abs(right);
     if (right.IsZero()) return Abs(left);
+    if (left.GetBitLength() > int64_t(64) * GcdHalfFrom && right.GetBitLength() > int64_t(64) * GcdHalfFrom)
+    {
+        // long: the half gcd brings them down, Lehmer's passes finish
+        FullInt x = Abs(left), y = Abs(right);
+        if (x < y) std::swap(x, y);
+        HalfDown(x, y);
+        if (y.IsZero()) return x;
+        return GreatestCommonDivisor(x, y);
+    }
     Words u = left.ToWords(WordOrder::LeastSignificantFirst);
     Words v = right.ToWords(WordOrder::LeastSignificantFirst);
     int nu = Length(u, (int)u.size()), nv = Length(v, (int)v.size());

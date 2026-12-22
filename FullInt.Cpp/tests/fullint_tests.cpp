@@ -9,7 +9,7 @@
 #include <fullnumerics/Tuning.h>
 #include <gmp.h>
 
-namespace fullnumerics { extern int GcdDoubleFrom; }   // Gcd.cpp: the Lehmer threshold, moved by a test
+namespace fullnumerics { extern int GcdDoubleFrom, GcdHalfFrom, GcdLeafBits, ExtendedGcdHalfFrom; }   // Gcd.cpp: the thresholds, moved by tests
 namespace fullnumerics { extern int ModPowMontgomeryUpTo, ModPowRedcFrom; }   // ModPow.cpp: Montgomery or plain, moved by a test
 
 #include <algorithm>
@@ -210,6 +210,52 @@ void GcdAgainstGmp()
         check(f1 * FullInt(6), f0 * FullInt(4));
     }
     GcdDoubleFrom = saved;
+}
+
+// the half gcd from short lengths, its recursion deep (a small leaf): the gcd against GMP and the
+// extended gcd by Bezout's relation and the canonical cofactor, on random, common-factor, Fibonacci
+// and near-equal operands
+void HalfGcdAgainstGmp()
+{
+    using namespace fullnumerics;
+    int savedFrom = GcdHalfFrom, savedLeaf = GcdLeafBits, savedExt = ExtendedGcdHalfFrom;
+    auto check = [](const FullInt& a, const FullInt& b)
+    {
+        Mpz ma, mb, e;
+        ToMpz(a, ma.v);
+        ToMpz(b, mb.v);
+        mpz_gcd(e.v, ma.v, mb.v);
+        CHECK(Same(GreatestCommonDivisor(a, b), e.v), Desc("half gcd", a, b));
+        FullInt x, y, g = ExtendedGcd(a, b, x, y);
+        CHECK(Same(g, e.v), "half gcd extended: gcd");
+        CHECK(a * x + b * y == g, "half gcd extended: Bezout");
+        if (!b.IsZero())
+        {
+            FullInt m = Abs(b) / g, x2 = x << 1;
+            CHECK(x2 > -m && x2 <= m, "half gcd extended: canonical");
+        }
+    };
+    for (auto [from, leaf] : { std::pair{3, 64 * 3}, std::pair{6, 64 * 12}, std::pair{20, 64 * 40} })
+    {
+        GcdHalfFrom = from;
+        ExtendedGcdHalfFrom = from;
+        GcdLeafBits = leaf;
+        for (int i = 0; i < 120; i++)
+        {
+            int words = 8 + (int)(rng() % (i % 10 == 0 ? 400 : 80));
+            FullInt a = Abs(RandomValue(words)), b = Abs(RandomValue(words));
+            if (i % 4 == 1) { FullInt c = Abs(RandomValue(words / 2)) + FullInt(1); a = a * c; b = b * c; }
+            if (i % 4 == 2) b = a - Abs(RandomValue(2));
+            if (i % 2 == 0) a = -a;
+            check(a, b);
+        }
+        FullInt f0(0), f1(1);
+        for (int i = 0; i < 20000; i++) { FullInt t = f0 + f1; f0 = f1; f1 = t; }
+        check(f1, f0);
+    }
+    GcdHalfFrom = savedFrom;
+    GcdLeafBits = savedLeaf;
+    ExtendedGcdHalfFrom = savedExt;
 }
 
 // ModPow against mpz_powm (GMP's sign rule differs: it gives a non-negative result, so the
@@ -2180,6 +2226,7 @@ int main()
     EdgeCases();
     ParityHelpers();
     GcdAgainstGmp();
+    HalfGcdAgainstGmp();
     ModPowAgainstGmp();
     WordOpsAgainstGmp();
     DecimalDigitsAgainstGmp();

@@ -3,8 +3,9 @@
 // (aligned on u), runs Knuth's algorithm L on them and applies the 2x2 matrix to (u, v) and
 // (xu, xv) at once; a pass whose top bits went wrong (a negative result or no progress) is dropped
 // for one division step. y = (g - a·x) / b exactly at the end; x canonical in (-m/2, m/2],
-// m = |b| / g.
+// m = |b| / g. Long numbers first go through the half gcd (Gcd.cpp), its matrices applied to (xu, xv) too.
 #include <fullnumerics/FullInt.h>
+#include "HalfGcd.h"
 
 #include <cstdint>
 #include <stdexcept>
@@ -86,6 +87,25 @@ FullInt Core(const FullInt& a, const FullInt& b, FullInt& x)
     {
         std::swap(u, v);
         std::swap(xu, xv);
+    }
+    // long: the half gcd brings them down, its matrices applied to the cofactors as well
+    while (!v.IsZero() && v.GetBitLength() > int64_t(64) * ExtendedGcdHalfFrom)
+    {
+        int64_t before = u.GetBitLength();
+        if (before - v.GetBitLength() <= 128)
+        {
+            detail::GcdMatrix m = detail::GcdReduce(u, v);
+            m.Apply(xu, xv);
+            if (v.IsZero() || u.GetBitLength() < before) continue;
+        }
+        // far apart, or no reduction (v already near half of u): one division
+        DivRem(q, r, u, v);
+        Multiply(t1, q, xv);
+        Subtract(nxv, xu, t1);
+        std::swap(u, v);
+        std::swap(v, r);
+        std::swap(xu, xv);
+        std::swap(xv, nxv);
     }
     while (!v.IsZero())
     {

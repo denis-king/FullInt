@@ -49,6 +49,45 @@ namespace FullNumerics.Tests
         }
 
         [TestMethod]
+        public void Gcd_HalfGcd()
+        {
+            // the half gcd from short lengths, its recursion deep (a small leaf): the gcd and the
+            // extended gcd as BigInteger, on random, common-factor, Fibonacci and near-equal operands
+            int savedFrom = Gcd.HalfFrom, savedLeaf = Gcd.LeafBits, savedExt = Gcd.ExtendedHalfFrom;
+            try
+            {
+                foreach (var (from, leaf) in new[] { (3, 64 * 3), (6, 64 * 12), (20, 64 * 40) })
+                {
+                    Gcd.HalfFrom = from;
+                    Gcd.ExtendedHalfFrom = from;
+                    Gcd.LeafBits = leaf;
+                    var rnd = new Random(47 + from);
+                    for (int i = 0; i < 120; i++)
+                    {
+                        int words = 8 + rnd.Next(i % 10 == 0 ? 400 : 80);
+                        var a = BigInteger.Abs(RandomBig(rnd, words));
+                        var b = BigInteger.Abs(RandomBig(rnd, words));
+                        if (i % 4 == 1) { var c = BigInteger.Abs(RandomBig(rnd, words / 2)) + 1; a *= c; b *= c; }
+                        if (i % 4 == 2) b = a - BigInteger.Abs(RandomBig(rnd, 2));
+                        if (i % 2 == 0) a = -a;
+                        CheckGcd(a, b);
+                        CheckExtendedGcd(a, b);
+                    }
+                    BigInteger f0 = 0, f1 = 1;
+                    for (int i = 0; i < 20000; i++) { var t = f0 + f1; f0 = f1; f1 = t; }
+                    CheckGcd(f1, f0);
+                    CheckExtendedGcd(f1, f0);
+                }
+            }
+            finally
+            {
+                Gcd.HalfFrom = savedFrom;
+                Gcd.LeafBits = savedLeaf;
+                Gcd.ExtendedHalfFrom = savedExt;
+            }
+        }
+
+        [TestMethod]
         public void Gcd_BothCofactorWays()
         {
             // the 62-bit and the 128-bit Lehmer passes at every length (the threshold moved)
