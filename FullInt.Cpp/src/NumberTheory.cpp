@@ -2,8 +2,9 @@
 // FullInt.Combinatorics.cs (the rest of the number theory: Sqrt.cpp, Root.cpp, Gcd.cpp,
 // ExtendedGcd.cpp, ModPow.cpp).
 //
-// JacobiSymbol: the binary algorithm (the factors 2 out, the reciprocity law), on words once both
-// fit in one. IsProbablePrime: Baillie-PSW - trial division by the primes below 1000, a strong test
+// JacobiSymbol: a reduced modulo n, then steps linear in both numbers gathered Lehmer's way
+// (detail::JacobiLehmer in Gcd.cpp: remainders, the reciprocity law, the period of (x/y) in y); on
+// words once n fits in one. IsProbablePrime: Baillie-PSW - trial division by the primes below 1000, a strong test
 // to base 2, a strong Lucas test with Selfridge's parameters (P = 1, Q = (1 - D) / 4, the first D
 // of 5, -7, 9, ... with (D/n) = -1; a square rejected first); below 2^64 Miller-Rabin to the seven
 // bases that decide every word (Sinclair's set) instead; rounds add strong
@@ -29,6 +30,23 @@ namespace detail   // ModPow.cpp
 {
 uint64_t MontNegInverse(uint64_t m);
 void MontMulWords(uint64_t* r, const uint64_t* x, const uint64_t* y, const uint64_t* m, size_t n, uint64_t inv, uint64_t* t);
+int JacobiLehmer(const std::vector<uint64_t>& x, const std::vector<uint64_t>& y, int s);   // Gcd.cpp
+
+int JacobiWords(uint64_t a, uint64_t n)   // n odd, a < n
+{
+    int result = 1;
+    while (a != 0)
+    {
+        int t = std::countr_zero(a);
+        a >>= t;
+        if ((t & 1) && ((n & 7) == 3 || (n & 7) == 5)) result = -result;
+        if ((a & 3) == 3 && (n & 3) == 3) result = -result;
+        uint64_t r = n % a;
+        n = a;
+        a = r;
+    }
+    return n == 1 ? result : 0;
+}
 }  // namespace detail
 
 namespace
@@ -93,45 +111,13 @@ int64_t TrailingZeros(const FullInt& x)   // of |x|, x != 0
 
 uint64_t LowWord(const FullInt& x) { return x.Words()[x.Length() - 1]; }
 
-int JacobiWords(uint64_t a, uint64_t n)   // n odd, a < n
-{
-    int result = 1;
-    while (a != 0)
-    {
-        int t = std::countr_zero(a);
-        a >>= t;
-        if ((t & 1) && ((n & 7) == 3 || (n & 7) == 5)) result = -result;
-        if ((a & 3) == 3 && (n & 3) == 3) result = -result;
-        uint64_t r = n % a;
-        n = a;
-        a = r;
-    }
-    return n == 1 ? result : 0;
-}
-
 int Jacobi(const FullInt& a, const FullInt& n)   // n odd, positive
 {
     if (n.IsOne()) return 1;
     FullInt x = a % n;
     if (x.IsNegative()) x += n;
-    FullInt y = n;
-    int result = 1;
-    while (!x.IsZero())
-    {
-        if (y.Length() == 1) return result * JacobiWords(LowWord(x % y), LowWord(y));
-        int64_t t = TrailingZeros(x);
-        if (t != 0)
-        {
-            x >>= static_cast<int>(t);
-            uint64_t m8 = LowWord(y) & 7;
-            if ((t & 1) && (m8 == 3 || m8 == 5)) result = -result;
-        }
-        if ((LowWord(x) & 3) == 3 && (LowWord(y) & 3) == 3) result = -result;   // reciprocity
-        FullInt r = y % x;
-        y = std::move(x);
-        x = std::move(r);
-    }
-    return y.IsOne() ? result : 0;
+    if (n.Length() == 1) return detail::JacobiWords(x.IsZero() ? 0 : LowWord(x), LowWord(n));
+    return detail::JacobiLehmer(x.ToWords(WordOrder::LeastSignificantFirst), n.ToWords(WordOrder::LeastSignificantFirst), 1);
 }
 
 // n odd > 1: the strong probable-prime test to base b

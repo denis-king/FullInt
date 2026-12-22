@@ -545,6 +545,40 @@ void PrimesAgainstGmp()
         ToMpz(n, mn.v);
         CHECK(JacobiSymbol(a, n) == mpz_jacobi(ma.v, mn.v), "JacobiSymbol random");
     }
+    // the Lehmer steps: long operands of every shape - consecutive Fibonacci numbers (all quotients
+    // 1), common factors, n - 1, powers of 2, x ≡ 2 mod 4, a short x under a long n
+    auto jacobi = [](const FullInt& a, const FullInt& n, const char* what)
+    {
+        Mpz ma, mn;
+        ToMpz(a, ma.v);
+        ToMpz(n, mn.v);
+        CHECK(JacobiSymbol(a, n) == mpz_jacobi(ma.v, mn.v), what);
+    };
+    FullInt f0(1), f1(2);
+    for (int i = 0; i < 2500; i++)
+    {
+        FullInt f2 = f0 + f1;
+        f0 = f1;
+        f1 = f2;
+        if (i % 5 == 0)
+        {
+            jacobi(f0, f1 | FullInt(1), "JacobiSymbol Fibonacci");
+            jacobi(f0 << 3, f1 | FullInt(1), "JacobiSymbol Fibonacci 8x");
+            jacobi(f0 << 1, f1 | FullInt(1), "JacobiSymbol Fibonacci 2x");
+        }
+    }
+    for (int i = 0; i < 1500; i++)
+    {
+        int w = 2 + (int)(rng() % 40);
+        FullInt n = Abs(RandomValue(w)) | FullInt(1), k = Abs(RandomValue(1 + (int)(rng() % 3))) | FullInt(1);
+        jacobi(RandomValue(1 + (int)(rng() % 45)), n, "JacobiSymbol long");
+        jacobi(Abs(RandomValue(w / 2 + 1)) * k, (Abs(RandomValue(w / 2 + 1)) | FullInt(1)) * k, "JacobiSymbol common factor");
+        jacobi(n - FullInt(1), n, "JacobiSymbol n - 1");
+        jacobi(FullInt(1) << (int)(rng() % 2600), n, "JacobiSymbol power of 2");
+        jacobi((Abs(RandomValue(w)) % n) * FullInt(2) % n, n, "JacobiSymbol even");
+        jacobi(Abs(RandomValue(1)), n, "JacobiSymbol short x");
+        jacobi(((n >> 1) | FullInt(3)) - FullInt(1), n, "JacobiSymbol 2 mod 4");
+    }
     for (int v = 0; v < 300000; v++)
     {
         Mpz mv;

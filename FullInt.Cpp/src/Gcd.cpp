@@ -9,6 +9,7 @@
 #include <fullnumerics/FullHelper.h>
 
 #include <algorithm>
+#include <cassert>
 #include <bit>
 #include <cstdint>
 #include <cstdlib>
@@ -292,7 +293,149 @@ FullInt FromLsf(const Words& x, int n)
     return FullInt::FromWords(std::span<const uint64_t>(x.data(), (size_t)n), WordOrder::LeastSignificantFirst);
 }
 
+// ---- the Jacobi symbol, Lehmer's way (as Gcd.Jacobi in FullInt.Core/FullInt.Gcd.cs) ----
+//
+// s·(x/y) for y odd, x >= 0, by steps that are all linear in (x, y), so that they gather into
+// cofactors as the gcd's do:
+//   x >= y               x = x mod y
+//   x < y, x odd         the reciprocity law: (x/y) = ±(y/x) (- when both are 3 mod 4), swap
+//   x < y, x ≡ 0 mod 4   y = y mod x       ((x/y) has period x in y, and y stays odd)
+//   x < y, x ≡ 2 mod 4   y = y mod 4x      (period 4x), then once y < 4x:
+//                        x = y - x, odd   ((x/y) = (-1/y)·((y - x)/y): - when y ≡ 3 mod 4)
+// Each sign comes from the low bits, each quotient and comparison from the top ones: the steps are
+// taken from the top 62 bits - each kept only when the interval of the true value (the top bits ±
+// the cofactors' error) gives one answer - and applied to the whole numbers by one pass (Combine),
+// the low words followed exactly through the steps.
+
+// One pass of the steps from the top 62 bits; false when not one step could be told (then the
+// exact step). y odd, of two words or more.
+bool JacobiPass(Words& x, int& nx, Words& y, int& ny, Words& t1, Words& t2, int& s)
+{
+    int n = std::max(nx, ny);
+    const Words& top = nx > ny || (nx == ny && x[nx - 1] > y[ny - 1]) ? x : y;
+    int shift = (n - 1) * 64 + (64 - std::countl_zero(top[n - 1])) - 62;
+    // the top bits: x / 2^shift = xh + an error below ex = |ax| + |bx| (likewise y), with
+    // x = ax·X + bx·Y, y = ay·X + by·Y over the numbers at the pass's start
+    int64_t xh = (int64_t)Bits62(x, nx, shift), yh = (int64_t)Bits62(y, ny, shift);
+    if (xh < (int64_t(1) << 31) || yh < (int64_t(1) << 31)) return false;   // lengths far apart: the exact step
+    constexpr int64_t Cap = int64_t(Limit >> 2);
+    int64_t ax = 1, bx = 0, ay = 0, by = 1;
+    uint64_t lx = x[0], ly = y[0];
+    int sign = s, steps = 0;
+    auto abs = [](int64_t v) { return v < 0 ? -v : v; };
+    // c - q·a and d - q·b stay below 2^61 (|a|, |b|, |c|, |d| < 2^60): q·max(|a|, |b|) < 2^60
+    auto fits = [&](int64_t q, int64_t a, int64_t b)
+    {
+        int64_t m = std::max(abs(a), abs(b));
+        return ((uint64_t)q | (uint64_t)m) < (uint64_t(1) << 30) || q <= Cap / std::max<int64_t>(m, 1);
+    };
+    while (true)
+    {
+        int64_t ex = abs(ax) + abs(bx), ey = abs(ay) + abs(by);
+        int64_t xlo = xh - ex, ylo = yh - ey;
+        if (xlo < 1 || ylo < 1) break;
+        if (xh + ex < ylo)   // x < y for sure
+        {
+            if (lx & 1)   // reciprocity and swap
+            {
+                if ((lx & 3) == 3 && (ly & 3) == 3) sign = -sign;
+                std::swap(ax, ay);
+                std::swap(bx, by);
+                std::swap(xh, yh);
+                std::swap(lx, ly);
+            }
+            else
+            {
+                int64_t m = (lx & 3) == 0 ? 1 : 4;   // y mod x, or mod 4x
+                int64_t q = (yh + ey) / xlo / m;    // floor(floor(a / b) / m) = floor(a / bm), and 4x might not fit
+                if (q != (yh - ey) / (xh + ex) / m) break;
+                if (q >= 1)
+                {
+                    int64_t mq = m * q;
+                    if (!fits(mq, ax, bx)) break;
+                    ay -= mq * ax; by -= mq * bx; yh -= mq * xh; ly -= (uint64_t)mq * lx;
+                }
+                else   // x ≡ 2 mod 4, x < y < 4x: x = y - x
+                {
+                    ax = ay - ax; bx = by - bx; xh = yh - xh; lx = ly - lx;
+                    if ((ly & 3) == 3) sign = -sign;
+                }
+            }
+        }
+        else   // x = x mod y, when the quotient is sure
+        {
+            if (xlo < yh + ey) break;
+            int64_t q = (xh + ex) / ylo;
+            if (q != xlo / (yh + ey) || !fits(q, ay, by)) break;
+            ax -= q * ay; bx -= q * by; xh -= q * yh; lx -= (uint64_t)q * ly;
+        }
+        if (abs(ax) >= Cap || abs(bx) >= Cap || abs(ay) >= Cap || abs(by) >= Cap)
+            return false;   // never at 62 bits (the error stops a pass first): kept for safety
+        steps++;
+    }
+    if (steps == 0) return false;
+    // x' = |ax|·X - |bx|·Y in magnitude, y' = |by|·Y - |ay|·X: every value stays at most max(X, Y),
+    // so no row has two positive cofactors (but (1, 0) and (0, 1)) nor two negative
+    Combine(x, y, n, (uint64_t)abs(ax), (uint64_t)abs(bx), (uint64_t)abs(ay), (uint64_t)abs(by), t1, t2);
+    std::swap(x, t1);
+    std::swap(y, t2);
+    nx = Length(x, n + 1);
+    ny = Length(y, n + 1);
+    assert(x[0] == lx && y[0] == ly);
+    s = sign;
+    return true;
+}
+
+void Load(Words& w, const FullInt& v, int& n)
+{
+    Words vw = v.ToWords(WordOrder::LeastSignificantFirst);
+    std::fill(w.begin(), w.end(), 0);
+    std::copy(vw.begin(), vw.end(), w.begin());
+    n = Length(w, (int)vw.size());
+}
+
 }  // namespace
+
+namespace detail   // NumberTheory.cpp
+{
+int JacobiWords(uint64_t a, uint64_t n);
+
+// s·(x/y): x >= 0, y odd (little-endian words)
+int JacobiLehmer(const std::vector<uint64_t>& xw, const std::vector<uint64_t>& yw, int s)
+{
+    size_t n = std::max(xw.size(), yw.size()) + 1;
+    Words x(n), y(n), t1(n), t2(n);
+    std::copy(xw.begin(), xw.end(), x.begin());
+    std::copy(yw.begin(), yw.end(), y.begin());
+    int nx = Length(x, (int)xw.size()), ny = Length(y, (int)yw.size());
+    while (ny > 1)
+    {
+        if (nx == 1 && x[0] == 0) return 0;   // y > 1
+        if (JacobiPass(x, nx, y, ny, t1, t2, s)) continue;
+        // the exact step: a large quotient, or the top bits too short to tell
+        FullInt xi = FromLsf(x, nx), yi = FromLsf(y, ny);
+        if (xi >= yi) xi %= yi;
+        else if (x[0] & 1)
+        {
+            if ((x[0] & 3) == 3 && (y[0] & 3) == 3) s = -s;
+            std::swap(xi, yi);
+        }
+        else if ((x[0] & 3) == 0) yi %= xi;
+        else if (yi > (xi << 2)) yi %= (xi << 2);
+        else
+        {
+            xi = yi - xi;
+            if ((y[0] & 3) == 3) s = -s;
+        }
+        Load(x, xi, nx);
+        Load(y, yi, ny);
+    }
+    if (nx == 1 && x[0] == 0) return y[0] == 1 ? s : 0;
+    uint64_t d = y[0], rem = 0;   // x mod y by words
+    for (int i = nx - 1; i >= 0; i--) FullHelper::Div128(rem, x[i], d, &rem);
+    return s * JacobiWords(rem, d);
+}
+}  // namespace detail
 
 FullInt GreatestCommonDivisor(const FullInt& left, const FullInt& right)
 {

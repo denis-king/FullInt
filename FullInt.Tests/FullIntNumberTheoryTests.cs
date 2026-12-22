@@ -405,6 +405,70 @@ namespace FullNumerics.Tests
             Assert.ThrowsException<ArgumentException>(() => FullInt.JacobiSymbol(3, -5));
         }
 
+        // the binary algorithm on BigInteger: the factors 2 out, the reciprocity law
+        private static int JacobiBinary(BigInteger a, BigInteger n)
+        {
+            a %= n;
+            if (a.Sign < 0) a += n;
+            int r = 1;
+            while (!a.IsZero)
+            {
+                while (a.IsEven)
+                {
+                    a >>= 1;
+                    int m = (int)(n & 7);
+                    if (m == 3 || m == 5) r = -r;
+                }
+                var t = a; a = n; n = t;
+                if ((a & 3) == 3 && (n & 3) == 3) r = -r;
+                a %= n;
+            }
+            return n.IsOne ? r : 0;
+        }
+
+        // the Lehmer steps: long operands of every shape - consecutive Fibonacci numbers (all
+        // quotients 1), common factors, n - 1, powers of 2, x ≡ 2 mod 4, a short x under a long n;
+        // and Euler's criterion on the prime 2^521 - 1
+        [TestMethod]
+        public void JacobiSymbol_LongOperands()
+        {
+            void Check(BigInteger a, BigInteger n, string what)
+            {
+                if (n.IsEven) n += 1;
+                Assert.AreEqual(JacobiBinary(a, n), FullInt.JacobiSymbol((FullInt)a, (FullInt)n), what);
+            }
+            BigInteger f0 = 1, f1 = 2;
+            for (int i = 0; i < 2500; i++)
+            {
+                var f2 = f0 + f1; f0 = f1; f1 = f2;
+                if (i % 5 != 0) continue;
+                Check(f0, f1, "Fibonacci");
+                Check(f0 << 3, f1, "Fibonacci 8x");
+                Check(f0 << 1, f1, "Fibonacci 2x");
+            }
+            var rnd = new Random(2212);
+            for (int i = 0; i < 600; i++)
+            {
+                int w = 2 + rnd.Next(40);
+                var n = RandomPositive(rnd, w) | 1;
+                var k = RandomPositive(rnd, 1 + rnd.Next(3)) | 1;
+                Check(RandomBig(rnd, 45), n, "long");
+                Check(RandomPositive(rnd, w / 2 + 1) * k, (RandomPositive(rnd, w / 2 + 1) | 1) * k, "common factor");
+                Check(n - 1, n, "n - 1");
+                Check(BigInteger.One << rnd.Next(2600), n, "power of 2");
+                Check(RandomPositive(rnd, w) * 2 % n, n, "even");
+                Check(RandomPositive(rnd, 1), n, "short x");
+                Check(((n >> 1) | 3) - 1, n, "2 mod 4");
+            }
+            var p = (BigInteger.One << 521) - 1;
+            for (int i = 0; i < 100; i++)
+            {
+                var a = RandomBig(rnd, 12);
+                var e = BigInteger.ModPow(((a % p) + p) % p, (p - 1) / 2, p);
+                Assert.AreEqual(e.IsZero ? 0 : e.IsOne ? 1 : -1, FullInt.JacobiSymbol((FullInt)a, (FullInt)p), "Euler 2^521 - 1");
+            }
+        }
+
         [TestMethod]
         public void IsProbablePrime_Known()
         {

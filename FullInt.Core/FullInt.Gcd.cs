@@ -54,6 +54,145 @@ namespace FullNumerics
             return new FullInt(OfWords(d, rem));
         }
 
+        // ---- the Jacobi symbol, Lehmer's way ----
+        //
+        // s·(x/y) for y odd, x >= 0, by steps that are all linear in (x, y), so that they gather
+        // into cofactors as the gcd's do:
+        //   x >= y               x = x mod y
+        //   x < y, x odd         the reciprocity law: (x/y) = ±(y/x) (- when both are 3 mod 4), swap
+        //   x < y, x ≡ 0 mod 4   y = y mod x       ((x/y) has period x in y, and y stays odd)
+        //   x < y, x ≡ 2 mod 4   y = y mod 4x      (period 4x), then once y < 4x:
+        //                        x = y - x, odd   ((x/y) = (-1/y)·((y - x)/y): - when y ≡ 3 mod 4)
+        // Each sign comes from the low bits, each quotient and comparison from the top ones: the
+        // steps are taken from the top 62 bits - each kept only when the interval of the true value
+        // (the top bits ± the cofactors' error) gives one answer - and applied to the whole numbers
+        // by one pass (Combine), the low words followed exactly through the steps.
+        internal static int Jacobi(ulong[] xw, ulong[] yw, int s)
+        {
+            int n = Math.Max(xw.Length, yw.Length) + 1;
+            var x = new ulong[n];
+            var y = new ulong[n];
+            xw.AsSpan().CopyTo(x);
+            yw.AsSpan().CopyTo(y);
+            int nx = Length(x, xw.Length), ny = Length(y, yw.Length);
+            var t1 = new ulong[n];
+            var t2 = new ulong[n];
+            while (ny > 1)
+            {
+                if (nx == 1 && x[0] == 0) return 0;   // y > 1
+                if (JacobiPass(ref x, ref nx, ref y, ref ny, ref t1, ref t2, ref s)) continue;
+                // the exact step: a large quotient, or the top bits too short to tell
+                var xi = FullInt.FromWords(x.AsSpan(0, nx), WordOrder.LeastSignificantFirst);
+                var yi = FullInt.FromWords(y.AsSpan(0, ny), WordOrder.LeastSignificantFirst);
+                if (xi >= yi) xi %= yi;
+                else if ((x[0] & 1) != 0)
+                {
+                    if ((x[0] & 3) == 3 && (y[0] & 3) == 3) s = -s;
+                    var t = xi; xi = yi; yi = t;
+                }
+                else if ((x[0] & 3) == 0) yi %= xi;
+                else if (yi > xi << 2) yi %= xi << 2;
+                else
+                {
+                    xi = yi - xi;
+                    if ((y[0] & 3) == 3) s = -s;
+                }
+                Load(x, xi, out nx);
+                Load(y, yi, out ny);
+            }
+            if (nx == 1 && x[0] == 0) return y[0] == 1 ? s : 0;
+            ulong d = y[0], rem = 0;   // x mod y by words
+            for (int i = nx - 1; i >= 0; i--) FullHelper.Div128(rem, x[i], d, out rem);
+            return s * Primes.JacobiWords(rem, d);
+        }
+
+        // c - q·a and d - q·b stay below 2^61 (|a|, |b|, |c|, |d| < 2^60): q·max(|a|, |b|) < 2^60
+        private static bool Fits(long q, long a, long b)
+        {
+            long m = Math.Max(Math.Abs(a), Math.Abs(b));
+            return ((ulong)q | (ulong)m) < 1UL << 30 || q <= (Limit >> 2) / Math.Max(m, 1);
+        }
+
+        private static void Load(ulong[] w, FullInt v, out int n)
+        {
+            var vw = v.ToWords(WordOrder.LeastSignificantFirst);
+            Array.Clear(w, 0, w.Length);
+            vw.AsSpan().CopyTo(w);
+            n = Length(w, vw.Length);
+        }
+
+        // One pass of the steps from the top 62 bits; false when not one step could be told (then
+        // the exact step). y odd, of two words or more.
+        private static bool JacobiPass(ref ulong[] x, ref int nx, ref ulong[] y, ref int ny, ref ulong[] t1, ref ulong[] t2, ref int s)
+        {
+            int n = Math.Max(nx, ny);
+            ulong[] top = nx > ny || (nx == ny && x[nx - 1] > y[ny - 1]) ? x : y;
+            int shift = (n - 1) * 64 + (64 - FullHelper.LeadingZeroCount(top[n - 1])) - 62;
+            // the top bits: x / 2^shift = xh + an error below ex = |ax| + |bx| (likewise y), with
+            // x = ax·X + bx·Y, y = ay·X + by·Y over the numbers at the pass's start
+            long xh = (long)Bits62(x, nx, shift), yh = (long)Bits62(y, ny, shift);
+            if (xh < 1L << 31 || yh < 1L << 31) return false;   // lengths far apart: the exact step divides at once
+            const long Cap = Limit >> 2;
+            long ax = 1, bx = 0, ay = 0, by = 1;
+            ulong lx = x[0], ly = y[0];
+            int sign = s, steps = 0;
+            while (true)
+            {
+                long ex = Math.Abs(ax) + Math.Abs(bx), ey = Math.Abs(ay) + Math.Abs(by);
+                long xlo = xh - ex, ylo = yh - ey;
+                if (xlo < 1 || ylo < 1) break;
+                if (xh + ex < ylo)   // x < y for sure
+                {
+                    if ((lx & 1) != 0)   // reciprocity and swap
+                    {
+                        if ((lx & 3) == 3 && (ly & 3) == 3) sign = -sign;
+                        long t = ax; ax = ay; ay = t;
+                        t = bx; bx = by; by = t;
+                        t = xh; xh = yh; yh = t;
+                        ulong u = lx; lx = ly; ly = u;
+                    }
+                    else
+                    {
+                        long m = (lx & 3) == 0 ? 1 : 4;   // y mod x, or mod 4x
+                        long q = (yh + ey) / xlo / m;     // floor(floor(a / b) / m) = floor(a / bm), and 4x might not fit
+                        if (q != (yh - ey) / (xh + ex) / m) break;
+                        if (q >= 1)
+                        {
+                            long mq = m * q;
+                            if (!Fits(mq, ax, bx)) break;
+                            ay -= mq * ax; by -= mq * bx; yh -= mq * xh; ly -= (ulong)mq * lx;
+                        }
+                        else   // x ≡ 2 mod 4, x < y < 4x: x = y - x
+                        {
+                            ax = ay - ax; bx = by - bx; xh = yh - xh; lx = ly - lx;
+                            if ((ly & 3) == 3) sign = -sign;
+                        }
+                    }
+                }
+                else   // x = x mod y, when the quotient is sure
+                {
+                    if (xlo < yh + ey) break;
+                    long q = (xh + ex) / ylo;
+                    if (q != xlo / (yh + ey) || !Fits(q, ay, by)) break;
+                    ax -= q * ay; bx -= q * by; xh -= q * yh; lx -= (ulong)q * ly;
+                }
+                if (Math.Abs(ax) >= Cap || Math.Abs(bx) >= Cap || Math.Abs(ay) >= Cap || Math.Abs(by) >= Cap)
+                    return false;   // never at 62 bits (the error stops a pass first): kept for safety
+                steps++;
+            }
+            if (steps == 0) return false;
+            // x' = |ax|·X - |bx|·Y in magnitude, y' = |by|·Y - |ay|·X: every value stays at most
+            // max(X, Y), so no row has two positive cofactors (but (1, 0) and (0, 1)) nor two negative
+            Combine(x, y, n, (ulong)Math.Abs(ax), (ulong)Math.Abs(bx), (ulong)Math.Abs(ay), (ulong)Math.Abs(by), t1, t2);
+            Swap(ref x, ref t1);
+            Swap(ref y, ref t2);
+            nx = Length(x, n + 1);
+            ny = Length(y, n + 1);
+            System.Diagnostics.Debug.Assert(x[0] == lx && y[0] == ly);
+            s = sign;
+            return true;
+        }
+
         public static ulong OfWords(ulong a, ulong b)
         {
             if (a == 0) return b;

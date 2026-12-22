@@ -4,9 +4,9 @@ namespace FullNumerics
 {
     // The Jacobi symbol and probable primes.
     //
-    // JacobiSymbol: the binary algorithm - a reduced modulo n, the factors 2 taken out ((2/n) = -1
-    // for n ≡ 3, 5 mod 8), the reciprocity law to swap (a sign change when both are ≡ 3 mod 4);
-    // on words once both fit in one.
+    // JacobiSymbol: a reduced modulo n, then steps linear in both numbers gathered Lehmer's way
+    // (Gcd.Jacobi: remainders, the reciprocity law, the period of (x/y) in y); on words once n fits
+    // in one.
     //
     // IsProbablePrime: Baillie-PSW. Trial division by the primes below 1000 (a value below 10^6 is
     // then decided), a strong probable-prime test to base 2 (ModPow), and a strong Lucas test with
@@ -39,25 +39,8 @@ namespace FullNumerics
             if (n.IsOne) return 1;
             var x = a % n;
             if (x.IsNegative) x += n;
-            var y = new FullInt(n);
-            int result = 1;
-            while (!x.IsZero)
-            {
-                if (y.MagnitudeBitLength() <= 64) return result * JacobiWords((ulong)(x % y), (ulong)y);
-                long t = (long)FullInt.TrailingZeroCount(x);
-                if (t != 0)
-                {
-                    x >>= (int)t;
-                    ulong m8 = y.value[y.value.Length - 1] & 7;
-                    if ((t & 1) != 0 && (m8 == 3 || m8 == 5)) result = -result;
-                }
-                // reciprocity: both odd now
-                if ((x.value[x.value.Length - 1] & 3) == 3 && (y.value[y.value.Length - 1] & 3) == 3) result = -result;
-                var r = y % x;
-                y = x;
-                x = r;
-            }
-            return y.IsOne ? result : 0;
+            if (n.MagnitudeBitLength() <= 64) return JacobiWords((ulong)x, (ulong)n);
+            return Gcd.Jacobi(x.ToWords(WordOrder.LeastSignificantFirst), n.ToWords(WordOrder.LeastSignificantFirst), 1);
         }
 
         internal static int JacobiWords(ulong a, ulong n)   // n odd, a < n
