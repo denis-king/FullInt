@@ -1,20 +1,21 @@
-# FullDecimal reference tooling (stage 2 of docs/FULLDECIMAL_DESIGN.md): on a push / pull request to
-# master that touches FullDecimal/, and by hand. Nothing of the library exists yet (stage 4), so:
-# - the golden vectors are regenerated (Python decimal = libmpdec, gmpy2 = MPFR) and compared with
-#   the committed files, which also re-runs the generator's second, independent integer reference;
-# - the vectors are recomputed from C++ with the system's libmpdec (another build, the rules
-#   written again in FullDecimal.Cpp/tests/vectors_mpdec.cpp).
-# The C# vector reader runs locally in FullDecimal.Prototype ("vectors"); it joins CI with
-# FullDecimal.Tests. libmpdec and MPFR are test dependencies only.
+# FullDecimal (docs/FULLDECIMAL_DESIGN.md): on a push / pull request to master that touches
+# FullDecimal/ or the FullInt it builds on, and by hand.
+# - vectors: the golden vectors regenerated (Python decimal = libmpdec, gmpy2 = MPFR) and compared
+#   with the committed files (the generator's independent integer reference runs again); the C++
+#   library's tests (fulldecimal_tests: the vectors and the core cases, GCC) and the vectors
+#   recomputed with libmpdec from C++ (FullDecimal.Cpp/tests/vectors_mpdec.cpp);
+# - dotnet: FullDecimal.Tests (the vectors, the decimal differential tests, the invariants) on
+#   Linux net8.0 and Windows net8.0 + net48.
+# libmpdec and MPFR are test dependencies only.
 name: FullDecimal
 
 on:
   push:
     branches: [ master ]
-    paths: [ 'FullDecimal/**', '.github/workflows/fulldecimal.yml' ]
+    paths: [ 'FullDecimal/**', 'FullInt.Core/**', 'FullInt.Cpp/**', 'FullInt.Asm/**', '.github/workflows/fulldecimal.yml' ]
   pull_request:
     branches: [ master ]
-    paths: [ 'FullDecimal/**', '.github/workflows/fulldecimal.yml' ]
+    paths: [ 'FullDecimal/**', 'FullInt.Core/**', 'FullInt.Cpp/**', 'FullInt.Asm/**', '.github/workflows/fulldecimal.yml' ]
   workflow_dispatch:
 
 concurrency:
@@ -45,8 +46,31 @@ jobs:
           make -j"$(nproc)" > /dev/null
           sudo make install > /dev/null
           sudo ldconfig
-      - name: The C++ harness - the vectors recomputed with libmpdec
+      - name: C++ - the library's tests and the vectors recomputed with libmpdec
         run: |
           cmake -S FullDecimal/FullDecimal.Cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target fulldecimal_vectors_mpdec
+          cmake --build build --target fulldecimal_tests fulldecimal_vectors_mpdec
           ctest --test-dir build --output-on-failure
+
+  dotnet:
+    name: .NET ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-24.04, windows-2025 ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Tools (the FullInt native library of this machine)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm ninja-build
+      - name: FullDecimal.Tests (net8.0)
+        run: dotnet test FullDecimal/FullDecimal.Tests -c Release -f net8.0
+      - name: FullDecimal.Tests (net48)
+        if: runner.os == 'Windows'
+        run: dotnet test FullDecimal/FullDecimal.Tests -c Release -f net48

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- FullDecimal: arbitrary-precision decimal numbers on FullInt (docs/FULLDECIMAL_DESIGN.md).
+       Reaches FullInt through its public API only (no InternalsVisibleTo from FullInt): what builds
+       here against the repository's FullInt builds against the released package. -->
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <AssemblyName>FullDecimal</AssemblyName>
+    <RootNamespace>FullNumerics</RootNamespace>
+    <Version>0.1.0-dev</Version>
+    <!-- packaging (NuGet id, release notes, symbols) comes with stage 5 -->
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+    <PackageReference Include="System.Memory" Version="4.5.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\FullInt.Core\FullInt.Core.csproj" />
+    <!-- the 128-bit helpers (BigMul, Div128, LeadingZeroCount) with their netstandard2.0 fallbacks:
+         shared source, not a shared assembly (design A14) -->
+    <Compile Include="..\..\FullInt.Core\FullHelper.cs" Link="Linked\FullHelper.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FullDecimal.Tests" />
+  </ItemGroup>
+
+</Project>

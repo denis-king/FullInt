@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.21)
 
-# FullDecimal C++ (docs/FULLDECIMAL_DESIGN.md). Stage 1b: only the benchmark of the binary mantissa
-# against libmpdec; the library itself starts at stage 4.
+# FullDecimal C++ (docs/FULLDECIMAL_DESIGN.md): the library (target FullDecimal::FullDecimal, a port
+# of FullDecimal.Core; C# is master), its tests on the golden vectors, and the libmpdec benchmark
+# and harness of stages 1b / 2. Install rules and find_package(FullDecimal) come with stage 5.
 #
 # FullInt comes from this repository (add_subdirectory) unless a parent project already has it.
 # libmpdec is for the benchmarks and the reference harness only - FullDecimal never links it.
@@ -15,6 +16,27 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT TARGET FullInt::FullInt)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../FullInt.Cpp" fullint EXCLUDE_FROM_ALL)
 endif()
+
+add_library(fulldecimal STATIC src/FullDecimal.cpp)
+add_library(FullDecimal::FullDecimal ALIAS fulldecimal)
+target_include_directories(fulldecimal PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+target_link_libraries(fulldecimal PUBLIC FullInt::FullInt)
+target_compile_features(fulldecimal PUBLIC cxx_std_20)
+if(MSVC)
+    target_compile_options(fulldecimal PRIVATE /utf-8 /permissive- /W4)
+else()
+    target_compile_options(fulldecimal PRIVATE -Wall -Wextra)
+endif()
+
+# the golden vectors (stage 4 operations) and the core cases; needs no libmpdec
+enable_testing()
+add_executable(fulldecimal_tests tests/fulldecimal_tests.cpp)
+target_link_libraries(fulldecimal_tests PRIVATE FullDecimal::FullDecimal)
+target_compile_definitions(fulldecimal_tests PRIVATE FULLDECIMAL_VECTORS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../vectors")
+if(MSVC)
+    target_compile_options(fulldecimal_tests PRIVATE /utf-8 /permissive-)
+endif()
+add_test(NAME fulldecimal_tests COMMAND fulldecimal_tests)
 
 set(FULLDECIMAL_LIBMPDEC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../out/thirdparty/mpdecimal-src/mpdecimal-4.0.1/libmpdec"
     CACHE PATH "libmpdec (benchmarks and reference harness only): mpdecimal.h and the import library")
@@ -43,7 +65,6 @@ if(FULLDECIMAL_MPDEC_INCLUDE AND _mpdec_lib)
     endif()
 
     # stage 2: the vector harness (FullDecimal/vectors recomputed with libmpdec from C++); a test
-    enable_testing()
     add_executable(fulldecimal_vectors_mpdec tests/vectors_mpdec.cpp)
     target_include_directories(fulldecimal_vectors_mpdec PRIVATE "${FULLDECIMAL_MPDEC_INCLUDE}")
     target_link_libraries(fulldecimal_vectors_mpdec PRIVATE "${_mpdec_lib}")

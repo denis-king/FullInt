@@ -1,7 +1,7 @@
 # FullDecimal: design
 
-Status: **architecture settled; stages 1a, 1b and 2 done (§18, §19); next: 3 (FullInt, by the FullInt
-session) and 4 (the skeleton).** Nothing of the library itself is implemented yet.
+Status: **stages 1a, 1b, 2 and 4 done (§18-§20), stage 3 on FullInt's master (release pending);
+next: 5 (release tooling) and 6 (Round, `%`, conversions).** The skeleton core exists in C# and C++.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
 work.
 
@@ -16,13 +16,15 @@ History:
   measurement; Q1, Q3, Q11 closed ([§18](#18-stage-1a-results-2026-12-21)).
 - 2026-12-21: stages 1b (C++ against libmpdec) and 2 (the golden vectors and both harnesses);
   Q2 closed ([§19](#19-stages-1b-and-2-results-2026-12-21)).
+- 2026-12-22: stage 4, the skeleton core in C# and C++; Q4, Q5 (margin), Q15 closed; the text form
+  bounded ([§20](#20-stage-4-results-2026-12-22)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
 - [§9](#9-decisions) lists all decisions in one place.
 - [§10](#10-open-questions) lists what is still open, each with the stage that closes it.
 - [§11](#11-plan) is the plan, stage by stage, with entry and exit criteria.
-- §12-§17 are the notes and decisions as received; §18 and §19 the results of stages 1a, 1b, 2.
+- §12-§17 are the notes and decisions as received; §18-§20 the results of stages 1a, 1b, 2, 4.
 
 FullDecimal is the second member of the FullNumerics family: arbitrary-precision decimal numbers on
 top of FullInt. The goal is FullInt's: a fast library with a familiar .NET API, plus a C++ version
@@ -394,7 +396,10 @@ FullInt.sln                       solution folders per type
   rule to the new port; our own registry takes it at once.
 - Reserve / check the NuGet id `FullDecimal` (free on 2026-12-19).
 - **Stability promise:** the text format is stable (`Parse(ToString(x))` round-trips value and
-  scale; a negative scale prints in scientific form, `1E+3`); the hash is not.
+  scale); the hash is not. The form (§20): plain when scale ≥ 0 and the adjusted exponent
+  (digits − 1 − scale) ≥ −28 (`1.50`, `0.0001`: every `decimal` value prints as `decimal` prints
+  it), scientific otherwise (`1E+3`, `1.20E+4`, `1E-29`, `0E-40`): the text is never longer than
+  the mantissa plus 30 characters.
 
 ## 7. References: correctness first, then speed
 
@@ -470,7 +475,7 @@ rounded functions) and MPC (complex) are separate libraries on top of GMP. None 
 | A5 | Result scales: §2.5; scale overflow throws `OverflowException` | §2.5 |
 | A6 | Default rounding `HalfEven`, fixed | §3.3 |
 | A7 | `digits` = significant, `decimals` = after the point, in every signature | §3.1 |
-| A8 | Negative scale prints in scientific form; `Parse(ToString(x))` keeps the scale | §6.2 |
+| A8 | Negative scale prints in scientific form, and so does an adjusted exponent below −28 (§20); `Parse(ToString(x))` keeps the scale | §6.2 |
 | A9 | Comparisons through implicit conversions; `Equals(object)` only for FullDecimal | §3.5 |
 | A10 | From `decimal`: the scale kept; negative zero becomes zero with the same scale | §4 |
 | A11 | Stable text format promised; stable hash not | §6.2 |
@@ -506,8 +511,7 @@ Round; `gmpy2`; `allcr`).
 
 | # | Question | Close by |
 |---|---|---|
-| Q4 | Public accessors: `Mantissa`, `Scale`, `Precision`, `Sign`; is `Normalize()` / `StripTrailingZeros()` public | 4 |
-| Q5 | The exact scale margin (A3 invariant 6); the Sqrt scale for odd scales | 4 / 9a |
+| Q5 | The Sqrt scale for odd scales (the margin closed at stage 4) | 9a |
 | Q6 | Binary serialization (the compact layout must not leak); JSON (number or string) | 5 / 10 |
 | Q7 | The resource limit's value; the estimate formulas per operation | 7 (mechanism) / 9 (value) |
 | Q8 | Roots on the default path with max(precision, integer digits of the root); Exp / Log / trig exactly to `digits`; `Pow` with negative n by the division rule; Pow's exact cases | 9a |
@@ -515,7 +519,9 @@ Round; `gmpy2`; `allcr`).
 | Q12 | A convenience precision form in words | later |
 | Q13 | `IFloatingPoint` with constants; the function interfaces | 10 / later |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
-| Q15 | Which runtime the hot path is tuned for: the one-return form wins 2x on .NET 8 and costs ~25% on .NET 10 (§18); .NET 8 is out of support since 2026-11-10 | 4 |
+
+Closed by 4 (§20): **Q4** (accessors), **Q5** margin part (±(2^30 − 64) stays), **Q15** (the
+one-return form stays).
 
 Closed by 1b (§19): **Q2** (where FullInt needs speed: the list in §19).
 
@@ -537,7 +543,7 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | **2** ✅ done (§19) | Reference tooling: the Python generator (`decimal`, `gmpy2`) in `FullDecimal/tools` with vectors for both division paths (default: prec = max(19, integer digits); explicit: prec = digits), vector files, the `decimal` differential harness (C#), the C++ harness (libmpdec, MPFR, `mpq`) | the rules of §3 (fixed) | generator committed; harnesses run a trivial suite in CI | 1a, 1b |
 | **3** | FullInt prerequisites, by the FullInt session, in FullInt 1.0 preview.3: `RoundingMode`, `Divide(a, b, mode)`, `MultiplyByPow10`, `DivideByPow10`, `DivRemByPow10`, `GetDecimalDigitCount`, `IntegerSqrt(Rem)` / `IntegerRoot(Rem)` / `IsPerfectPower`; the cache with a memory bound; C# and C++ | 1a feedback on signatures | released in preview.3, tested against BigInteger / GMP | 1, 2 |
 | | **Status 2026-12-22:** all on master and tested (f20a9af, 95b9da4, 41a6de6, 4dcaab1, 18a6c84; 10^k cached below 1024). Not yet released: the package is still 1.0.0-preview.2. Open for FullInt: the hotspots of §19 (a short quotient in `DivideByPow10`, large ToString / Parse). Stage 4 does not wait for the release: it builds against master | | | |
-| **4** | Skeleton core: the struct and invariants, `+ − ×`, compare / Equals / the hash, conversions from integers and FullInt, invariant Parse / ToString (scientific form for negative scale); the C++ mirror | 1a, 2, `GetDecimalDigitCount` | golden vectors and `decimal` differential tests pass in C# and C++; Q4, Q5 (margin) closed | — |
+| **4** ✅ done (§20) | Skeleton core: the struct and invariants, `+ − ×`, compare / Equals / the hash, conversions from integers and FullInt, invariant Parse / ToString (scientific form for negative scale); the C++ mirror | 1a, 2, `GetDecimalDigitCount` | golden vectors and `decimal` differential tests pass in C# and C++; Q4, Q5 (margin) closed | — |
 | **5** | Release tooling for two packages: NuGet id, `pack`, `publish.yml` / `pipeline.yml` per package, vcpkg port `fulldecimal`, `update-registry.sh` for two ports, prefixed tags, the `FULLINT_VERSION` check; binary serialization decided (Q6) | 4 | a dry-run release of both packages from CI (artifacts, no upload) | 6 |
 | **6** | Skeleton rest: Round / Truncate / Floor / Ceiling with `RoundingMode`, round-to-significant-digits, `%`, DivRem, conversions with `decimal` and `double` (D11, D12), mixed operators | 4 | references pass, all modes | 5 |
 | **7** | Division and rounded arithmetic: the default path (A1), the explicit path (strict `digits`), D3, the ideal exponent; `Add` / `Subtract` / `Multiply(a, b, digits, mode)`; the resource rule's mechanism with a provisional limit | 6, FullInt preview.3 | references pass for both paths at precisions 1..10^4 in all modes; `x / 1 == x`, `x / 1.0 == x` properties | — |
@@ -880,4 +886,68 @@ binary mantissa (O1) pays off where the arithmetic is.
   exponent); the scales of exact `Exp` / `Ln` results (Q8); the exception for `Sqrt` of a negative
   value and `Ln` of x ≤ 0; `Round` to more decimals pads zeros (scale = decimals), unlike .NET's
   `Math.Round`: a line for the "Coming from decimal" page.
+
+## 20. Stage 4 results (2026-12-22)
+
+**What exists:**
+- **C#** `FullDecimal/FullDecimal.Core` (assembly `FullDecimal`, namespace `FullNumerics`,
+  netstandard2.0 + net8.0, `ProjectReference` to FullInt.Core, FullInt's public API only,
+  `FullHelper.cs` linked): the struct of §2.2 (variant B, 24 bytes) with its invariants; `+ − ×`
+  with the compact paths ported from the prototype under the hot path rules; unary −, `Abs`,
+  `Negate`, `Add` / `Subtract` / `Multiply`; `Compare` (D5) / `Equals` / `==` / `<` …, `Min` / `Max`;
+  the hash of §3.5; implicit conversions from every integer type, FullInt and `decimal` (A10);
+  invariant `Parse` / `TryParse` / `ToString`; `StripTrailingZeros`.
+- **C++** `FullDecimal.Cpp`: `include/fullnumerics/FullDecimal.h`, `src/FullDecimal.cpp`, target
+  `FullDecimal::FullDecimal` (static), `{ FullInt mantissa; int32_t scale; }`, the same operations,
+  the in-place `Add(r, a, b)` / `Subtract` / `Multiply`, `std::hash`, the `FULLINT_VERSION` check.
+- **Tests:** `FullDecimal/FullDecimal.Tests` (MSTest, net8.0 + net48): the vectors `add`, `sub`,
+  `mul`, `cmp` (each number token also through Parse, the constructor and the text round trip;
+  equal pairs by the hash), 3 × 200,000 differential cases against `decimal` (conversion and text,
+  exact `+ − ×`, compare / equality / hash), the invariants (canonical form, unsigned zero,
+  `default`, the mantissa never shared), text, parse rejects, the scale range. 17 tests, 0
+  failures on net8.0 and net48. C++ `fulldecimal_tests` (CTest, no libmpdec needed): the same
+  vectors plus the in-place forms and the core cases: 102,477 checks, 0 failures on MSVC and GCC
+  (Ubuntu 24.04).
+- **CI** (`fulldecimal.yml`): the C++ tests join the vector job; a .NET job on Linux (net8.0) and
+  Windows (net8.0 + net48). Not run on GitHub yet (not pushed).
+
+**Decisions taken here (changeable until frozen by a release):**
+- **Q4:** public `Mantissa` (a copy), `Scale`, `Sign`, `IsZero`, `IsNegative`, `Precision` (digits
+  of the mantissa, 1 for zero, as Java's `precision()`), `StripTrailingZeros()` (100 → `1E+2`, zero →
+  scale 0, as Java); `Zero`, `One`, `MinusOne`, `MaxScale`.
+- **Q5 (margin):** ±(2^30 − 64) stays.
+- **Q15:** the one-return form stays (it keeps .NET 8 on par with `decimal`; .NET 10 pays ~25% and
+  stays on par).
+- **The text form bounded** (amends A8): the plain form only while the adjusted exponent is ≥ −28;
+  below it scientific (`1E-29`). Found by the vectors: the plain form of `1e-1073741760` is a
+  billion zeros (the vector tests took 40 s each, 35 ms after). −28 keeps every `decimal` value in
+  `decimal`'s own text.
+- **Every small integer type has its own implicit conversion** (`sbyte`, `byte`, `short`, `ushort`,
+  `char`): with `int` and `uint` alone, `byte` is ambiguous (CS0457).
+
+**Found on the way:**
+- `FullInt.GetBitLength()` counts a negative value in two's complement (BigInteger's rule):
+  −2^96 reports 96 bits. The compact test goes by the magnitude's words instead; the vectors caught
+  it (2^96 boundary cases).
+- `Precision` of zero must be 1: the digit count of the compact form had returned 0.
+
+**A quick timing** (not a benchmark: interleaved minimum of 40 rounds, 1024 money-like pairs, the
+machine about 40% busy; ns per operation):
+
+| | .NET 8 decimal | .NET 8 FullDecimal | net48 decimal | net48 FullDecimal |
+|---|---|---|---|---|
+| `+` | 7.8 | 5.7 | 8.0 | 11.0 |
+| `+`, other scales | 8.5 | 7.6 | 14.6 | 14.1 |
+| `−` | 7.9 | 6.3 | 8.1 | 11.2 |
+| `×` | 7.5 | 6.2 | 13.2 | 8.3 |
+| compare, other scales | 4.5 | 5.9 | 9.4 | 8.9 |
+
+The production struct keeps the prototype's speed: on par with `decimal`, no allocation. The
+compare of other scales has no compact shortcut yet (it computes both digit counts); to look at in
+stage 11.
+
+**Left for later stages:** the resource rule (stage 7: a far alignment of two non-zero values, e.g.
+`1E+1073741760 + 1E-1073741760`, still tries to build the full mantissa); caching the digit count
+of the big form in its unused `_lo` / `_hi` (§19); install rules and `find_package(FullDecimal)`
+(stage 5).
 

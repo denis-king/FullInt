@@ -3,10 +3,10 @@
 `gen_vectors.py` writes the golden vectors in `../vectors/`. The C# and C++ harnesses read them; the
 files are committed, so the harnesses need no Python:
 - C++: `FullDecimal.Cpp/tests/vectors_mpdec.cpp` (target `fulldecimal_vectors_mpdec`, CTest
-  `vectors_mpdec`) recomputes every case with libmpdec from C++; from stage 4 it checks C++
-  FullDecimal as well;
-- C#: `FullDecimal.Prototype` mode `vectors` (`dotnet run -c Release -f net8.0 -- vectors`) runs
-  the operations the prototype has; from stage 4 the reader moves to `FullDecimal.Tests`.
+  `vectors_mpdec`) recomputes every case with libmpdec from C++; `FullDecimal.Cpp/tests/
+  fulldecimal_tests.cpp` (CTest `fulldecimal_tests`) checks C++ FullDecimal on the operations it has;
+- C#: `FullDecimal.Tests` (`VectorTests`) checks FullDecimal on the operations it has; the
+  prototype's mode `vectors` still runs its own.
 
 ## Running
 
