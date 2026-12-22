@@ -1,0 +1,361 @@
+# FullDecimal release, by hand only (Actions -> FullDecimal release -> Run workflow, the version typed
+# in). Its own version and tag (fulldecimal-v<version>), apart from FullInt's publish.yml.
+#   publish off (the default): a dry run - everything built and checked, the package and the C++
+#   archives kept as this run's artifacts, nothing published;
+#   publish on: then also nuget.org (Trusted Publishing, the environment nuget), the tag and the
+#   GitHub Release with the archives, the port in the vcpkg registry, checked by vcpkg install.
+# The steps:
+#   1. checks: a SemVer version agreeing with FullDecimal.Core.csproj, FullDecimal.Cpp/CMakeLists.txt
+#      and FullDecimal/CHANGELOG.md; for publishing also: new on nuget.org and as a tag, and the FullInt
+#      it depends on (FullInt.Core.csproj's version) on nuget.org and tagged;
+#   2. the tests (fulldecimal.yml);
+#   3. the package: packed, its contents and its FullInt dependency checked; installed on every
+#      platform with FullInt from nuget.org and run (pack/test) - skipped in a dry run while that
+#      FullInt version is not on nuget.org yet;
+#   4. the C++ archives: FullDecimal built against an installed FullInt, installed, a consumer built
+#      with find_package (Debug and Release) and run, then archived;
+#   5. publish (when asked).
+name: FullDecimal release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'The version: 0.1.0-preview.1'
+        required: true
+        type: string
+      publish:
+        description: 'Publish (off: a dry run, artifacts only)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: fulldecimal-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Checks
+    runs-on: ubuntu-24.04
+    outputs:
+      fullint: ${{ steps.c.outputs.fullint }}
+      fullint_on_nuget: ${{ steps.c.outputs.fullint_on_nuget }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: c
+        env:
+          V: ${{ inputs.version }}
+          PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || { echo "::error::not a version: $V"; exit 1; }
+          cs=$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' FullDecimal/FullDecimal.Core/FullDecimal.Core.csproj)
+          cm=$(sed -n 's/^project(FullDecimal VERSION \([0-9.]*\).*/\1/p' FullDecimal/FullDecimal.Cpp/CMakeLists.txt)$(sed -n 's/^set(FULLDECIMAL_VERSION_SUFFIX "\(.*\)").*/\1/p' FullDecimal/FullDecimal.Cpp/CMakeLists.txt)
+          [ "$cs" = "$V" ] || { echo "::error::FullDecimal.Core.csproj has <Version>$cs</Version>, not $V"; exit 1; }
+          [ "$cm" = "$V" ] || { echo "::error::FullDecimal.Cpp/CMakeLists.txt has the version $cm, not $V"; exit 1; }
+          awk -v h="## $V" '$0 == h {f=1; next} /^## /{f=0} f' FullDecimal/CHANGELOG.md | grep -q '[^[:space:]]' \
+            || { echo "::error::FullDecimal/CHANGELOG.md has no section \"## $V\" (or it is empty)"; exit 1; }
+          fi=$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' FullInt.Core/FullInt.Core.csproj)
+          echo "fullint=$fi" >> "$GITHUB_OUTPUT"
+          lfi=$(echo "$fi" | tr 'A-Z' 'a-z')
+          on=false
+          curl -fsS https://api.nuget.org/v3-flatcontainer/fullint/index.json | grep -q "\"$lfi\"" && on=true
+          echo "fullint_on_nuget=$on" >> "$GITHUB_OUTPUT"
+          echo "FullDecimal $V depends on FullInt $fi (on nuget.org: $on)"
+          if [ "$PUBLISH" = true ]; then
+            [ "$on" = true ] || { echo "::error::FullInt $fi is not on nuget.org: publish it first (the package would not restore)"; exit 1; }
+            gh api "repos/${{ github.repository }}/git/refs/tags/v$fi" > /dev/null 2>&1 \
+              || { echo "::error::the tag v$fi (FullInt) does not exist: the vcpkg port and the C++ archives need it"; exit 1; }
+            lv=$(echo "$V" | tr 'A-Z' 'a-z')
+            if curl -fsS https://api.nuget.org/v3-flatcontainer/fulldecimal/index.json 2> /dev/null | grep -q "\"$lv\""; then
+              echo "::error::FullDecimal $V is on nuget.org already"; exit 1
+            fi
+            if gh api "repos/${{ github.repository }}/git/refs/tags/fulldecimal-v$V" > /dev/null 2>&1; then
+              echo "::error::the tag fulldecimal-v$V exists already"; exit 1
+            fi
+          elif [ "$on" != true ]; then
+            echo "::warning::a dry run: FullInt $fi is not on nuget.org yet, the package install test is skipped (publishing would stop here)"
+          fi
+
+  tests:
+    needs: check
+    uses: ./.github/workflows/fulldecimal.yml
+
+  pack:
+    name: Pack
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Tools (FullInt's native library is built on the way)
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends nasm ninja-build > /dev/null
+      - name: The release notes (the version's CHANGELOG section)
+        run: |
+          V="${{ inputs.version }}"
+          awk -v h="## $V" '$0 == h {f=1; next} /^## /{f=0} f' FullDecimal/CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          printf '\nAll changes: https://github.com/denis-king/FullInt/blob/master/FullDecimal/CHANGELOG.md\n' >> notes.md
+          cat notes.md
+      - name: dotnet pack
+        run: >
+          dotnet pack FullDecimal/FullDecimal.Core -c Release -o out/nuget-fulldecimal
+          -p:Version=${{ inputs.version }} -p:FullDecimalReleaseNotesFile="$PWD/notes.md"
+      - name: The package's contents and its dependency
+        run: |
+          v=${{ inputs.version }}; fi=${{ needs.check.outputs.fullint }}
+          pkg=out/nuget-fulldecimal/FullDecimal.$v.nupkg
+          test -f "$pkg" && test -f out/nuget-fulldecimal/FullDecimal.$v.snupkg
+          unzip -l "$pkg" | awk 'NR > 3 { print $4 }' | grep -v '^$' | sort | tee contents.txt
+          for f in lib/net8.0/FullDecimal.dll lib/net8.0/FullDecimal.xml lib/netstandard2.0/FullDecimal.dll \
+                   lib/netstandard2.0/FullDecimal.xml README.md FullDecimal.nuspec; do
+            grep -qx "$f" contents.txt || { echo "::error::missing in the package: $f"; exit 1; }
+          done
+          if grep -q 'FullInt.dll' contents.txt; then echo "::error::the package carries FullInt.dll: it must depend on the FullInt package"; exit 1; fi
+          unzip -p "$pkg" FullDecimal.nuspec > FullDecimal.nuspec
+          for p in "<id>FullDecimal</id>" "<version>$v</version>" '<license type="expression">MIT</license>' \
+                   "<readme>README.md</readme>" "<dependency id=\"FullInt\" version=\"$fi\""; do
+            grep -qF "$p" FullDecimal.nuspec || { echo "::error::the nuspec lacks: $p"; cat FullDecimal.nuspec; exit 1; }
+          done
+          echo "the package is complete; it depends on FullInt >= $fi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuget-fulldecimal
+          path: |
+            out/nuget-fulldecimal/*.nupkg
+            out/nuget-fulldecimal/*.snupkg
+          if-no-files-found: error
+
+  package-test:
+    name: Package on ${{ matrix.runner }}
+    needs: [ check, pack ]
+    if: needs.check.outputs.fullint_on_nuget == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ windows-2025, ubuntu-24.04, ubuntu-24.04-arm, macos-15 ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuget-fulldecimal
+          path: out/nuget-fulldecimal
+      - name: Installed (FullDecimal from the artifact, FullInt from nuget.org) and run
+        run: dotnet run --project FullDecimal/pack/test -c Release -f net8.0 -p:FullDecimalVersion=${{ inputs.version }}
+      - name: .NET Framework
+        if: runner.os == 'Windows'
+        run: dotnet run --project FullDecimal/pack/test -c Release -f net48 -p:FullDecimalVersion=${{ inputs.version }}
+
+  # the C++ archives: headers, the static libraries (Release and Debug, the Debug one with a d), the
+  # find_package files and the license; FullInt comes from its own archive (or vcpkg), so the
+  # archive holds FullDecimal only. The oldest toolchain in reach on Linux (GCC 11, Ubuntu 22.04).
+  cpp-unix:
+    name: C++ ${{ matrix.platform }}
+    needs: check
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64, runner: ubuntu-22.04 }
+          - { platform: linux-arm64, runner: ubuntu-22.04-arm }
+          - { platform: macos-arm64, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends nasm ninja-build > /dev/null ;;
+            macOS) brew install ninja ;;
+          esac
+      - name: Build, install, check, pack
+        run: bash FullDecimal/FullDecimal.Cpp/tests/package/archive.sh "FullDecimal-cpp-${{ inputs.version }}-${{ matrix.platform }}" out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fulldecimal-cpp-${{ matrix.platform }}
+          path: out/*.tar.gz
+          if-no-files-found: error
+
+  cpp-windows:
+    name: C++ windows-${{ matrix.arch }}
+    needs: check
+    runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [ x64, x86 ]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, install, check, pack
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Invoke-Checked([scriptblock]$cmd) { & $cmd; if ($LASTEXITCODE) { throw "failed ($LASTEXITCODE): $cmd" } }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          $a = if ('${{ matrix.arch }}' -eq 'x64') { 'amd64' } else { 'x86' }
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=$a -host_arch=amd64"
+          $name = 'FullDecimal-cpp-${{ inputs.version }}-windows-${{ matrix.arch }}'
+          $w = "$env:RUNNER_TEMP/w".Replace('\', '/')
+          $fi = "$w/fullint"; $p = "$w/$name"
+          $gen = @('-G', 'Ninja Multi-Config')
+          Invoke-Checked { cmake -S FullInt.Cpp -B "$w/fi" @gen -DFULLINT_BUILD_TOOLS=OFF }
+          foreach ($c in 'Debug', 'Release') {
+            Invoke-Checked { cmake --build "$w/fi" --config $c --target fullint }
+            Invoke-Checked { cmake --install "$w/fi" --config $c --prefix $fi }
+          }
+          Invoke-Checked { cmake -S FullDecimal/FullDecimal.Cpp -B "$w/fd" @gen -DFULLDECIMAL_FIND_FULLINT=ON -DFULLDECIMAL_BUILD_TESTS=OFF "-DCMAKE_PREFIX_PATH=$fi" }
+          foreach ($c in 'Debug', 'Release') {
+            Invoke-Checked { cmake --build "$w/fd" --config $c }
+            Invoke-Checked { cmake --install "$w/fd" --config $c --prefix $p }
+          }
+          Get-ChildItem $p -Recurse -File | ForEach-Object { '  ' + $_.FullName.Substring($w.Length + 1) }
+          Invoke-Checked { cmake -S FullDecimal/FullDecimal.Cpp/tests/package -B "$w/pt" @gen "-DCMAKE_PREFIX_PATH=$fi;$p" }
+          foreach ($c in 'Debug', 'Release') {
+            Invoke-Checked { cmake --build "$w/pt" --config $c }
+            Write-Host "  $c`: " -NoNewline; Invoke-Checked { & "$w/pt/$c/package_test.exe" }
+          }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path $p -DestinationPath "out/$name.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fulldecimal-cpp-windows-${{ matrix.arch }}
+          path: out/*.zip
+          if-no-files-found: error
+
+  # ================================================================ publishing (when asked)
+  publish:
+    name: nuget.org and the GitHub Release
+    needs: [ check, tests, pack, package-test, cpp-unix, cpp-windows ]
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    environment: nuget
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: nuget-fulldecimal
+          path: out/nuget-fulldecimal
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fulldecimal-cpp-*
+          path: out/cpp
+          merge-multiple: true
+      - name: A short-lived nuget.org key (Trusted Publishing)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: Denys.Omelianenko
+      - name: dotnet nuget push
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          dotnet nuget push "out/nuget-fulldecimal/FullDecimal.${{ inputs.version }}.nupkg" --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json
+      - name: The tag and the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ inputs.version }}
+        run: |
+          (cd out/cpp && sha256sum FullDecimal-cpp-* | tee "FullDecimal-cpp-$V-SHA256SUMS.txt")
+          pre=""; case "$V" in *-*) pre="--prerelease";; esac
+          notes="NuGet: https://www.nuget.org/packages/FullDecimal/$V"$'\n'
+          notes="${notes}C++: the archives below (with FullInt ${{ needs.check.outputs.fullint }}'s), or the vcpkg port fulldecimal"$'\n'
+          notes="$notes"$'\n'"$(awk -v h="## $V" '$0 == h {f=1; next} /^## /{f=0} f' FullDecimal/CHANGELOG.md)"
+          gh release create "fulldecimal-v$V" out/nuget-fulldecimal/FullDecimal.$V.nupkg out/nuget-fulldecimal/FullDecimal.$V.snupkg out/cpp/* \
+            --target "${{ github.sha }}" --title "FullDecimal $V" --notes "$notes" $pre --latest=false
+
+  vcpkg:
+    name: The vcpkg registry
+    needs: publish
+    runs-on: ubuntu-24.04
+    outputs:
+      baseline: ${{ steps.push.outputs.baseline }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The port of fulldecimal-v${{ inputs.version }} into the branch vcpkg-registry
+        run: |
+          git fetch -q --tags origin
+          git fetch -q origin vcpkg-registry:vcpkg-registry
+          bash vcpkg/update-registry.sh "fulldecimal-v${{ inputs.version }}" "$RUNNER_TEMP/registry"
+      - name: Push
+        id: push
+        run: |
+          cd "$RUNNER_TEMP/registry"
+          git push origin vcpkg-registry
+          echo "baseline=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  vcpkg-test:
+    name: vcpkg install on ${{ matrix.triplet }}
+    needs: vcpkg
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { triplet: x64-windows, runner: windows-2025, arch: x64 }
+          - { triplet: x64-linux, runner: ubuntu-24.04 }
+          - { triplet: arm64-osx, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends nasm ninja-build > /dev/null ;;
+            macOS) brew install ninja ;;
+          esac
+      - name: vcpkg
+        run: |
+          git clone -q --depth 1 https://github.com/microsoft/vcpkg "$RUNNER_TEMP/vcpkg"
+          if [ "$RUNNER_OS" = Windows ]; then "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics; else "$RUNNER_TEMP/vcpkg/bootstrap-vcpkg.sh" -disableMetrics; fi
+      - name: A project using the registry
+        run: |
+          t="$RUNNER_TEMP/project"; mkdir -p "$t"
+          cp vcpkg/test-fulldecimal/vcpkg.json "$t/"
+          cat > "$t/vcpkg-configuration.json" <<EOF
+          {
+            "default-registry": { "kind": "git", "repository": "https://github.com/microsoft/vcpkg", "baseline": "$(git -C "$RUNNER_TEMP/vcpkg" rev-parse HEAD)" },
+            "registries": [
+              { "kind": "git", "repository": "${{ github.server_url }}/${{ github.repository }}", "reference": "vcpkg-registry",
+                "baseline": "${{ needs.vcpkg.outputs.baseline }}", "packages": [ "fullint", "fulldecimal" ] }
+            ]
+          }
+          EOF
+          cat "$t/vcpkg-configuration.json"
+      - name: Install, build, run
+        run: |
+          t="$RUNNER_TEMP/project"
+          tc="$RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake"
+          if [ "$RUNNER_OS" = Windows ]; then gen=(-A ${{ matrix.arch }}); exe="$t/build/Release/package_test.exe"
+          else gen=(-G Ninja -DCMAKE_BUILD_TYPE=Release); exe="$t/build/package_test"; fi
+          cmake -S FullDecimal/FullDecimal.Cpp/tests/package -B "$t/build" "${gen[@]}" -DCMAKE_TOOLCHAIN_FILE="$tc" \
+            -DVCPKG_MANIFEST_DIR="$t" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} \
+            || { cat "$t"/build/vcpkg-manifest-install.log 2> /dev/null | tail -60; exit 1; }
+          cmake --build "$t/build" --config Release
+          "$exe"

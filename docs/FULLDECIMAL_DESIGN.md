@@ -1,8 +1,8 @@
 # FullDecimal: design
 
-Status: **stages 1a, 1b, 2, 4, 6 and 7 done (§18-§22), stage 3 on FullInt's master (release
-pending); next: 5 (release tooling), then 7.1 (0.1-preview, after FullInt 1.0.0-preview.3).** The
-arithmetic of 0.1-preview exists in C# and C++.
+Status: **stages 1a, 1b, 2, 4, 5, 6 and 7 done (§18-§23), stage 3 on FullInt's master (release
+pending); next: 7.1 (0.1-preview), which waits for FullInt 1.0.0-preview.3 on nuget.org.** The
+arithmetic of 0.1-preview and its release tooling exist in C# and C++.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
 work.
 
@@ -23,13 +23,15 @@ History:
   ([§21](#21-stage-6-results-2026-12-22)).
 - 2026-12-22: stage 7, the rounded division, the rounded arithmetic, the resource rule
   ([§22](#22-stage-7-results-2026-12-22)).
+- 2026-12-22: stage 5, the release tooling of the second package; Q6 (binary part) closed
+  ([§23](#23-stage-5-results-2026-12-22)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
 - [§9](#9-decisions) lists all decisions in one place.
 - [§10](#10-open-questions) lists what is still open, each with the stage that closes it.
 - [§11](#11-plan) is the plan, stage by stage, with entry and exit criteria.
-- §12-§17 are the notes and decisions as received; §18-§22 the results of stages 1a, 1b, 2, 4, 6, 7.
+- §12-§17 are the notes and decisions as received; §18-§23 the results of stages 1a, 1b, 2, 4-7.
 
 FullDecimal is the second member of the FullNumerics family: arbitrary-precision decimal numbers on
 top of FullInt. The goal is FullInt's: a fast library with a familiar .NET API, plus a C++ version
@@ -517,7 +519,7 @@ Round; `gmpy2`; `allcr`).
 | # | Question | Close by |
 |---|---|---|
 | Q5 | The Sqrt scale for odd scales (the margin closed at stage 4) | 9a |
-| Q6 | Binary serialization (the compact layout must not leak); JSON (number or string) | 5 / 10 |
+| Q6 | JSON (number or string) (the binary part closed at stage 5, §23) | 10 |
 | Q7 | The resource limit's value (provisional 10^9 digits, §22) | 9 |
 | Q8 | Roots on the default path with max(precision, integer digits of the root); Exp / Log / trig exactly to `digits`; `Pow` with negative n by the division rule; Pow's exact cases | 9a |
 | Q10 | A global precision setting (not in 0.1-preview): needed at all? | after 0.1-preview |
@@ -549,7 +551,7 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | **3** | FullInt prerequisites, by the FullInt session, in FullInt 1.0 preview.3: `RoundingMode`, `Divide(a, b, mode)`, `MultiplyByPow10`, `DivideByPow10`, `DivRemByPow10`, `GetDecimalDigitCount`, `IntegerSqrt(Rem)` / `IntegerRoot(Rem)` / `IsPerfectPower`; the cache with a memory bound; C# and C++ | 1a feedback on signatures | released in preview.3, tested against BigInteger / GMP | 1, 2 |
 | | **Status 2026-12-22:** all on master and tested (f20a9af, 95b9da4, 41a6de6, 4dcaab1, 18a6c84; 10^k cached below 1024). Not yet released: the package is still 1.0.0-preview.2. Open for FullInt: the hotspots of §19 (a short quotient in `DivideByPow10`, large ToString / Parse). Stage 4 does not wait for the release: it builds against master | | | |
 | **4** ✅ done (§20) | Skeleton core: the struct and invariants, `+ − ×`, compare / Equals / the hash, conversions from integers and FullInt, invariant Parse / ToString (scientific form for negative scale); the C++ mirror | 1a, 2, `GetDecimalDigitCount` | golden vectors and `decimal` differential tests pass in C# and C++; Q4, Q5 (margin) closed | — |
-| **5** | Release tooling for two packages: NuGet id, `pack`, `publish.yml` / `pipeline.yml` per package, vcpkg port `fulldecimal`, `update-registry.sh` for two ports, prefixed tags, the `FULLINT_VERSION` check; binary serialization decided (Q6) | 4 | a dry-run release of both packages from CI (artifacts, no upload) | 6 |
+| **5** ✅ done (§23) | Release tooling for two packages: NuGet id, `pack`, `publish.yml` / `pipeline.yml` per package, vcpkg port `fulldecimal`, `update-registry.sh` for two ports, prefixed tags, the `FULLINT_VERSION` check; binary serialization decided (Q6) | 4 | a dry-run release of both packages from CI (artifacts, no upload) | 6 |
 | **6** ✅ done (§21) | Skeleton rest: Round / Truncate / Floor / Ceiling with `RoundingMode`, round-to-significant-digits, `%`, DivRem, conversions with `decimal` and `double` (D11, D12), mixed operators | 4 | references pass, all modes | 5 |
 | **7** ✅ done (§22) | Division and rounded arithmetic: the default path (A1), the explicit path (strict `digits`), D3, the ideal exponent; `Add` / `Subtract` / `Multiply(a, b, digits, mode)`; the resource rule's mechanism with a provisional limit | 6, FullInt preview.3 | references pass for both paths at precisions 1..10^4 in all modes; `x / 1 == x`, `x / 1.0 == x` properties | — |
 | **7.1** | **0.1-preview** on FullInt 1.0.0-preview.3: NuGet + C++ archive + port in our registry; "Coming from decimal" page, OPERATIONS-style reference, CHANGELOG | 5, 7 | published | 8 |
@@ -1032,4 +1034,56 @@ resource rule at every guarded place. C#: 34 tests on net8.0, 33 on net48, 0 fai
 decimal's 60 / 102 against 146; `a / b * c` 72 against 107 / 122 against 329; `Round(x, 2)` 16
 against 11 / 46 against 47 (it was 29 on .NET 8: the compact cut now divides one word directly when
 the mantissa fits one).
+
+## 23. Stage 5 results (2026-12-22)
+
+**What exists:** the second package released on its own, beside FullInt's tooling, without
+touching FullInt's workflows (one shared script changed, see below).
+- **NuGet** (`FullDecimal.Core.csproj`): id `FullDecimal`, version `0.1.0-preview.1`, MIT, README
+  (`FullDecimal/pack/README.md`: the rules, "Coming from decimal" in short, speed), symbols, release
+  notes from `FullDecimal/CHANGELOG.md`. The FullInt project reference becomes the package
+  dependency `FullInt >=` the version in `FullInt.Core.csproj` (the package carries no FullInt.dll).
+- **C++** (`FullDecimal.Cpp`): `FULLDECIMAL_FIND_FULLINT` (an installed FullInt through
+  `find_package`), `FULLDECIMAL_INSTALL` (install rules, `FullDecimalConfig.cmake` finding FullInt
+  1.0 as its dependency, `SameMinorVersion` while 0.x), `FULLDECIMAL_BUILD_TESTS`;
+  `<fullnumerics/FullDecimalVersion.h>` (`FULLDECIMAL_VERSION`, checked against `project()`);
+  `tests/package` (a consumer through `find_package`) and `tests/package/archive.sh` (the Unix
+  archive: FullDecimal only, FullInt comes from its own archive).
+- **vcpkg:** the port `vcpkg/port-fulldecimal` (from the tag `fulldecimal-v<version>`, depends on
+  `fullint >=` the FullInt version at the tag), `vcpkg/test-fulldecimal`. `vcpkg/update-registry.sh`
+  now takes either tag: `v<version>` → `fullint`, `fulldecimal-v<version>` → `fulldecimal`; the
+  baseline is merged (it used to be rewritten with `fullint` alone, which would have dropped a second
+  port), and a download that fails five times stops the script (it used to carry on with the hash
+  of an empty archive) - both checked on a copy of the real registry branch in a scratch clone.
+- **The workflow** `fulldecimal-release.yml` (by hand; `publish` off = a dry run): checks (the
+  versions of the csproj, CMake and CHANGELOG agree; for publishing also new on nuget.org and as a
+  tag, and the FullInt dependency on nuget.org and tagged), the tests (`fulldecimal.yml`, now also
+  callable), pack with the contents and the dependency checked, the package installed with FullInt
+  from nuget.org on Windows / Linux x64 / Linux ARM64 / macOS (net8.0, net48 on Windows) and run,
+  the C++ archives (Linux x64 and ARM64 on GCC 11, macOS ARM64, Windows x64 and x86; each built
+  against an installed FullInt, installed, a consumer built through `find_package` in Debug and
+  Release and run), then when asked: nuget.org (Trusted Publishing, the environment `nuget`), the
+  tag `fulldecimal-v<version>` and the Release with the archives and their SHA-256 sums (not marked
+  latest), the registry update and `vcpkg install fulldecimal` on Windows, Linux, macOS.
+- **Q6 (binary part) decided:** no binary serialization in 0.1 and no `[Serializable]` (the compact
+  layout stays internal; BinaryFormatter is obsolete); the stable form is the text, and JSON comes
+  with stage 10.
+
+**Checked locally:** the package packed (contents, the FullInt dependency); the package test with a
+locally packed FullInt of this master on net8.0 and net48 (with the FullInt of nuget.org it stops,
+as it must: see below); the C++ install with MSVC (Debug and Release, `find_package` consumer) and
+the Unix archive script on GCC 11 (Ubuntu 22.04); the registry script on a copy of the registry
+branch; the workflow YAML parsed. Not run on GitHub yet (nothing pushed); the publishing path can
+only run for real.
+
+**What 7.1 (0.1-preview) still needs:**
+1. **FullInt 1.0.0-preview.3 on nuget.org** (and its tag): FullDecimal calls `RoundingMode`,
+   `MultiplyByPow10`, `DivideByPow10`, `DivRemByPow10`, `GetDecimalDigitCount`. nuget.org lists
+   only 1.0.0-preview.1 today (2026-12-22); `FullInt.Core.csproj` still says preview.2. The release
+   check and the package test stop a FullDecimal release until it is there.
+2. **A Trusted Publishing policy on nuget.org** for this repository, the workflow
+   `fulldecimal-release.yml` and the environment `nuget` (the existing policy names publish.yml),
+   and the id `FullDecimal` checked free on nuget.org again.
+3. The "Coming from decimal" page and an OPERATIONS-style reference in docs (the README has the
+   short form).
 

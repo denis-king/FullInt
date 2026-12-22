@@ -11,6 +11,7 @@
 // exponent, only then aligned (D5); the hash (m mod p)·(10⁻¹)^scale mod p, p = 2^61 − 1 (§3.5).
 #pragma once
 
+#include <fullnumerics/FullDecimalVersion.h>
 #include <fullnumerics/FullInt.h>
 #include <fullnumerics/RoundingMode.h>
 #include <fullnumerics/Version.h>

@@ -10,13 +10,40 @@
     <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
     <AssemblyName>FullDecimal</AssemblyName>
     <RootNamespace>FullNumerics</RootNamespace>
-    <Version>0.1.0-dev</Version>
-    <!-- packaging (NuGet id, release notes, symbols) comes with stage 5 -->
-    <IsPackable>false</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- not every public member has an XML comment yet -->
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
+
+  <!-- the NuGet package (.github/workflows/fulldecimal-release.yml); the FullInt project reference
+       becomes the package dependency FullInt >= the version in FullInt.Core.csproj, which must be
+       on nuget.org before this package goes out (the workflow checks it) -->
+  <PropertyGroup>
+    <PackageId>FullDecimal</PackageId>
+    <Version>0.1.0-preview.1</Version>
+    <Authors>Denys Omelianenko</Authors>
+    <Description>Arbitrary-precision decimal numbers for .NET on FullInt: exact + - x, division to a chosen number of digits with every rounding mode, no 28-digit limit. A struct that keeps values up to 96 bits inside itself (on par with System.Decimal there, no allocation) and longer ones in FullInt, whose kernels make large numbers fast (multiplication and division several times faster than libmpdec, the library of Python's decimal). The text and the rules of System.Decimal where they overlap.</Description>
+    <PackageTags>decimal;bigdecimal;arbitrary-precision;bignum;money;math;numerics</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/denis-king/FullInt</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/denis-king/FullInt</PackageProjectUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReleaseNotes>A first preview. Changes: https://github.com/denis-king/FullInt/blob/master/FullDecimal/CHANGELOG.md</PackageReleaseNotes>
+    <Copyright>Copyright (c) 2026 Denys Omelianenko</Copyright>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <!-- the version's section of FullDecimal/CHANGELOG.md (the workflow cuts it out at pack time) -->
+    <PackageReleaseNotes Condition="'$(FullDecimalReleaseNotesFile)' != '' And Exists('$(FullDecimalReleaseNotesFile)')">$([System.IO.File]::ReadAllText('$(FullDecimalReleaseNotesFile)'))</PackageReleaseNotes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\pack\README.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
     <PackageReference Include="System.Memory" Version="4.5.5" />

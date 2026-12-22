@@ -1,0 +1,48 @@
+# FullDecimal
+
+Arbitrary-precision decimal numbers for .NET, on top of [FullInt](https://www.nuget.org/packages/FullInt).
+A `FullDecimal` is an integer mantissa and a decimal scale: `1.50` is 150 with scale 2. There is no
+28-digit limit, and `0.1 + 0.2 == 0.3` exactly.
+
+```csharp
+using FullNumerics;
+
+FullDecimal price = FullDecimal.Parse("19.99");
+FullDecimal total = price * 3;                              // 59.97, exact
+FullDecimal share = total / 7;                              // 8.567142857142857143 (19 digits by default)
+FullDecimal cents = FullDecimal.Round(share, 2);            // 8.57, half to even
+FullDecimal third = FullDecimal.Divide(1, 3, 50, RoundingMode.Down);   // 50 digits
+```
+
+## The rules
+
+- **Exact `+ − ×`.** No silent rounding; `Add`, `Subtract` and `Multiply(a, b, digits, mode)` round
+  when you ask them to.
+- **Division** to 19 significant digits by default (more when the quotient has more integer digits:
+  it never rounds left of the point), or to the digits you give, with any `RoundingMode`: `HalfEven`
+  (the default), `HalfUp`, `HalfDown`, `Down`, `Up`, `Floor`, `Ceiling`.
+- **Trailing zeros are kept** (`1.50` stays `1.50`) and compare equal to the shorter form
+  (`1.50 == 1.5`, the same hash).
+- **No NaN, no infinities, no negative zero.** Division by zero throws.
+- `Round`, `Truncate`, `Floor`, `Ceiling`, `RoundToPrecision` (significant digits), `%` and `DivRem`
+  (the integer quotient), conversions from and to every integer type, FullInt, `decimal`, `double`
+  and `float` (correctly rounded; from `double` the shortest decimal that converts back).
+- The text form is invariant and stable: `Parse(x.ToString())` gives back the same value and scale.
+
+## Coming from `decimal`
+
+- The default division precision is 19 digits, not 28–29: pass `digits` for more.
+- `+ − ×` never round, so a long chain of multiplications grows: round in loops (`Multiply(a, b, digits, mode)`).
+- `Round(x, decimals)` gives exactly `decimals` digits after the point, appending zeros
+  (`Round(1.5, 2)` is `1.50`).
+- `default(FullDecimal)` is zero.
+
+## Speed
+
+Values whose mantissa fits 96 bits live inside the struct, without allocation: `+ − ×` run on par
+with `decimal`, division and chains like `a / b * c` faster. Longer values use FullInt's assembly
+kernels and sub-quadratic algorithms.
+
+A preview: the API may still change before 1.0. Design and changes:
+https://github.com/denis-king/FullInt/blob/master/docs/FULLDECIMAL_DESIGN.md,
+https://github.com/denis-king/FullInt/blob/master/FullDecimal/CHANGELOG.md

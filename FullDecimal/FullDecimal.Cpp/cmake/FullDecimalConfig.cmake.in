@@ -1,0 +1,8 @@
+# find_package(FullDecimal): the imported target FullDecimal::FullDecimal (link this one); it needs
+# FullInt 1.0 or later, found here as well.
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(FullInt 1.0 CONFIG)
+include("${CMAKE_CURRENT_LIST_DIR}/FullDecimalTargets.cmake")
+check_required_components(FullDecimal)

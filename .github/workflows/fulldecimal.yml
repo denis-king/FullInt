@@ -17,9 +17,10 @@ on:
     branches: [ master ]
     paths: [ 'FullDecimal/**', 'FullInt.Core/**', 'FullInt.Cpp/**', 'FullInt.Asm/**', '.github/workflows/fulldecimal.yml' ]
   workflow_dispatch:
+  workflow_call:   # fulldecimal-release.yml: the tests before a release
 
 concurrency:
-  group: fulldecimal-${{ github.ref }}
+  group: fulldecimal-${{ github.workflow }}-${{ github.ref }}   # (called from the release: its own group)
   cancel-in-progress: true
 
 jobs:

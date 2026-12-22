@@ -2,30 +2,85 @@ cmake_minimum_required(VERSION 3.21)
 
 # FullDecimal C++ (docs/FULLDECIMAL_DESIGN.md): the library (target FullDecimal::FullDecimal, a port
 # of FullDecimal.Core; C# is master), its tests on the golden vectors, and the libmpdec benchmark
-# and harness of stages 1b / 2. Install rules and find_package(FullDecimal) come with stage 5.
+# and harness of stages 1b / 2.
 #
-# FullInt comes from this repository (add_subdirectory) unless a parent project already has it.
+# FullInt comes from this repository (add_subdirectory) unless a parent project already has it, or
+# FULLDECIMAL_FIND_FULLINT is on: then an installed FullInt 1.0+ (find_package; the vcpkg port and
+# the release archives build this way, so FullDecimal and FullInt are installed side by side).
+# Use from another CMake project:
+#   cmake --install <build> --prefix <dir> (with FULLDECIMAL_FIND_FULLINT=ON), then
+#   find_package(FullDecimal 0.1 CONFIG REQUIRED) and target_link_libraries(app PRIVATE FullDecimal::FullDecimal)
+#
 # libmpdec is for the benchmarks and the reference harness only - FullDecimal never links it.
 # Build it from source into out/thirdparty (see FullDecimal/tools/README.md) or point
 # FULLDECIMAL_LIBMPDEC_DIR at a directory with mpdecimal.h and the import library.
 project(FullDecimal VERSION 0.1.0 LANGUAGES CXX)
+# the pre-release part of this version ("" for a release); with PROJECT_VERSION the version of
+# FullDecimal/CHANGELOG.md's "## <version>" and of FullDecimal.Core.csproj (the release workflow
+# checks that they agree)
+set(FULLDECIMAL_VERSION_SUFFIX "-preview.1")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/fullnumerics/FullDecimalVersion.h" _fd_v REGEX "^#define FULLDECIMAL_VERSION_(MAJOR|MINOR|PATCH) ")
+string(REGEX REPLACE ".*MAJOR ([0-9]+).*MINOR ([0-9]+).*PATCH ([0-9]+).*" "\\1.\\2.\\3" _fd_v "${_fd_v}")
+if(NOT _fd_v VERSION_EQUAL PROJECT_VERSION)
+    message(FATAL_ERROR "include/fullnumerics/FullDecimalVersion.h says ${_fd_v}, project() says ${PROJECT_VERSION}")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+option(FULLDECIMAL_FIND_FULLINT "Use an installed FullInt (find_package) instead of the repository's" OFF)
+option(FULLDECIMAL_INSTALL "Generate the install rules (needs FULLDECIMAL_FIND_FULLINT)" ${FULLDECIMAL_FIND_FULLINT})
+option(FULLDECIMAL_BUILD_TESTS "Build the tests, the libmpdec benchmark and harness" ${PROJECT_IS_TOP_LEVEL})
+
+include(GNUInstallDirs)
+
 if(NOT TARGET FullInt::FullInt)
-    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../FullInt.Cpp" fullint EXCLUDE_FROM_ALL)
+    if(FULLDECIMAL_FIND_FULLINT)
+        find_package(FullInt 1.0 CONFIG REQUIRED)
+    else()
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../FullInt.Cpp" fullint EXCLUDE_FROM_ALL)
+    endif()
 endif()
 
 add_library(fulldecimal STATIC src/FullDecimal.cpp)
 add_library(FullDecimal::FullDecimal ALIAS fulldecimal)
-target_include_directories(fulldecimal PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+target_include_directories(fulldecimal PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_link_libraries(fulldecimal PUBLIC FullInt::FullInt)
 target_compile_features(fulldecimal PUBLIC cxx_std_20)
+# installed as FullDecimal::FullDecimal; the Debug library gets a d (fulldecimald.lib), as FullInt's
+set_target_properties(fulldecimal PROPERTIES EXPORT_NAME FullDecimal DEBUG_POSTFIX d)
 if(MSVC)
-    target_compile_options(fulldecimal PRIVATE /utf-8 /permissive- /W4)
+    target_compile_options(fulldecimal PRIVATE /utf-8 /permissive- /W4 /wd4702)   # C4702: from inlined branches of FullInt.h
 else()
     target_compile_options(fulldecimal PRIVATE -Wall -Wextra)
+endif()
+
+if(FULLDECIMAL_INSTALL)
+    if(NOT FULLDECIMAL_FIND_FULLINT)
+        message(FATAL_ERROR "FULLDECIMAL_INSTALL needs FULLDECIMAL_FIND_FULLINT=ON: an installed FullDecimal links an installed FullInt")
+    endif()
+    include(CMakePackageConfigHelpers)
+    set(FULLDECIMAL_CMAKE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/FullDecimal")
+    install(TARGETS fulldecimal EXPORT FullDecimalTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(FILES include/fullnumerics/FullDecimal.h include/fullnumerics/FullDecimalVersion.h
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/fullnumerics")
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../LICENSE" DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/FullDecimal")   # MIT
+    install(EXPORT FullDecimalTargets NAMESPACE FullDecimal:: DESTINATION "${FULLDECIMAL_CMAKE_DIR}")
+    configure_package_config_file(cmake/FullDecimalConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/FullDecimalConfig.cmake" INSTALL_DESTINATION "${FULLDECIMAL_CMAKE_DIR}")
+    # 0.x: only the same minor satisfies find_package(FullDecimal 0.1) (SemVer: 0.y changes may break)
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/FullDecimalConfigVersion.cmake"
+        COMPATIBILITY SameMinorVersion)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/FullDecimalConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/FullDecimalConfigVersion.cmake"
+        DESTINATION "${FULLDECIMAL_CMAKE_DIR}")
+endif()
+
+if(NOT FULLDECIMAL_BUILD_TESTS)
+    return()
 endif()
 
 # the golden vectors (stage 4 operations) and the core cases; needs no libmpdec

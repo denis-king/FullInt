@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A consumer of the FullDecimal package from out/nuget-fulldecimal, with its FullInt dependency
+       from nuget.org: it installs, it runs, a few results of every part are right. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net48</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <FullDecimalVersion Condition="'$(FullDecimalVersion)' == ''">0.1.0-preview.1</FullDecimalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="FullDecimal" Version="$(FullDecimalVersion)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,27 @@
+# FullDecimal changes
+
+The FullDecimal package (NuGet `FullDecimal`, C++ `FullDecimal::FullDecimal`, vcpkg port
+`fulldecimal`); its own versions, tags `fulldecimal-v<version>`. FullInt's changes: ../CHANGELOG.md.
+
+## 0.1.0-preview.1
+
+The first preview: the arithmetic of the type, C# and C++.
+
+- The type: an integer mantissa and a decimal scale (±(2^30 − 64)); values up to 96 bits inside the
+  struct, longer ones in FullInt; trailing zeros kept, equality and the hash by value; no NaN,
+  infinities or negative zero.
+- Exact `+ − ×`; rounded `Add` / `Subtract` / `Multiply(a, b, digits, mode)`.
+- Division: the default path (19 significant digits, more for more integer digits, never rounded
+  left of the point) and `Divide(a, b, digits, mode)`; exact quotients at the ideal scale.
+- `RoundingMode` (from FullInt): `HalfEven`, `HalfUp`, `HalfDown`, `Down`, `Up`, `Floor`, `Ceiling`;
+  C# also `MidpointRounding`.
+- `Round`, `Truncate`, `Floor`, `Ceiling`, `RoundToPrecision`; `%`, `Remainder`, `DivRem`.
+- Conversions: implicit from the integer types, FullInt and `decimal`; explicit to them; to
+  `double` / `float` correctly rounded; from them the shortest round-trip decimal, and
+  `FromDoubleExact`.
+- The invariant text form: plain down to 28 zeros after the point, scientific otherwise;
+  `Parse(ToString(x))` keeps value and scale.
+- A resource limit: a result estimated above 10^9 digits throws before any memory is taken.
+- Checked against golden vectors computed with Python's `decimal` (libmpdec) and an independent
+  integer reference, against `System.Decimal`, and against the correctly rounded parsers of .NET and
+  C++.
