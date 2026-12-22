@@ -1,10 +1,10 @@
 // The greatest common divisor, as FullInt.Core/FullInt.Gcd.cs. One word: binary (shifts and
 // subtractions). Longer: Lehmer's algorithm - the Euclidean quotients are found from the top bits
-// of both numbers (62 bits; 128 from GcdDoubleFrom words), their product is gathered in four
-// cofactors (up to 31 bits; 62), and one pass over the whole numbers applies them (that many bits
-// off each number a pass). Any matrix of determinant ±1 keeps the gcd, so a quotient that the top
-// bits got wrong costs only progress, never the result: the new numbers are taken as absolute
-// values. The numbers are worked in place as little-endian words.
+// of both numbers, their product is gathered in four cofactors (up to 31 bits; 62 from
+// GcdDoubleFrom words, in two halves: see Cofactors2x), and one pass over the whole numbers applies
+// them (that many bits off each number a pass). Any matrix of determinant ±1 keeps the gcd, so a
+// quotient that the top bits got wrong costs only progress, never the result: the new numbers are
+// taken as absolute values. The numbers are worked in place as little-endian words.
 #include <fullnumerics/FullInt.h>
 #include <fullnumerics/FullHelper.h>
 #include "HalfGcd.h"
@@ -20,17 +20,15 @@
 namespace fullnumerics
 {
 
-// from this length a pass gathers its cofactors from 128 bits (62-bit cofactors: half the passes
-// over the numbers, dearer steps); below, from 62 bits (31-bit cofactors, steps of one division).
-// Tests move it to run either way.
-int GcdDoubleFrom = 96;
+// from this length a pass gathers 62-bit cofactors in two halves (half the passes over the numbers);
+// below, 31-bit ones from the top 62 bits. Tests move it to run either way.
+int GcdDoubleFrom = 3;
 
 
 namespace
 {
 
 constexpr uint64_t Limit = 1ull << 62;   // the cofactors stay below it
-constexpr double Two64 = 18446744073709551616.0;
 
 using Words = std::vector<uint64_t>;
 
@@ -63,15 +61,6 @@ int Compare(const Words& x, int nx, const Words& y, int ny)
     return 0;
 }
 
-bool Less(uint64_t ah, uint64_t al, uint64_t bh, uint64_t bl) { return ah < bh || (ah == bh && al < bl); }
-
-void Sub(uint64_t& ah, uint64_t& al, uint64_t bh, uint64_t bl)
-{
-    uint64_t lo = al - bl;
-    ah = ah - bh - (al < bl ? 1 : 0);
-    al = lo;
-}
-
 // bits [shift, shift + 62) of x (zeros above n words)
 uint64_t Bits62(const Words& x, int n, int shift)
 {
@@ -98,113 +87,11 @@ void Top128(const Words& x, int n, int shift, uint64_t& hi, uint64_t& lo)
     }
 }
 
-// the long way, for quotients of 2^50 and more (the caller stops at 2^62 anyway)
-bool DivideExact(uint64_t ah, uint64_t al, uint64_t bh, uint64_t bl, uint64_t& q, uint64_t& rh, uint64_t& rl)
+// Knuth's algorithm L on two 62-bit values: the quotients that every pair in [uh, uh + 1) x
+// [vh, vh + 1) shares, the cofactors signed (up to about 31 bits)
+void KnuthL(uint64_t uh, uint64_t vh, int64_t& sa, int64_t& sb, int64_t& sc, int64_t& sd)
 {
-    q = 0;
-    rh = ah;
-    rl = al;
-    if (bh == 0)
-    {
-        if (rh >= bl) return false;   // the quotient takes more than a word
-        q = FullHelper::Div128(rh, rl, bl, &rl);
-        rh = 0;
-        return true;
-    }
-    // bh > 0: the quotient fits in a word. Estimate it from b's top word, normalized (at most 2
-    // too large), then correct
-    int s = std::countl_zero(bh);
-    uint64_t bn = s == 0 ? bh : (bh << s) | (bl >> (64 - s));
-    uint64_t a2 = s == 0 ? 0 : rh >> (64 - s);
-    uint64_t a1 = s == 0 ? rh : (rh << s) | (rl >> (64 - s));
-    uint64_t rem;
-    uint64_t qhat = a2 >= bn ? ~0ull : FullHelper::Div128(a2, a1, bn, &rem);
-    while (true)
-    {
-        uint64_t p0, p1b;
-        uint64_t p1a = FullHelper::BigMul(qhat, bl, &p0);
-        uint64_t p2 = FullHelper::BigMul(qhat, bh, &p1b);
-        uint64_t p1 = p1a + p1b;
-        if (p1 < p1a) p2++;
-        if (p2 == 0 && !Less(rh, rl, p1, p0))
-        {
-            Sub(rh, rl, p1, p0);
-            q = qhat;
-            return true;
-        }
-        qhat--;
-    }
-}
-
-// q = floor(a / b), r = a - q·b for 128-bit a >= b > 0; false when q would not fit in a word. The
-// quotient from doubles (53 bits: below 2^50 it is off by at most 1), then one correction, nearly
-// never taken: no branch on the quotient's value to mispredict.
-bool Divide(uint64_t ah, uint64_t al, uint64_t bh, uint64_t bl, uint64_t& q, uint64_t& rh, uint64_t& rl)
-{
-    double fq = ((double)ah * Two64 + (double)al) / ((double)bh * Two64 + (double)bl);
-    if (fq < (double)(1ull << 50))
-    {
-        q = (uint64_t)fq;
-        uint64_t pl, hl;
-        uint64_t ph = FullHelper::BigMul(q, bl, &pl);
-        uint64_t hh = FullHelper::BigMul(q, bh, &hl);
-        ph += hl;
-        if (hh == 0 && ph >= hl)   // q·b fits in 128 bits
-        {
-            rl = al - pl;
-            rh = ah - ph - (al < pl ? 1 : 0);
-            bool over = ah < ph || (ah == ph && al < pl);   // q·b > a: one too many
-            if (!over)
-            {
-                if (!Less(rh, rl, bh, bl)) { Sub(rh, rl, bh, bl); q++; }   // one too few
-                return true;
-            }
-            uint64_t lo = rl + bl;   // add b back
-            rh = rh + bh + (lo < bl ? 1 : 0);
-            rl = lo;
-            q--;
-            return true;
-        }
-    }
-    return DivideExact(ah, al, bh, bl, q, rh, rl);
-}
-
-// the cofactors from the top 128 bits (magnitudes: their signs alternate with the steps)
-void Cofactors128(const Words& u, int nu, const Words& v, int nv, uint64_t& a, uint64_t& b, uint64_t& c, uint64_t& d)
-{
-    int bits = (nu - 1) * 64 + (64 - std::countl_zero(u[nu - 1]));
-    int shift = std::max(bits - 128, 0);
-    bool exact = shift == 0;   // the top bits are the whole numbers
-    uint64_t ah, al, bh, bl;
-    Top128(u, nu, shift, ah, al);
-    Top128(v, nv, shift, bh, bl);
-    a = 1; b = 0; c = 0; d = 1;
-    while (true)
-    {
-        // a remainder of at least 66 bits: its quotient is (nearly always) the whole numbers' one
-        if (exact ? (bh | bl) == 0 : bh < 4) break;
-        uint64_t q, rh, rl;
-        if (!Divide(ah, al, bh, bl, q, rh, rl) || q >= Limit) break;
-        // |c'| = |a| + q·|c|, |d'| = |b| + q·|d|, both below 2^62
-        uint64_t nc, nd;
-        uint64_t hc = FullHelper::BigMul(q, c, &nc), hd = FullHelper::BigMul(q, d, &nd);
-        if ((hc | hd) != 0 || nc >= Limit || nd >= Limit) break;
-        nc += a;
-        nd += b;
-        if (nc >= Limit || nd >= Limit) break;
-        a = c; c = nc;
-        b = d; d = nd;
-        ah = bh; al = bl; bh = rh; bl = rl;
-    }
-}
-
-// the cofactors from the top 62 bits: Knuth's algorithm L, the quotients that the top bits and the
-// whole numbers share
-void Cofactors62(const Words& u, int nu, const Words& v, int nv, uint64_t& a, uint64_t& b, uint64_t& c, uint64_t& d)
-{
-    int shift = (nu - 1) * 64 + (64 - std::countl_zero(u[nu - 1])) - 62;
-    uint64_t uh = Bits62(u, nu, shift), vh = Bits62(v, nv, shift);
-    int64_t sa = 1, sb = 0, sc = 0, sd = 1;
+    sa = 1; sb = 0; sc = 0; sd = 1;
     while (true)
     {
         int64_t vc = (int64_t)vh + sc, vd = (int64_t)vh + sd;
@@ -215,54 +102,127 @@ void Cofactors62(const Words& u, int nu, const Words& v, int nv, uint64_t& a, ui
         t = sb - q * sd; sb = sd; sd = t;
         uint64_t tu = uh - (uint64_t)q * vh; uh = vh; vh = tu;
     }
-    a = (uint64_t)std::llabs(sa); b = (uint64_t)std::llabs(sb); c = (uint64_t)std::llabs(sc); d = (uint64_t)std::llabs(sd);
 }
 
-// the top word; a negative result (the signs of the step count, or a top quotient off) negated
-void Finish(Words& r, int n, int64_t top)
+uint64_t Magnitude(int64_t x) { return x < 0 ? 0 - (uint64_t)x : (uint64_t)x; }
+
+// the cofactors from the top 62 bits (magnitudes: their signs alternate with the steps)
+void Cofactors62(const Words& u, int nu, const Words& v, int nv, uint64_t& a, uint64_t& b, uint64_t& c, uint64_t& d)
 {
-    r[n] = (uint64_t)top;
-    if (top < 0)
+    int shift = (nu - 1) * 64 + (64 - std::countl_zero(u[nu - 1])) - 62;
+    int64_t sa, sb, sc, sd;
+    KnuthL(Bits62(u, nu, shift), Bits62(v, nv, shift), sa, sb, sc, sd);
+    a = Magnitude(sa); b = Magnitude(sb); c = Magnitude(sc); d = Magnitude(sd);
+}
+
+// s·X + t·Y mod 2^128, X and Y of 128 bits (h:l)
+void Row128(int64_t s, int64_t t, uint64_t xh, uint64_t xl, uint64_t yh, uint64_t yl, uint64_t& rh, uint64_t& rl)
+{
+    uint64_t pl, ql;
+    uint64_t ph = FullHelper::BigMul(Magnitude(s), xl, &pl) + Magnitude(s) * xh;
+    uint64_t qh = FullHelper::BigMul(Magnitude(t), yl, &ql) + Magnitude(t) * yh;
+    if (s < 0) { ph = ~ph + (pl == 0 ? 1 : 0); pl = 0 - pl; }
+    if (t < 0) { qh = ~qh + (ql == 0 ? 1 : 0); ql = 0 - ql; }
+    rl = pl + ql;
+    rh = ph + qh + (rl < pl ? 1 : 0);
+}
+
+// 62-bit cofactors at the price of 31-bit ones: algorithm L on the top 62 of the top 128 bits, its
+// matrix applied to those 128 bits (exact but for the cut-off low parts: an error below 2^31 of
+// the 128-bit unit, while the values keep about 97 bits), then algorithm L again on the top 62
+// bits of the results - taken only when they have 35 bits or more below them, so the error stays
+// under their last bit - and the two matrices multiplied (Euclidean steps both: the signs of the
+// entries alternate, their magnitudes add). Hardly ever a quotient of the second half is off
+// (the error moves the bounds of algorithm L by a fraction of the last bit); that costs progress
+// only, as any wrong step here. u of more than 128 bits.
+void Cofactors2x(const Words& u, int nu, const Words& v, int nv, uint64_t& a, uint64_t& b, uint64_t& c, uint64_t& d)
+{
+    int shift = (nu - 1) * 64 + (64 - std::countl_zero(u[nu - 1])) - 128;
+    uint64_t uh, ul, vh, vl;
+    Top128(u, nu, shift, uh, ul);
+    Top128(v, nv, shift, vh, vl);
+    int64_t sa, sb, sc, sd;
+    KnuthL(uh >> 2, vh >> 2, sa, sb, sc, sd);
+    a = Magnitude(sa); b = Magnitude(sb); c = Magnitude(sc); d = Magnitude(sd);
+    if (sb == 0) return;
+    uint64_t ph, pl, qh, ql;
+    Row128(sa, sb, uh, ul, vh, vl, ph, pl);
+    Row128(sc, sd, uh, ul, vh, vl, qh, ql);
+    if (ph == 0 || (int64_t)ph < 0 || (int64_t)qh < 0) return;   // (not seen: the first half alone)
+    int s2 = (128 - std::countl_zero(ph)) - 62;
+    if (s2 < 35) return;
+    uint64_t u2 = s2 >= 64 ? ph >> (s2 - 64) : (ph << (64 - s2)) | (pl >> s2);
+    uint64_t v2 = s2 >= 64 ? qh >> (s2 - 64) : (qh << (64 - s2)) | (ql >> s2);
+    int64_t ta, tb, tc, td;
+    KnuthL(u2, v2, ta, tb, tc, td);
+    if (tb == 0) return;
+    auto entry = [](int64_t p, int64_t q, int64_t r, int64_t s, uint64_t& out)   // |p·q| + |r·s| below Limit
     {
-        uint64_t carry = 1;
-        for (int i = 0; i <= n; i++)
-        {
-            uint64_t w = ~r[i] + carry;
-            carry = carry == 1 && w == 0 ? 1 : 0;
-            r[i] = w;
-        }
+        uint64_t l1, l2;
+        uint64_t h1 = FullHelper::BigMul(Magnitude(p), Magnitude(q), &l1), h2 = FullHelper::BigMul(Magnitude(r), Magnitude(s), &l2);
+        out = l1 + l2;
+        return (h1 | h2) == 0 && out >= l1 && out < Limit;
+    };
+    uint64_t na, nb, nc, nd;
+    if (!entry(ta, sa, tb, sc, na) || !entry(ta, sb, tb, sd, nb) || !entry(tc, sa, td, sc, nc) || !entry(tc, sb, td, sd, nd))
+        return;   // (not seen: the first half alone)
+    a = na; b = nb; c = nc; d = nd;
+}
+
+// a negative result (two's complement over n + 1 words) negated
+void Finish(Words& r, int n)
+{
+    if ((int64_t)r[n] >= 0) return;
+    uint64_t carry = 1;
+    for (int i = 0; i <= n; i++)
+    {
+        uint64_t w = ~r[i] + carry;
+        carry = carry == 1 && w == 0 ? 1 : 0;
+        r[i] = w;
     }
 }
 
-// r1 = |a·x - b·y|, r2 = |d·y - c·x| over n words and a top word; a, b, c, d < 2^62. One loop for
-// both: each word a·x - b·y (both below 2^126: the difference fits a signed 128 bits) plus the
-// signed carry of the word below - one carry chain a row.
+// x - y - borrow, the borrow out in borrow (0 / 1)
+inline uint64_t SubB(uint64_t x, uint64_t y, unsigned char& borrow)
+{
+#if defined(_MSC_VER) && defined(_M_X64)
+    uint64_t r;
+    borrow = _subborrow_u64(borrow, x, y, &r);
+    return r;
+#else
+    uint64_t r = x - y, t = r - borrow;
+    borrow = (unsigned char)((x < y) | (r < borrow));
+    return t;
+#endif
+}
+
+// r1 = |a·x - b·y|, r2 = |d·y - c·x| over n words and a top word; a, b, c, d < 2^62. One loop
+// for both, unsigned: each product's low word plus the carry word of the one below (a carry
+// chain a product), the two rows' sums subtracted with a borrow chain; a negative result (the
+// signs of the step count, or a top quotient off) negated at the end
 void Combine(const Words& x, const Words& y, int n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, Words& r1, Words& r2)
 {
-    int64_t k1 = 0, k2 = 0;
+    uint64_t ka = 0, kb = 0, kc = 0, kd = 0;
+    unsigned char b1 = 0, b2 = 0;
     for (int i = 0; i < n; i++)
     {
-        uint64_t xi = x[i], yi = y[i];
-        uint64_t la, lb, lc, ld;
+        uint64_t xi = x[i], yi = y[i], la, lb, lc, ld;
+        unsigned char k = 0;
         uint64_t ha = FullHelper::BigMul(xi, a, &la);
+        uint64_t s = FullHelper::AddC(la, ka, k); ka = ha + k; k = 0;
         uint64_t hb = FullHelper::BigMul(yi, b, &lb);
-        uint64_t lo = la - lb;
-        uint64_t hi = ha - hb - (la < lb ? 1 : 0);
-        uint64_t w = lo + (uint64_t)k1;
-        hi += (uint64_t)(k1 >> 63) + (w < lo ? 1 : 0);
-        r1[i] = w;
-        k1 = (int64_t)hi;
+        uint64_t t = FullHelper::AddC(lb, kb, k); kb = hb + k; k = 0;
+        r1[i] = SubB(s, t, b1);
         uint64_t hd = FullHelper::BigMul(yi, d, &ld);
+        s = FullHelper::AddC(ld, kd, k); kd = hd + k; k = 0;
         uint64_t hc = FullHelper::BigMul(xi, c, &lc);
-        lo = ld - lc;
-        hi = hd - hc - (ld < lc ? 1 : 0);
-        w = lo + (uint64_t)k2;
-        hi += (uint64_t)(k2 >> 63) + (w < lo ? 1 : 0);
-        r2[i] = w;
-        k2 = (int64_t)hi;
+        t = FullHelper::AddC(lc, kc, k); kc = hc + k;
+        r2[i] = SubB(s, t, b2);
     }
-    Finish(r1, n, k1);
-    Finish(r2, n, k2);
+    r1[n] = SubB(ka, kb, b1);
+    r2[n] = SubB(kd, kc, b2);
+    Finish(r1, n);
+    Finish(r2, n);
 }
 
 // One Lehmer pass (u >= v, v of two words or more); false when the top bits give no quotient or
@@ -270,7 +230,7 @@ void Combine(const Words& x, const Words& y, int n, uint64_t a, uint64_t b, uint
 bool LehmerStep(Words& u, int& nu, Words& v, int& nv, Words& t1, Words& t2)
 {
     uint64_t a, b, c, d;
-    if (nu >= GcdDoubleFrom) Cofactors128(u, nu, v, nv, a, b, c, d);
+    if (nu >= GcdDoubleFrom && nu >= 3) Cofactors2x(u, nu, v, nv, a, b, c, d);
     else Cofactors62(u, nu, v, nv, a, b, c, d);
     if (b == 0) return false;
     // (u, v) = ±(a·u - b·v), ±(d·v - c·u) over u's current words (v is zero above its own: written
@@ -454,7 +414,7 @@ int JacobiHalf(const FullInt& x, const FullInt& y)
         {
             FullInt su = u, sv = v;
             JacobiTrack st = t;
-            GcdReduce(u, v, &t);
+            GcdReduce(u, v, &t, false);
             // a normalization that acted, or residues that differ from the numbers': a step was off
             if (t.Broken || t.U != (int)(low(u) & 7) || t.V != (int)(low(v) & 7))
             {
@@ -489,11 +449,11 @@ int JacobiHalf(const FullInt& x, const FullInt& y)
 // values are made non-negative and ordered again after every product (rows negated or swapped with
 // them): any matrix of determinant ±1 keeps the gcd and the cofactors' relation.
 
-int GcdHalfFrom = 1024;          // words: the gcd goes through the half gcd from here (below, Lehmer with 128-bit
-                                 // cofactors is as fast; tests move it)
+int GcdHalfFrom = 384;           // words: the gcd goes through the half gcd from here (below, Lehmer's passes with
+                                 // 62-bit cofactors are as fast; tests move it)
 int GcdLeafBits = 64 * 64;       // the recursion's base: Lehmer's passes with the matrix
 int JacobiHalfFrom = 64;         // words: the Jacobi symbol through the half gcd from here (tests move it)
-int ExtendedGcdHalfFrom = 96;    // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
+int ExtendedGcdHalfFrom = 112;   // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
 
 namespace detail
 {
@@ -508,6 +468,25 @@ void GcdMatrix::LeftMultiply(const GcdMatrix& s)
 void GcdMatrix::Apply(FullInt& a, FullInt& b) const
 {
     FullInt na = M00 * a + M01 * b, nb = M10 * a + M11 * b;
+    a = std::move(na);
+    b = std::move(nb);
+}
+
+// (a, b) = M·(a, b) when the top parts (a >> k, b >> k) were reduced to (top_a, top_b) by M already:
+// M·(a1·2^k + a0, b1·2^k + b0) = (top_a, top_b)·2^k + M·(a0, b0), the products on the low k bits only
+void GcdMatrix::ApplyLow(FullInt& a, FullInt& b, const FullInt& top_a, const FullInt& top_b, int64_t k) const
+{
+    auto low = [k](const FullInt& x)   // x mod 2^k
+    {
+        if (x.GetBitLength() <= k) return x;
+        std::vector<uint64_t> w = x.ToWords(WordOrder::LeastSignificantFirst);
+        size_t n = (size_t)((k + 63) / 64);
+        w.resize(n);
+        if (k % 64) w[n - 1] &= (uint64_t(1) << (k % 64)) - 1;
+        return FullInt::FromWords(w, WordOrder::LeastSignificantFirst);
+    };
+    FullInt a0 = low(a), b0 = low(b);
+    FullInt na = (top_a << (int)k) + M00 * a0 + M01 * b0, nb = (top_b << (int)k) + M10 * a0 + M11 * b0;
     a = std::move(na);
     b = std::move(nb);
 }
@@ -781,7 +760,7 @@ namespace detail
 GcdMatrix GcdLeaf(FullInt& a, FullInt& b, int64_t stop, int columns) { return Leaf(a, b, stop, columns); }
 
 // the reduction above; a >= b >= 0
-GcdMatrix GcdReduce(FullInt& a, FullInt& b, JacobiTrack* track)
+GcdMatrix GcdReduce(FullInt& a, FullInt& b, JacobiTrack* track, bool matrix)
 {
     int64_t n = a.GetBitLength(), half = n / 2;
     if (b.GetBitLength() <= half + Margin) return GcdMatrix();
@@ -789,7 +768,7 @@ GcdMatrix GcdReduce(FullInt& a, FullInt& b, JacobiTrack* track)
     // 1. the top half
     FullInt a1 = a >> (int)half, b1 = b >> (int)half;
     GcdMatrix m = GcdReduce(a1, b1, track);
-    m.Apply(a, b);
+    m.ApplyLow(a, b, a1, b1, half);
     if (m.Normalize(a, b) && track) track->Broken = true;   // a step of the top part was off
     if (b.GetBitLength() <= half + Margin) return m;
     // 2. one division step
@@ -803,9 +782,10 @@ GcdMatrix GcdReduce(FullInt& a, FullInt& b, JacobiTrack* track)
     int64_t n2 = a.GetBitLength(), k = std::max<int64_t>(2 * half - n2, 0);
     FullInt a2 = a >> (int)k, b2 = b >> (int)k;
     GcdMatrix s = GcdReduce(a2, b2, track);
-    s.Apply(a, b);
+    if (k > 0) s.ApplyLow(a, b, a2, b2, k);
+    else { a = std::move(a2); b = std::move(b2); }
     if (s.Normalize(a, b) && track) track->Broken = true;
-    m.LeftMultiply(s);
+    if (matrix) m.LeftMultiply(s);   // (the callers that drop the matrix spare the product)
     return m;
 }
 
@@ -822,7 +802,7 @@ void HalfDown(FullInt& a, FullInt& b)
         int64_t before = a.GetBitLength();
         if (before - b.GetBitLength() <= 128)
         {
-            detail::GcdReduce(a, b);
+            detail::GcdReduce(a, b, nullptr, false);
             if (b.IsZero() || a.GetBitLength() < before) continue;
         }
         // far apart, or no reduction (b already near half of a): one division

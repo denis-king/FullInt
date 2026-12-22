@@ -21,7 +21,7 @@ namespace FullNumerics
     internal static partial class Gcd
     {
         internal static int HalfFrom = 384;         // words: the gcd goes through the half gcd from here (tests move it)
-        internal static int ExtendedHalfFrom = 64;  // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
+        internal static int ExtendedHalfFrom = 112; // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
         internal static int LeafBits = 64 * 64;  // the recursion's base: Lehmer's passes with the matrix
 
         private const int Margin = 64;          // bits kept above half by every reduction
@@ -48,6 +48,28 @@ namespace FullNumerics
                 var na = M00 * a + M01 * b;
                 var nb = M10 * a + M11 * b;
                 a = na; b = nb;
+            }
+
+            // (a, b) = M·(a, b) when the top parts (a >> k, b >> k) were reduced to (topA, topB) by
+            // M already: M·(a1·2^k + a0, b1·2^k + b0) = (topA, topB)·2^k + M·(a0, b0), the
+            // products on the low k bits only
+            internal void ApplyLow(ref FullInt a, ref FullInt b, FullInt topA, FullInt topB, long k)
+            {
+                var a0 = LowBits(a, k);
+                var b0 = LowBits(b, k);
+                var na = (topA << (int)k) + M00 * a0 + M01 * b0;
+                var nb = (topB << (int)k) + M10 * a0 + M11 * b0;
+                a = na; b = nb;
+            }
+
+            private static FullInt LowBits(FullInt x, long k)   // x mod 2^k, x >= 0
+            {
+                if (x.GetBitLength() <= k) return x;
+                var w = x.ToWords(WordOrder.LeastSignificantFirst);
+                int n = (int)((k + 63) / 64);
+                Array.Resize(ref w, n);
+                if (k % 64 != 0) w[n - 1] &= (1UL << (int)(k % 64)) - 1;
+                return FullInt.FromWords(w, WordOrder.LeastSignificantFirst);
             }
 
             // the values made non-negative and ordered (a >= b), the rows following them
@@ -77,7 +99,9 @@ namespace FullNumerics
         }
 
         // the reduction above; a >= b >= 0
-        internal static Matrix Reduce(ref FullInt a, ref FullInt b, JacobiTrack? track = null)
+        // (matrix false: the caller drops the matrix - its last product spared, the matrix returned
+        // incomplete)
+        internal static Matrix Reduce(ref FullInt a, ref FullInt b, JacobiTrack? track = null, bool matrix = true)
         {
             long n = a.GetBitLength(), half = n / 2;
             if (b.GetBitLength() <= half + Margin) return Matrix.Identity();
@@ -86,7 +110,7 @@ namespace FullNumerics
             var a1 = a >> (int)half;
             var b1 = b >> (int)half;
             var m = Reduce(ref a1, ref b1, track);
-            m.Apply(ref a, ref b);
+            m.ApplyLow(ref a, ref b, a1, b1, half);
             if (m.Normalize(ref a, ref b) && track != null) track.Broken = true;   // a step of the top part was off
             if (b.GetBitLength() <= half + Margin) return m;
             // 2. one division step
@@ -100,9 +124,10 @@ namespace FullNumerics
             var a2 = a >> (int)k;
             var b2 = b >> (int)k;
             var s = Reduce(ref a2, ref b2, track);
-            s.Apply(ref a, ref b);
+            if (k > 0) s.ApplyLow(ref a, ref b, a2, b2, k);
+            else { a = a2; b = b2; }
             if (s.Normalize(ref a, ref b) && track != null) track.Broken = true;
-            m.LeftMultiply(s);
+            if (matrix) m.LeftMultiply(s);
             return m;
         }
 
@@ -361,7 +386,7 @@ namespace FullNumerics
             private static int Two(int x) => (x & 7) == 3 || (x & 7) == 5 ? -1 : 1;
         }
 
-        internal static int JacobiHalfFrom = 128;   // words: below, Lehmer's way alone (tests move it)
+        internal static int JacobiHalfFrom = 64;    // words: below, Lehmer's way alone (tests move it)
 
         // (x/y), y odd and long, 0 <= x < y: the half gcd brings them down, the symbol followed;
         // Lehmer's way (Jacobi above) finishes
@@ -376,7 +401,7 @@ namespace FullNumerics
                 {
                     FullInt su = u, sv = v;
                     var st = t.Copy();
-                    Reduce(ref u, ref v, t);
+                    Reduce(ref u, ref v, t, false);
                     // a normalization that acted, or residues that differ from the numbers': a step was off
                     if (t.Broken || t.U != (int)(Low(u) & 7) || t.V != (int)(Low(v) & 7))
                     {
@@ -406,7 +431,7 @@ namespace FullNumerics
                 long before = a.GetBitLength();
                 if (before - b.GetBitLength() <= 128)
                 {
-                    Reduce(ref a, ref b);
+                    Reduce(ref a, ref b, null, false);
                     if (b.IsZero || a.GetBitLength() < before) continue;
                 }
                 // far apart, or no reduction (b already near half of a): one division

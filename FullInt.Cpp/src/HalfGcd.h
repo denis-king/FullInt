@@ -19,6 +19,8 @@ struct GcdMatrix
     FullInt M00{1}, M01{0}, M10{0}, M11{1};
     void LeftMultiply(const GcdMatrix& s);   // this = s·this
     void Apply(FullInt& a, FullInt& b) const;
+    // (a, b) = M·(a, b), the top parts (a >> k, b >> k) reduced by M to (top_a, top_b) already
+    void ApplyLow(FullInt& a, FullInt& b, const FullInt& top_a, const FullInt& top_b, int64_t k) const;
     bool Normalize(FullInt& a, FullInt& b);  // the values non-negative and ordered, the rows following; true when it acted
     void Step(const FullInt& q);             // one Euclidean step: (a, b) = (b, a - q·b)
 };
@@ -32,8 +34,9 @@ struct JacobiTrack
 };
 
 // a >= b >= 0 of n bits: (a, b) = M·(a, b) with b of about n/2 bits, M returned; track: the
-// Jacobi symbol followed through the steps (or null)
-GcdMatrix GcdReduce(FullInt& a, FullInt& b, JacobiTrack* track = nullptr);
+// Jacobi symbol followed through the steps (or null); matrix false: the matrix is dropped by the
+// caller (its last product spared, the matrix returned incomplete)
+GcdMatrix GcdReduce(FullInt& a, FullInt& b, JacobiTrack* track = nullptr, bool matrix = true);
 
 // Lehmer's passes with the matrix until b has at most stop bits (0: to the gcd, which a then holds);
 // columns: which of the matrix's columns are kept (1, 2 or 3; the others left 0)

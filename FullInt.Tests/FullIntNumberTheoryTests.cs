@@ -96,7 +96,8 @@ namespace FullNumerics.Tests
         [TestMethod]
         public void Gcd_BothCofactorWays()
         {
-            // the 62-bit and the 128-bit Lehmer passes at every length (the threshold moved)
+            // the Lehmer passes with 31-bit and with 62-bit (two-half) cofactors at every length (the
+            // threshold moved)
             int saved = Gcd.DoubleFrom;
             try
             {
@@ -117,6 +118,14 @@ namespace FullNumerics.Tests
                     for (int i = 0; i < 3000; i++) { var t = f0 + f1; f0 = f1; f1 = t; }
                     CheckGcd(f1, f0);
                     CheckGcd(BigInteger.Pow(2, 127) - 1, BigInteger.Pow(2, 126) + 12345);   // two words: exact top bits
+                    for (int i = 0; i < 300; i++)
+                    {
+                        // just over 128 bits (the two halves' window is nearly the whole numbers), and
+                        // lengths a word or more apart
+                        var top = BigInteger.Pow(2, 128 + rnd.Next(8));
+                        CheckGcd(top + RandomBig(rnd, 2), top / 2 + RandomBig(rnd, 2));
+                        CheckGcd(RandomBig(rnd, 3 + i % 5), RandomBig(rnd, 2 + i % 5));
+                    }
                 }
             }
             finally

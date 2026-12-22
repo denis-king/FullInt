@@ -208,6 +208,14 @@ void GcdAgainstGmp()
         for (int i = 0; i < 4000; i++) { FullInt t = f0 + f1; f0 = f1; f1 = t; }
         check(f1, f0);
         check(f1 * FullInt(6), f0 * FullInt(4));
+        for (int i = 0; i < 300; i++)
+        {
+            // just over 128 bits (the two halves' window is nearly the whole numbers), and lengths
+            // a word or more apart
+            FullInt top = FullInt(1) << (128 + (int)(rng() % 8));
+            check(top + Abs(RandomValue(2)), (top >> 1) + Abs(RandomValue(2)));
+            check(RandomValue(3 + i % 5), RandomValue(2 + i % 5));
+        }
     }
     GcdDoubleFrom = saved;
 }
