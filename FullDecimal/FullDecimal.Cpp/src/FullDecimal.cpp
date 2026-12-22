@@ -1,11 +1,14 @@
 // Port of FullDecimal/FullDecimal.Core (C# is master): + − ×, compare, the hash, the text form,
-// rounding, the integer division, the conversions with double / float and the integers.
+// rounding, the integer division, the conversions with double / float and the integers, roots and
+// powers, Exp and the logarithms.
 #include <fullnumerics/FullDecimal.h>
 
 #include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <ostream>
 #include <stdexcept>
 #include <string>
@@ -820,6 +823,732 @@ FullDecimal Pow(const FullDecimal& value, int32_t exponent, int32_t digits, Roun
     if (exponent >= 0) return RoundToPrecision(PowExact(value, exponent), digits, mode);
     if (value.IsZero()) throw std::domain_error("division by zero");
     return DivideCore(FullDecimal(1), PowExact(value, -(int64_t)exponent), digits, mode);
+}
+
+// ---------------------------------------------------------------- Exp, the logarithms, the fractional power (C# FullDecimal.Functions.cs)
+//
+// Correctly rounded by Ziv's strategy: an approximation in binary fixed point (an integer A at scale B
+// stands for A * 2^-B) with a proven error bound E, rounded when the whole interval rounds alike, else
+// again with more bits. C# and C++ may take different turns and still agree bit for bit.
+
+namespace {
+
+constexpr int32_t MaxFunctionDigits = 500000000;
+
+void CheckFunctionArguments(int32_t digits, RoundingMode mode)
+{
+    CheckMode(mode);
+    if (digits < 1) throw std::out_of_range("FullDecimal: digits must be at least 1.");
+    if (digits > MaxFunctionDigits) FullDecimal::CheckDigits(FullDecimal::ResourceDigits + 1);
+}
+
+int64_t StartBits(int32_t digits) { return 10LL * digits / 3 + 24; }
+int64_t NextBits(int64_t bits) { return bits + bits / 2 + 32; }
+
+int BitLength64(int64_t v)
+{
+    int n = 0;
+    for (uint64_t u = (uint64_t)v; u != 0; u >>= 1) n++;
+    return n;
+}
+
+FullInt One() { return FullInt(1); }
+
+// value * 2^(to - from), floor (exact when to >= from)
+FullInt Rescale(const FullInt& v, int64_t from, int64_t to)
+{
+    return to >= from ? v << (int)(to - from) : v >> (int)(from - to);
+}
+
+// ceil(e * 2^(to - from)) for e >= 0
+FullInt RescaleUp(const FullInt& e, int64_t from, int64_t to)
+{
+    if (to >= from) return e << (int)(to - from);
+    int sh = (int)(from - to);
+    FullInt q = e >> sh;
+    return (q << sh) == e ? q : q + One();
+}
+
+// trunc(x * 2^b): error < 1
+FullInt ToFixed(const FullDecimal& x, int64_t b)
+{
+    FullInt m = Abs(x.Mantissa());
+    int64_t s = x.Scale();
+    FullInt rem;
+    FullInt f = s >= 0 ? DivRemByPow10(m << (int)b, (int)s, rem) : MultiplyByPow10(m, (int)-s) << (int)b;
+    return x.IsNegative() ? -f : f;
+}
+
+// trailing zero bits of x > 0
+int64_t TrailingZeroBits(const FullInt& x) { return (x & -x).GetBitLength() - 1; }
+
+// ---- ln 2 and ln 10, cached at the largest precision asked so far
+
+struct LogConstantsCache
+{
+    int64_t bits;
+    FullInt ln2, ln10;
+};
+
+std::mutex g_logMutex;
+std::shared_ptr<const LogConstantsCache> g_logConstants;
+
+// atanh(1/q) * 2^w, within 2.1 units per term
+FullInt AtanhInverse(uint64_t q, int64_t w)
+{
+    FullInt t;
+    DivRem(&t, One() << (int)w, q);
+    FullInt sum = t, part;
+    uint64_t q2 = q * q;
+    for (uint64_t k = 3;; k += 2)
+    {
+        DivRem(&t, t, q2);
+        if (t.IsZero()) break;
+        DivRem(&part, t, k);
+        Add(sum, sum, part);
+    }
+    return sum;
+}
+
+// ln 2 = 14 atanh(1/31) + 10 atanh(1/49) + 6 atanh(1/161), ln 10 = 46, 34, 20 of the same
+std::shared_ptr<const LogConstantsCache> ComputeLogConstants(int64_t bits)
+{
+    int64_t w = bits + 2LL * BitLength64(bits) + 16;
+    FullInt a = AtanhInverse(31, w), b = AtanhInverse(49, w), c = AtanhInverse(161, w);
+    int sh = (int)(w - bits);
+    auto r = std::make_shared<LogConstantsCache>();
+    r->bits = bits;
+    r->ln2 = (a * FullInt(14) + b * FullInt(10) + c * FullInt(6)) >> sh;
+    r->ln10 = (a * FullInt(46) + b * FullInt(34) + c * FullInt(20)) >> sh;
+    return r;
+}
+
+// ln2 * 2^bits and ln10 * 2^bits, each within 2 units
+void LogConstants(int64_t bits, FullInt* ln2, FullInt* ln10)
+{
+    std::shared_ptr<const LogConstantsCache> c;
+    {
+        std::lock_guard<std::mutex> lock(g_logMutex);
+        c = g_logConstants;
+    }
+    if (!c || c->bits < bits)
+    {
+        c = ComputeLogConstants(std::max<int64_t>(bits, c ? c->bits * 2 : 512));
+        std::lock_guard<std::mutex> lock(g_logMutex);
+        if (!g_logConstants || g_logConstants->bits < c->bits) g_logConstants = c;
+    }
+    int shift = (int)(c->bits - bits);
+    if (ln2) *ln2 = c->ln2 >> shift;
+    if (ln10) *ln10 = c->ln10 >> shift;
+}
+
+// ---- rounding an interval
+
+// floor(a * 10^t / 2^b) for a >= 0
+FullInt FloorScaled(const FullInt& a, int64_t b, int64_t t)
+{
+    FullInt n = a;
+    if (t > 0) n = MultiplyByPow10(n, (int)t);
+    if (b > 0) n = n >> (int)b;
+    else if (b < 0) n = n << (int)-b;
+    if (t < 0)
+    {
+        FullInt rem;
+        n = DivRemByPow10(n, (int)-t, rem);
+    }
+    return n;
+}
+
+int64_t FloorDiv64(int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+// floor(log10(a * 2^-b)) for a > 0
+int64_t AdjustedExponent(const FullInt& a, int64_t b)
+{
+    int64_t est = FloorDiv64((a.GetBitLength() - 1 - b) * 30103, 100000);
+    while (true)
+    {
+        FullInt v = FloorScaled(a, b, -est);
+        if (v.IsZero()) { est--; continue; }
+        if (v.GetDecimalDigitCount() > 1) { est++; continue; }
+        return est;
+    }
+}
+
+// the true value in [(a - e) * 2^-b, (a + e) * 2^-b] * 10^tenPower is neither a decimal nor a
+// midpoint: rounded to exactly `digits` digits when the interval lies in one half unit
+bool TryRoundInterval(const FullInt& a, const FullInt& e, int64_t b, int32_t digits, RoundingMode mode, int64_t tenPower, FullDecimal& result)
+{
+    FullInt lo = a - e, hi = a + e;
+    if (lo.Sign() <= 0 && hi.Sign() >= 0) return false;
+    bool negative = hi.Sign() < 0;
+    if (negative)
+    {
+        FullInt t = -hi;
+        hi = -lo;
+        lo = t;
+    }
+    int64_t t10 = digits - 1 - AdjustedExponent(lo, b);
+    FullInt hl = FloorScaled(lo << 1, b, t10), hh = FloorScaled(hi << 1, b, t10);
+    if (hl != hh) return false;
+    FullInt q = hl >> 1;
+    int half = hl.IsEven() ? -1 : 1;
+    if (RoundAway(mode, negative, half, !q.IsEven()))
+    {
+        q += One();
+        if (q.GetDecimalDigitCount() > digits)
+        {
+            FullInt rem;
+            q = DivRemByPow10(q, 1, rem);
+            t10--;
+        }
+    }
+    result = FullDecimal(negative ? -q : q, FullDecimal::CheckScale(t10 - tenPower));
+    return true;
+}
+
+// ---- e^z
+
+// e^z for z = Z * 2^-bz +- EZ * 2^-bz with about `bits` bits of relative precision:
+// e^z in [(P - E) * 2^-W, (P + E) * 2^-W] * 10^K (reduced by K ln10, halved j times, Taylor, squared)
+void ExpFixed(const FullInt& z, const FullInt& ez, int64_t bz, int64_t bits, FullInt& p, FullInt& e, int64_t& w, int64_t& k)
+{
+    FullInt l64;
+    LogConstants(64, nullptr, &l64);
+    FullInt az64 = Abs(Rescale(z, bz, 64));
+    k = static_cast<int64_t>((az64 + (l64 >> 1)) / l64);
+    if (z.IsNegative()) k = -k;
+    int64_t ak = k < 0 ? -k : k;
+    int64_t b1 = bits + BitLength64(ak) + 8;
+    FullInt l10;
+    LogConstants(b1, nullptr, &l10);
+    FullInt r = Rescale(z, bz, b1) - l10 * FullInt(k);
+    FullInt er = RescaleUp(ez, bz, b1) + One() + FullInt(2 * ak);
+
+    int j = std::max(4, (int)(std::sqrt((double)bits) * 0.6));
+    w = bits + 2LL * j + 40;
+    int W = (int)w;
+    FullInt one = One() << W;
+    FullInt y = Rescale(r, b1 + j, w);
+    FullInt s = one, t = one;
+    int64_t n = 0;
+    while (true)
+    {
+        n++;
+        Multiply(t, t, y);
+        ShiftRight(t, t, W);
+        DivRem(&t, t, (uint64_t)n);
+        if (t.IsZero()) break;
+        Add(s, s, t);
+    }
+    for (int i = 0; i < j; i++)
+    {
+        Multiply(s, s, s);
+        ShiftRight(s, s, W);
+    }
+    p = s;
+    if (er.GetBitLength() > b1 - 24)
+    {
+        e = p;   // the argument is too coarse: no decision
+        return;
+    }
+    FullInt mag = (p >> W) + FullInt(2);
+    FullInt comp = (One() << (j + 1)) * FullInt(4 * n + 12);
+    FullInt arg = RescaleUp(er * FullInt(2), b1, w);
+    e = mag * (comp + arg) + FullInt(2);
+}
+
+// ---- ln
+
+const FullDecimal& Half() { static const FullDecimal v(FullInt(5), 1); return v; }
+const FullDecimal& Two() { static const FullDecimal v(2); return v; }
+
+bool InNearRange(const FullDecimal& x) { return FullDecimal::Compare(x, Half()) >= 0 && FullDecimal::Compare(x, Two()) < 0; }
+
+bool IsOneValue(const FullDecimal& x) { return x == FullDecimal(1); }
+
+void CheckLogArgument(const FullDecimal& x)
+{
+    if (x.Sign() <= 0) throw std::out_of_range("FullDecimal: the logarithm of a value that is not positive.");
+}
+
+int64_t LnExtraBits(const FullDecimal& x)
+{
+    if (!InNearRange(x)) return 2;
+    FullDecimal d = x - FullDecimal(1);
+    int64_t e1 = d.Precision() - 1 - d.Scale();
+    return e1 < 0 ? -e1 * 10 / 3 + 4 : 2;
+}
+
+// ln x for x > 0 with about `babs` bits of absolute precision (C# LnFixed)
+void LnFixed(const FullDecimal& x, int64_t babs, FullInt& a, FullInt& e, int64_t& w)
+{
+    FullInt m = Abs(x.Mantissa());
+    int64_t s = x.Scale(), d = x.Precision();
+    int64_t bigK = 0, pow10;
+    int k = 0;
+    if (InNearRange(x))
+        pow10 = s;
+    else
+    {
+        bigK = d - 1 - s;
+        pow10 = d - 1;
+        FullInt rem;
+        int64_t lead = d >= 2 ? static_cast<int64_t>(DivRemByPow10(m, (int)(d - 2), rem)) : static_cast<int64_t>(m) * 10;
+        k = lead >= 60 ? 3 : lead >= 30 ? 2 : lead >= 15 ? 1 : 0;
+    }
+    int jdef = std::max(0, (int)(std::sqrt((double)babs) * 0.5));
+    int kbits = BitLength64(bigK < 0 ? -bigK : bigK);
+    w = babs + jdef + BitLength64(babs) + kbits + 12;
+    int W = (int)w;
+    FullInt one = One() << W;
+    FullInt rem;
+    FullInt y = DivRemByPow10(m << (W - k), (int)pow10, rem);
+    int j = (Abs(y - one) >> (W - 8)).IsZero() ? 0 : jdef;
+    for (int i = 0; i < j; i++) y = IntegerSqrt(y << W);
+    FullInt num = y - one;
+    bool negative = num.IsNegative();
+    FullInt z = (Abs(num) << W) / (y + one);
+    FullInt z2 = (z * z) >> W;
+    FullInt sum = z, term = z, part;
+    int64_t n = 1;
+    for (uint64_t i = 3;; i += 2)
+    {
+        Multiply(term, term, z2);
+        ShiftRight(term, term, W);
+        if (term.IsZero()) break;
+        DivRem(&part, term, i);
+        Add(sum, sum, part);
+        n++;
+    }
+    if (negative) sum = -sum;
+    a = sum << (j + 1);
+    e = FullInt(2 * n + 8) << (j + 1);
+    if (k != 0 || bigK != 0)
+    {
+        FullInt l2, l10;
+        LogConstants(w, &l2, &l10);
+        a = a + l2 * FullInt(k) + l10 * FullInt(bigK);
+        e = e + FullInt(2LL * k + 2 * (bigK < 0 ? -bigK : bigK) + 1);
+    }
+}
+
+FullDecimal ExactInteger(int64_t k, int32_t digits, RoundingMode mode)
+{
+    FullDecimal v(k);
+    return v.Precision() <= digits ? v : RoundToPrecision(v, digits, mode);
+}
+
+FullDecimal ExpCore(const FullDecimal& x, int32_t digits, RoundingMode mode)
+{
+    if (x.IsZero()) return FullDecimal(1);
+    int64_t ax = x.Precision() - 1 - x.Scale();
+    if (ax < -(digits + 3LL))
+    {
+        FullInt p = MultiplyByPow10(One(), digits + 5);
+        p = x.IsNegative() ? p - One() : p + One();
+        return RoundToPrecision(FullDecimal(p, digits + 5), digits, mode);
+    }
+    if (ax >= 10) throw std::overflow_error("FullDecimal: Exp of a value this far from zero leaves the scale range.");
+    int64_t bits = StartBits(digits);
+    while (true)
+    {
+        int64_t bz = bits + 40;
+        FullInt p, e;
+        int64_t w, k;
+        ExpFixed(ToFixed(x, bz), One(), bz, bits, p, e, w, k);
+        FullDecimal r;
+        if (TryRoundInterval(p, e, w, digits, mode, k, r)) return r;
+        bits = NextBits(bits);
+    }
+}
+
+FullDecimal LogCore(const FullDecimal& x, int32_t digits, RoundingMode mode)
+{
+    CheckLogArgument(x);
+    if (IsOneValue(x)) return FullDecimal();
+    int64_t bits = StartBits(digits), extra = LnExtraBits(x);
+    while (true)
+    {
+        FullInt a, e;
+        int64_t w;
+        LnFixed(x, bits + extra, a, e, w);
+        FullDecimal r;
+        if (TryRoundInterval(a, e, w, digits, mode, 0, r)) return r;
+        bits = NextBits(bits);
+    }
+}
+
+FullDecimal Log10Core(const FullDecimal& x, int32_t digits, RoundingMode mode)
+{
+    CheckLogArgument(x);
+    FullDecimal st = x.StripTrailingZeros();
+    if (st.Mantissa().IsOne()) return ExactInteger(-(int64_t)st.Scale(), digits, mode);
+    int64_t bits = StartBits(digits), extra = LnExtraBits(x);
+    while (true)
+    {
+        FullInt a, e, l10;
+        int64_t w;
+        LnFixed(x, bits + extra, a, e, w);
+        LogConstants(w, nullptr, &l10);
+        int W = (int)w;
+        FullInt q = (a << W) / l10;
+        FullInt eq = (e + ((Abs(q) >> W) + One()) * FullInt(2)) / FullInt(2) + FullInt(2);
+        FullDecimal r;
+        if (TryRoundInterval(q, eq, w, digits, mode, 0, r)) return r;
+        bits = NextBits(bits);
+    }
+}
+
+bool TryLog2Exact(const FullDecimal& x, int64_t& k)
+{
+    FullDecimal st = x.StripTrailingZeros();
+    const FullInt& m = st.Mantissa();
+    int32_t s = st.Scale();
+    if (s == 0 && m.IsPowerOfTwo())
+    {
+        k = m.GetBitLength() - 1;
+        return true;
+    }
+    if (s > 0 && m.GetDecimalDigitCount() == (int64_t)std::floor(s * 0.69897000433601880479) + 1 && m == Pow(FullInt(5), s))
+    {
+        k = -s;
+        return true;
+    }
+    return false;
+}
+
+FullDecimal Log2Core(const FullDecimal& x, int32_t digits, RoundingMode mode)
+{
+    CheckLogArgument(x);
+    int64_t k;
+    if (TryLog2Exact(x, k)) return ExactInteger(k, digits, mode);
+    int64_t bits = StartBits(digits), extra = LnExtraBits(x);
+    while (true)
+    {
+        FullInt a, e, l2;
+        int64_t w;
+        LnFixed(x, bits + extra, a, e, w);
+        LogConstants(w, &l2, nullptr);
+        int W = (int)w;
+        FullInt q = (a << W) / l2;
+        FullInt eq = (e + ((Abs(q) >> W) + One()) * FullInt(2)) * FullInt(3) / FullInt(2) + FullInt(2);
+        FullDecimal r;
+        if (TryRoundInterval(q, eq, w, digits, mode, 0, r)) return r;
+        bits = NextBits(bits);
+    }
+}
+
+// Log(x, b) = p/q exactly when x^q = b^p, a finite decimal for q = 2^i 5^j (C# TryExactLog)
+bool TryExactLog(const FullDecimal& x, const FullDecimal& b, const FullInt& approx, int64_t w, int32_t digits, RoundingMode mode, FullDecimal& result)
+{
+    bool negative = approx.IsNegative();
+    FullInt num = Abs(approx), den = One() << (int)w;
+    FullDecimal xs = x.StripTrailingZeros(), bs = b.StripTrailingZeros();
+    int64_t px = xs.Precision(), pb = bs.Precision();
+    int64_t p0 = 0, q0 = 1, p1 = 1, q1 = 0;
+    for (int i = 0; i < 64 && !den.IsZero(); i++)
+    {
+        FullInt aq = num / den;
+        if (aq.GetBitLength() > 40) break;
+        int64_t ai = static_cast<int64_t>(aq);
+        FullInt rest = num - aq * den;
+        num = den;
+        den = rest;
+        if (ai > (1LL << 21) || (ai != 0 && q1 > (1LL << 21) / std::max<int64_t>(1, ai))) break;
+        int64_t p2 = ai * p1 + p0, q2 = ai * q1 + q0;
+        p0 = p1; q0 = q1; p1 = p2; q1 = q2;
+        if (q2 > (1LL << 20)) break;
+        int64_t qq = q2;
+        while (qq % 2 == 0) qq /= 2;
+        while (qq % 5 == 0) qq /= 5;
+        if (qq != 1 || p2 == 0) continue;
+        if (q2 * px + p2 * pb > 200000) continue;
+        int64_t sp = negative ? -p2 : p2;
+        FullDecimal lhs = PowExact(xs, q2);
+        bool equal = sp >= 0 ? lhs == PowExact(bs, sp) : lhs * PowExact(bs, -sp) == FullDecimal(1);
+        if (!equal) continue;
+        int n2 = 0, n5 = 0;
+        for (int64_t t = q2; t % 2 == 0; t /= 2) n2++;
+        for (int64_t t = q2; t % 5 == 0; t /= 5) n5++;
+        int nd = std::max(n2, n5);
+        FullInt mant = FullInt(sp) * (Pow(FullInt(10), nd) / FullInt(q2));
+        int64_t sc = nd;
+        StripZeros(mant, sc, 0);
+        FullDecimal v(mant, (int32_t)sc);
+        result = v.Precision() <= digits ? v : RoundToPrecision(v, digits, mode);
+        return true;
+    }
+    return false;
+}
+
+FullDecimal LogBaseCore(const FullDecimal& x, const FullDecimal& b, int32_t digits, RoundingMode mode)
+{
+    CheckLogArgument(x);
+    CheckLogArgument(b);
+    if (IsOneValue(b)) throw std::out_of_range("FullDecimal: the logarithm to base 1.");
+    if (IsOneValue(x)) return FullDecimal();
+    if (b == FullDecimal(10)) return Log10Core(x, digits, mode);
+    if (b == FullDecimal(2)) return Log2Core(x, digits, mode);
+    int64_t bits = StartBits(digits), ex = LnExtraBits(x), eb = LnExtraBits(b);
+    for (int round = 0;; round++)
+    {
+        FullInt a, e, ab, ebb;
+        int64_t w, wb;
+        LnFixed(x, bits + ex + 8, a, e, w);
+        LnFixed(b, bits + eb + 8, ab, ebb, wb);
+        if (wb > w) { a = a << (int)(wb - w); e = e << (int)(wb - w); w = wb; }
+        else if (w > wb) { ab = ab << (int)(w - wb); ebb = ebb << (int)(w - wb); }
+        int W = (int)w;
+        FullInt den = Abs(ab) - ebb;
+        if (den.Sign() > 0)
+        {
+            FullInt q = (a << W) / ab;
+            FullInt eq = ((e + ((Abs(q) >> W) + One()) * ebb) << W) / den + FullInt(3);
+            FullDecimal r;
+            if (TryRoundInterval(q, eq, w, digits, mode, 0, r)) return r;
+            if (round == 1 && TryExactLog(x, b, q, w, digits, mode, r)) return r;
+        }
+        bits = NextBits(bits);
+    }
+}
+
+// ---- Pow with a FullDecimal exponent
+
+RoundingMode NegateMode(RoundingMode mode, bool negative)
+{
+    if (!negative) return mode;
+    return mode == RoundingMode::Floor ? RoundingMode::Ceiling : mode == RoundingMode::Ceiling ? RoundingMode::Floor : mode;
+}
+
+// ceil(y * s), clamped just beyond +-MaxScale
+int64_t IdealPowScale(const FullDecimal& ys, int64_t s)
+{
+    FullDecimal v = Ceiling(ys * FullDecimal(s));
+    FullInt i = v.Mantissa();
+    if (v.Scale() < 0) i = MultiplyByPow10(i, -v.Scale());
+    if (i > FullInt(FullDecimal::MaxScale)) return FullDecimal::MaxScale + 1LL;
+    if (i < FullInt(-FullDecimal::MaxScale)) return -FullDecimal::MaxScale - 1LL;
+    return static_cast<int64_t>(i);
+}
+
+// x^y = e^(y ln x) for x > 0, correctly rounded (the exact cases excluded)
+FullDecimal PowZiv(const FullDecimal& x, const FullDecimal& y, int32_t digits, RoundingMode mode)
+{
+    int64_t bits = StartBits(digits);
+    int64_t ay = y.Precision() - 1 - y.Scale();
+    int64_t ybits = ay > 0 ? ay * 10 / 3 + 4 : 2;
+    const FullInt& my = y.Mantissa();
+    int64_t sy = y.Scale();
+    while (true)
+    {
+        FullInt a, e;
+        int64_t w;
+        LnFixed(x, bits + ybits + 12, a, e, w);
+        FullInt z, ez, rem;
+        if (sy >= 0)
+        {
+            z = DivRemByPow10(a * my, (int)sy, rem);
+            ez = DivRemByPow10(e * Abs(my), (int)sy, rem) + FullInt(2);
+        }
+        else
+        {
+            z = MultiplyByPow10(a * my, (int)-sy);
+            ez = MultiplyByPow10(e * Abs(my), (int)-sy) + One();
+        }
+        if ((Abs(z) >> (int)w) >= FullInt(10000000000LL)) throw std::overflow_error("FullDecimal: the power leaves the scale range.");
+        FullInt p, ep;
+        int64_t wp, k;
+        ExpFixed(z, ez, w, bits, p, ep, wp, k);
+        FullDecimal r;
+        if (TryRoundInterval(p, ep, wp, digits, mode, k, r)) return r;
+        bits = NextBits(bits);
+    }
+}
+
+FullDecimal PowLargeIntegral(const FullDecimal& x, const FullDecimal& ys, int32_t digits, RoundingMode mode)
+{
+    bool negativeExponent = ys.IsNegative();
+    if (x.IsZero())
+    {
+        if (negativeExponent) throw std::domain_error("division by zero");
+        if (x.Scale() == 0) return FullDecimal();
+        throw std::overflow_error("FullDecimal: the scale of the power leaves the scale range.");
+    }
+    FullDecimal xs = x.StripTrailingZeros();
+    FullInt n = MultiplyByPow10(ys.Mantissa(), -ys.Scale());
+    bool odd = !n.IsEven();
+    if (Abs(xs.Mantissa()).IsOne())
+    {
+        if (xs.Scale() != 0) throw std::overflow_error("FullDecimal: the scale of the power leaves the scale range.");
+        return x.IsNegative() && odd ? FullDecimal(-1) : FullDecimal(1);
+    }
+    if (digits == 0) FullDecimal::CheckDigits(INT64_MAX);
+    if (x.IsNegative())
+    {
+        FullDecimal r = PowZiv(Abs(x), ys, digits, NegateMode(mode, odd));
+        return odd ? -r : r;
+    }
+    return PowZiv(x, ys, digits, mode);
+}
+
+// x^(a/q) exact when x = A/B (B = 2^bi 5^bj) has q-th powers A and B and the result's denominator
+// is 2^u 5^v (C# TryExactPow)
+bool TryExactPow(const FullDecimal& x, const FullDecimal& ys, int32_t digits, RoundingMode mode, FullDecimal& result)
+{
+    const FullInt& my = ys.Mantissa();
+    int64_t sy = ys.Scale();
+    FullInt amy = Abs(my);
+    int64_t i2 = sy - std::min<int64_t>(sy, TrailingZeroBits(amy));
+    int64_t v5 = 0;
+    FullInt t5 = amy;
+    while (v5 < sy && DivRem(nullptr, t5, 5u) == 0) { DivRem(&t5, t5, 5u); v5++; }
+    int64_t i5 = sy - v5;
+    FullDecimal xs = x.StripTrailingZeros();
+    FullInt m0 = xs.Mantissa();
+    int64_t s0 = xs.Scale(), bi = 0, bj = 0;
+    FullInt bigA;
+    if (s0 <= 0) bigA = MultiplyByPow10(m0, (int)-s0);
+    else
+    {
+        bi = s0; bj = s0;
+        bigA = m0;
+        if (m0.IsEven())
+        {
+            int64_t c = std::min<int64_t>(s0, TrailingZeroBits(m0));
+            bigA = m0 >> (int)c;
+            bi -= c;
+        }
+        else
+            while (bj > 0 && DivRem(nullptr, bigA, 5u) == 0) { DivRem(&bigA, bigA, 5u); bj--; }
+    }
+    if (i2 > 62 || i5 > 26) return false;
+    int64_t q = 1LL << i2;
+    for (int64_t t = 0; t < i5; t++) { if (q > INT64_MAX / 5) return false; q *= 5; }
+    if (bi % q != 0 || bj % q != 0) return false;
+    if (!bigA.IsOne() && q > bigA.GetBitLength()) return false;
+    FullInt ra = bigA;
+    if (q > 1 && !bigA.IsOne())
+    {
+        FullInt rem;
+        FullInt root = IntegerRootRem(bigA, (int)q, rem);
+        if (!rem.IsZero()) return false;
+        ra = root;
+    }
+    int64_t rbi = bi / q, rbj = bj / q;
+    FullInt a = my / Pow(FullInt(2), (int)(sy - i2)) / Pow(FullInt(5), (int)(sy - i5));
+    if (a.GetBitLength() > 62) return false;
+    int64_t al = static_cast<int64_t>(a);
+    FullInt numer;
+    int64_t u, v;
+    if (al > 0)
+    {
+        numer = ra;
+        u = rbi * al;
+        v = rbj * al;
+    }
+    else
+    {
+        FullInt r = ra;
+        int64_t c2 = TrailingZeroBits(r);
+        r = r >> (int)c2;
+        int64_t c5 = 0;
+        while (DivRem(nullptr, r, 5u) == 0) { DivRem(&r, r, 5u); c5++; }
+        if (!r.IsOne()) return false;
+        numer = Pow(FullInt(2), (int)rbi) * Pow(FullInt(5), (int)rbj);
+        u = c2 * -al;
+        v = c5 * -al;
+    }
+    int64_t absA = al < 0 ? -al : al;
+    int64_t nd = std::max(u, v);
+    int64_t estimate = absA * numer.GetDecimalDigitCount() + nd;
+    if (digits > 0 && estimate > std::max<int64_t>(2000000, 4LL * digits)) return false;
+    FullDecimal::CheckDigits(estimate);
+    FullDecimal::CheckScale(nd);
+    FullInt mant = Pow(numer, (int)std::min<int64_t>(absA, INT32_MAX));
+    if (nd > u) mant = mant * Pow(FullInt(2), (int)(nd - u));
+    if (nd > v) mant = mant * Pow(FullInt(5), (int)(nd - v));
+    int64_t sc = nd;
+    StripZeros(mant, sc, INT64_MIN / 2);
+    int64_t kd = mant.GetDecimalDigitCount();
+    int64_t ideal = IdealPowScale(ys, x.Scale());
+    int64_t limit = digits == 0 ? std::max<int64_t>(FullDecimal::DefaultDigits, kd) : digits;
+    if (kd > limit)
+    {
+        result = RoundToPrecision(FullDecimal(mant, FullDecimal::CheckScale(sc)), digits, mode);
+        return true;
+    }
+    int64_t pad = std::min(ideal - sc, limit - kd);
+    if (pad > 0)
+    {
+        mant = MultiplyByPow10(mant, (int)pad);
+        sc += pad;
+    }
+    result = FullDecimal(mant, FullDecimal::CheckScale(sc));
+    return true;
+}
+
+FullDecimal PowCore(const FullDecimal& x, const FullDecimal& y, int32_t digits, RoundingMode mode)
+{
+    if (y.IsZero()) return FullDecimal(1);
+    FullDecimal ys = y.StripTrailingZeros();
+    if (ys.Scale() <= 0)
+    {
+        if (ys.Precision() - ys.Scale() <= 10)
+        {
+            FullInt n = MultiplyByPow10(ys.Mantissa(), -ys.Scale());
+            if (n >= FullInt(INT32_MIN) && n <= FullInt(INT32_MAX))
+                return digits == 0 ? Pow(x, static_cast<int32_t>(n)) : Pow(x, static_cast<int32_t>(n), digits, mode);
+        }
+        return PowLargeIntegral(x, ys, digits, mode);
+    }
+    if (x.IsZero())
+    {
+        if (y.IsNegative()) throw std::domain_error("division by zero");
+        return FullDecimal(FullInt(), FullDecimal::CheckScale(IdealPowScale(ys, x.Scale())));
+    }
+    if (x.IsNegative()) throw std::out_of_range("FullDecimal: a negative value to a fractional power.");
+    FullDecimal exact;
+    if (TryExactPow(x, ys, digits, mode, exact)) return exact;
+    return PowZiv(x, ys, digits == 0 ? FullDecimal::DefaultDigits : digits, digits == 0 ? RoundingMode::HalfEven : mode);
+}
+
+}  // namespace
+
+FullDecimal Exp(const FullDecimal& value) { return ExpCore(value, FullDecimal::DefaultDigits, RoundingMode::HalfEven); }
+FullDecimal Exp(const FullDecimal& value, int32_t digits, RoundingMode mode)
+{
+    CheckFunctionArguments(digits, mode);
+    return ExpCore(value, digits, mode);
+}
+FullDecimal Log(const FullDecimal& value) { return LogCore(value, FullDecimal::DefaultDigits, RoundingMode::HalfEven); }
+FullDecimal Log(const FullDecimal& value, int32_t digits, RoundingMode mode)
+{
+    CheckFunctionArguments(digits, mode);
+    return LogCore(value, digits, mode);
+}
+FullDecimal Log(const FullDecimal& value, const FullDecimal& newBase) { return LogBaseCore(value, newBase, FullDecimal::DefaultDigits, RoundingMode::HalfEven); }
+FullDecimal Log(const FullDecimal& value, const FullDecimal& newBase, int32_t digits, RoundingMode mode)
+{
+    CheckFunctionArguments(digits, mode);
+    return LogBaseCore(value, newBase, digits, mode);
+}
+FullDecimal Log10(const FullDecimal& value) { return Log10Core(value, FullDecimal::DefaultDigits, RoundingMode::HalfEven); }
+FullDecimal Log10(const FullDecimal& value, int32_t digits, RoundingMode mode)
+{
+    CheckFunctionArguments(digits, mode);
+    return Log10Core(value, digits, mode);
+}
+FullDecimal Log2(const FullDecimal& value) { return Log2Core(value, FullDecimal::DefaultDigits, RoundingMode::HalfEven); }
+FullDecimal Log2(const FullDecimal& value, int32_t digits, RoundingMode mode)
+{
+    CheckFunctionArguments(digits, mode);
+    return Log2Core(value, digits, mode);
+}
+FullDecimal Pow(const FullDecimal& value, const FullDecimal& exponent) { return PowCore(value, exponent, 0, RoundingMode::HalfEven); }
+FullDecimal Pow(const FullDecimal& value, const FullDecimal& exponent, int32_t digits, RoundingMode mode)
+{
+    CheckFunctionArguments(digits, mode);
+    return PowCore(value, exponent, digits, mode);
 }
 
 }  // namespace fullnumerics

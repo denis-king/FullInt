@@ -179,6 +179,30 @@ FullDecimal RootN(const FullDecimal& value, int32_t degree, int32_t digits, Roun
 FullDecimal Pow(const FullDecimal& value, int32_t exponent);
 FullDecimal Pow(const FullDecimal& value, int32_t exponent, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
 
+// The exponential, the logarithms and the fractional power (C# FullDecimal.Functions.cs, stage 9b):
+// correctly rounded to exactly `digits` significant digits in every mode (the default 19, strict).
+// Exact cases: Exp(0) = 1, Log(1) = 0, Log10(10^k) = k, Log2(2^k) = k (integers at scale 0, rounded
+// only when longer than `digits`), Log(x, base) when it is a finite decimal (Log(8, 4) = 1.5), and
+// exact powers (Pow(4, 0.5) = 2, at the scale closest to ceil(exponent * scale)). The natural
+// logarithm with a precision takes the mode too: Log(x, 10) is the logarithm to base 10.
+// std::out_of_range for a logarithm of a value <= 0, a base <= 0 or 1, a negative value to a
+// fractional power, digits < 1; std::domain_error for 0 to a negative power; std::overflow_error
+// when the result's scale leaves +-MaxScale (Exp of |x| beyond about 2.47e9).
+FullDecimal Exp(const FullDecimal& value);
+FullDecimal Exp(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Log(const FullDecimal& value);
+FullDecimal Log(const FullDecimal& value, int32_t digits, RoundingMode mode);
+FullDecimal Log(const FullDecimal& value, const FullDecimal& newBase);
+FullDecimal Log(const FullDecimal& value, const FullDecimal& newBase, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Log10(const FullDecimal& value);
+FullDecimal Log10(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Log2(const FullDecimal& value);
+FullDecimal Log2(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+// value^exponent with a FullDecimal exponent: an integral one as the integer power, a fractional one
+// exact when the result is a finite decimal, otherwise 19 digits (or `digits`) correctly rounded
+FullDecimal Pow(const FullDecimal& value, const FullDecimal& exponent);
+FullDecimal Pow(const FullDecimal& value, const FullDecimal& exponent, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+
 inline FullDecimal Abs(const FullDecimal& value) { return value.IsNegative() ? -value : value; }
 inline FullDecimal Max(const FullDecimal& a, const FullDecimal& b) { return FullDecimal::Compare(a, b) >= 0 ? a : b; }
 inline FullDecimal Min(const FullDecimal& a, const FullDecimal& b) { return FullDecimal::Compare(a, b) <= 0 ? a : b; }

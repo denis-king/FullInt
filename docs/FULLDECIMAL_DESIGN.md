@@ -1,9 +1,9 @@
 # FullDecimal: design
 
-Status: **stages 1a, 1b, 2, 4, 5, 6, 7, 8 and 9a done (§18-§25), stage 3 on FullInt's master
-(release pending); next: 9b (Exp, Log, fractional Pow) while 7.1 (0.1-preview) waits for FullInt
-1.0.0-preview.3 on nuget.org.** The arithmetic, the text (formats, NumberStyles, cultures), roots
-and the integer power, the reference ([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)) and
+Status: **stages 1a, 1b, 2, 4, 5, 6, 7, 8, 9a and 9b done (§18-§26), stage 3 on FullInt's master
+(release pending); next: 9c (trigonometry) while 7.1 (0.1-preview) waits for FullInt
+1.0.0-preview.3 on nuget.org.** The arithmetic, the text (formats, NumberStyles, cultures), roots,
+powers, Exp and the logarithms, the reference ([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)) and
 the release tooling exist.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
 work.
@@ -31,6 +31,8 @@ History:
   with "Coming from decimal" ([§24](#24-stage-8-results-2026-12-22)).
 - 2026-12-22: stage 9a, roots and the integer power; Q5 and Q8 (roots, negative-n `Pow`) closed
   ([§25](#25-stage-9a-results-2026-12-22)).
+- 2026-12-22: stage 9b, Exp, the logarithms and the fractional power, correctly rounded in every
+  mode; Q8b closed ([§26](#26-stage-9b-results-2026-12-22)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
@@ -527,11 +529,13 @@ Round; `gmpy2`; `allcr`).
 |---|---|---|
 | Q6 | JSON (number or string) (the binary part closed at stage 5, §23) | 10 |
 | Q7 | The resource limit's value (provisional 10^9 digits, §22) | 9 |
-| Q8b | Pow's exact cases with a fractional exponent (`Pow(4, 0.5) = 2`); the scale of exact Exp / Ln results; the exceptions of Ln for x ≤ 0 | 9b |
 | Q10 | A global precision setting (not in 0.1-preview): needed at all? | after 0.1-preview |
 | Q12 | A convenience precision form in words | later |
 | Q13 | `IFloatingPoint` with constants; the function interfaces | 10 / later |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
+
+Closed by 9b (§26): **Q8b** (exact cases and their scales, the exceptions of the logarithms and the
+fractional power).
 
 Closed by 9a (§25): **Q5** (the root's ideal scale ceil(scale / n), as the vectors), **Q8** roots
 and negative-n `Pow` (the rest moved to Q8b).
@@ -1202,3 +1206,65 @@ net48; C++: 629,642 checks under MSVC and GCC 13.
 **Later:** `Pow(x, n, digits)` builds the exact power first; for a huge n with few digits a rounded
 power (binary powering with guard digits and a Ziv check) is cheaper - with stage 9b, which needs
 that machinery anyway.
+
+## 26. Stage 9b results (2026-12-22)
+
+**What exists (C# and C++):** `Exp`, `Log` (natural), `Log(x, newBase)`, `Log10`, `Log2`, `Pow(x, y)`
+with a FullDecimal exponent; each with the default 19 digits and `(digits, mode)` (C# also
+`MidpointRounding`). **Correctly rounded in every mode**, to exactly `digits` significant digits
+(strict, also left of the point: `Exp(100)` is `2.688117141816135448E+43`).
+
+**Decided (Q8b; the vectors freeze them):**
+- **Exact cases, all at scale 0 as Python's `decimal`:** `Exp(0) = 1`, `Log(1) = 0`,
+  `Log10(10^k) = k`, `Log2(2^k) = k` (`Log2(0.125) = -3`); an exact integer longer than `digits` is
+  rounded (`Log10(1E+300)` to one digit is `3E+2`, as `decimal`).
+- **`Log(x, b)`** is exact when it is a finite decimal p/q (x^q = b^p, q = 2^i·5^j): `Log(8, 4) = 1.5`,
+  integers at scale 0; found from the continued fraction of the approximation after two undecided
+  rounds and checked exactly. Base 10 and base 2 go to `Log10` / `Log2`.
+- **`Pow(x, y)`:** an integral y (also written `2.0`) is the integer power of stage 9a; a fractional y
+  gives the exact result when x^y is a finite decimal (x = A/B in lowest terms with q-th powers A and
+  B for y = a/q, and a denominator 2^u·5^v), at the scale closest to ceil(y · scale(x)) - so
+  `Pow(4, 0.5) == Sqrt(4) == 2` and `Pow(4.00, 0.5) == Sqrt(4.00) == 2.0`; Python's `decimal` pads
+  such results to the precision (`2.000000000000000000`): a deliberate difference. The default path
+  keeps an exact result whole (as the integer power), the explicit path rounds it when longer.
+  Otherwise 19 digits (or `digits`) correctly rounded.
+- **Errors:** `ArgumentOutOfRangeException` (C++ `std::out_of_range`) for a logarithm of a value ≤ 0,
+  a base ≤ 0 or of 1, a negative value to a fractional power; `DivideByZeroException` for 0 to a
+  negative power; `OverflowException` when the result's scale leaves ±`MaxScale` (`Exp` of |x| ≥
+  10^10 at once, about 2.47·10^9 by the scale check).
+- **API:** no `Log(x, int digits)` overload: `Log(x, 10)` reads as the logarithm to base 10 and is.
+  The natural logarithm with a precision takes the mode: `Log(x, digits, mode)`.
+
+**How:** binary fixed point with a proven error bound and Ziv's loop (`TryRoundInterval`: the
+interval [A − E, A + E]·2^(−W) is rounded when both ends fall in the same half unit at the target
+digits; otherwise 1.5× the bits and again). `Exp`: reduction by K·ln10 (so the power of ten is the
+result's scale, no huge numbers for huge x), halving j ≈ 0.6·√bits times, Taylor, j squarings.
+`Log`: x = y·2^k·10^K with y in [0.5, 2) left alone (no cancellation near 1; the absolute precision
+grows by the bits of 1/|x − 1|), else y in [0.75, 1.5); j square roots, then
+2^(j+1)·atanh((y − 1)/(y + 1)). `Pow`: e^(y·ln x) with ln x to the absolute precision that the
+size of y needs. `ln 2` and `ln 10` from three atanh series (14/10/6 and 46/34/20 times
+atanh(1/31), atanh(1/49), atanh(1/161)), cached at the largest precision asked so far (an immutable
+cache object replaced whole; any precision gives the same correctly rounded results). An `Exp`
+argument below 10^(−digits−3) rounds as 1 ± 10^(−digits−5) at once.
+
+**Checked (0 differences):** the vectors `exp` and `ln` (now 1,843 / 1,841 cases: HalfEven by
+Python's `decimal` and MPFR as before, plus every mode by a new MPFR reference) and the new
+`log10`, `log2` (1,944 each), `logb` (1,148, constructed exact cases x = c^i, b = c^j) and `powf`
+(956, exact powers by construction, default and explicit paths). The new generator reference:
+MPFR in a Python Ziv loop with exact rational bounds (the inputs' rounding to binary times the
+function's condition, plus its ulps), independent of our code and of `decimal`; HalfEven of
+`exp`, `ln`, `log10` also equals `decimal`. libmpdec (C++ harness) agrees on `log10` HalfEven too.
+Unit tests: the exact cases and scales, the errors, extremes (`Exp(2·10^9)`, `Exp(±10^(−1000))` in
+several modes, `Log(10^(−MaxScale))`, `Log(1 + 10^(−1000))` with the relative precision), the
+same results before and after the cached constants grow and from 8 threads, and identities
+(`Log(Exp(x))`, `Exp(Log(x))`). C#: 60 tests on net8.0, 59 on net48; C++: 662,899 checks under
+MSVC and GCC 13.
+
+**Found on the way:** the generator's first MPFR reference used `gmpy2.floor` on a rational, which
+returns a 53-bit float: its results were wrong after 17 digits, and `decimal` caught it. Exact
+floors via numerator and denominator now.
+
+**Speed** (net8.0, x = 1.2345678, a quick run): 19 digits: `Exp` about 7 µs, `Log` 10 µs, `Log10`
+7 µs, `Pow` 10 µs (`Sqrt` 0.5 µs); 100 digits 7-37 µs; 1000 digits 150-380 µs. Later (stage 11):
+binary splitting for the series and the constants, AGM for very long logarithms, fewer allocations;
+the rounded integer power for huge n with few digits (9a's note) can use `ExpFixed`.

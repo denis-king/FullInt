@@ -1,5 +1,5 @@
 // C++ FullDecimal tests: the golden vectors of stages 4 and 6 (add, sub, mul, cmp, round, roundsig,
-// rem, divrem), 7 (div, divd) and 9a (sqrt, root, pow); every number token
+// rem, divrem), 7 (div, divd), 9a (sqrt, root, pow) and 9b (exp, ln, log10, log2, logb, powf); every number token
 // also through both ways in and the text round trip, equal cmp pairs also by the hash) and the
 // cases of the C# CoreTests (text form, parse rejects, the hash, zero, the scale range).
 #include <fullnumerics/FullDecimal.h>
@@ -464,6 +464,63 @@ static void Roots()
     }
 }
 
+static void Vectors9b()
+{
+    using fullnumerics::RoundingMode;
+    auto one = [](const std::string& op, auto f)
+    {
+        RunFile(op, [&](auto& v, auto& line)
+        {
+            Expect(op.c_str(), Show(f(Num(v[1]), std::stoi(v[2]), Mode(v[3]))), v[4], line);
+        }, 1);
+    };
+    one("exp", [](const FullDecimal& x, int d, RoundingMode m) { return fullnumerics::Exp(x, d, m); });
+    one("ln", [](const FullDecimal& x, int d, RoundingMode m) { return fullnumerics::Log(x, d, m); });
+    one("log10", [](const FullDecimal& x, int d, RoundingMode m) { return fullnumerics::Log10(x, d, m); });
+    one("log2", [](const FullDecimal& x, int d, RoundingMode m) { return fullnumerics::Log2(x, d, m); });
+    RunFile("logb", [](auto& f, auto& line)
+    {
+        Expect("logb", Show(fullnumerics::Log(Num(f[1]), Num(f[2]), std::stoi(f[3]), Mode(f[4]))), f[5], line);
+    });
+    RunFile("powf", [](auto& f, auto& line)
+    {
+        FullDecimal x = Num(f[1]), y = Num(f[2]);
+        int d = std::stoi(f[3]);
+        std::string got;
+        try { got = Show(d == 0 ? fullnumerics::Pow(x, y) : fullnumerics::Pow(x, y, d, Mode(f[4]))); }
+        catch (const std::domain_error&) { got = "!DivideByZero"; }
+        Expect("powf", got, f[5], line);
+    });
+}
+
+static void Functions()
+{
+    using fullnumerics::RoundingMode;
+    auto D = [](const char* s) { return FullDecimal::Parse(s); };
+    Expect("Exp(1)", fullnumerics::Exp(FullDecimal(1)).ToString(), "2.718281828459045235", "Exp(1)");
+    Expect("Log(2)", fullnumerics::Log(FullDecimal(2)).ToString(), "0.6931471805599453094", "Log(2)");
+    Expect("Exp(100)", fullnumerics::Exp(FullDecimal(100)).ToString(), "2.688117141816135448E+43", "Exp(100)");
+    Expect("Log10(0.001)", fullnumerics::Log10(D("0.001")).ToString(), "-3", "Log10");
+    Expect("Log10(1E+300, 1)", fullnumerics::Log10(FullDecimal(FullInt(1), -300), 1).ToString(), "3E+2", "Log10");
+    Expect("Log2(0.125)", fullnumerics::Log2(D("0.125")).ToString(), "-3", "Log2");
+    Expect("Log(8, 4)", fullnumerics::Log(FullDecimal(8), FullDecimal(4)).ToString(), "1.5", "Log(8, 4)");
+    Expect("Pow(4, 0.5)", fullnumerics::Pow(FullDecimal(4), D("0.5")).ToString(), "2", "Pow");
+    Expect("Pow(4.00, 0.5)", fullnumerics::Pow(D("4.00"), D("0.5")).ToString(), "2.0", "Pow");
+    Expect("Pow(2, 0.5)", fullnumerics::Pow(FullDecimal(2), D("0.5")).ToString(), "1.414213562373095049", "Pow");
+    Expect("Exp(1e-1000, 5, Up)", fullnumerics::Exp(FullDecimal(FullInt(1), 1000), 5, RoundingMode::Up).ToString(), "1.0001", "Exp tiny");
+    Expect("Exp(-1e-1000, 5, Down)", fullnumerics::Exp(FullDecimal(FullInt(-1), 1000), 5, RoundingMode::Down).ToString(), "0.99999", "Exp tiny");
+    Expect("Log(1E-MaxScale)", fullnumerics::Log(FullDecimal(FullInt(1), FullDecimal::MaxScale)).ToString(), "-2472381770.301190282", "Log tiny");
+    FullDecimal near = FullDecimal(1) + FullDecimal(FullInt(1), 1000);
+    Expect("Log(1 + 1e-1000, Down)", fullnumerics::Log(near, 19, RoundingMode::Down).ToString(), "9.999999999999999999E-1001", "Log near 1");
+    Check(fullnumerics::Exp(FullDecimal(2000000000)).Scale() == -868588945, "Exp(2e9)");
+    Throws<std::out_of_range>([] { fullnumerics::Log(FullDecimal()); }, "Log(0)");
+    Throws<std::out_of_range>([] { fullnumerics::Log(FullDecimal(5), FullDecimal(1)); }, "Log base 1");
+    Throws<std::out_of_range>([] { fullnumerics::Pow(FullDecimal(-8), FullDecimal::Parse("0.5")); }, "Pow(-8, 0.5)");
+    Throws<std::domain_error>([] { fullnumerics::Pow(FullDecimal(), FullDecimal::Parse("-0.5")); }, "Pow(0, -0.5)");
+    Throws<std::overflow_error>([] { fullnumerics::Exp(FullDecimal(3000000000LL)); }, "Exp(3e9)");
+    Throws<std::overflow_error>([] { fullnumerics::Exp(FullDecimal(FullInt(1), -10)); }, "Exp(1e10)");
+}
+
 int main()
 {
     Core();
@@ -474,6 +531,8 @@ int main()
     Division();
     Vectors9a();
     Roots();
+    Vectors9b();
+    Functions();
     std::printf("fulldecimal_tests: %ld checks, %ld failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

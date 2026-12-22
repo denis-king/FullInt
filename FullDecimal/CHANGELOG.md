@@ -19,6 +19,9 @@ The first preview: the arithmetic of the type, C# and C++.
 - Roots: `Sqrt`, `Cbrt`, `RootN` (19 digits by default, more for more integer digits; an exact root
   always exact, so `Sqrt(x * x) == x`; exactly `digits` digits by the mode on request); the
   integer power `Pow(x, n)` (exact for n >= 0, by the division rules for n < 0).
+- `Exp`, `Log`, `Log(x, newBase)`, `Log10`, `Log2` and `Pow(x, y)` with a fractional exponent:
+  correctly rounded in every mode (19 digits by default); exact cases exact (`Log10(1000) = 3`,
+  `Log(8, 4) = 1.5`, `Pow(4, 0.5) = 2`).
 - Conversions: implicit from the integer types, FullInt and `decimal`; explicit to them; to
   `double` / `float` correctly rounded; from them the shortest round-trip decimal, and
   `FromDoubleExact`.

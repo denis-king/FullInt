@@ -77,6 +77,15 @@ A zero divisor throws `DivideByZeroException`. **The scale of a quotient:** the 
 
 **The scale of a root:** the ideal scale is ceil(scale / degree), the General Decimal Arithmetic rule for the square root: `Sqrt(2.25)` is `1.5`, `Sqrt(2.2500)` is `1.50`, `Sqrt(0.09)` is `0.3`, `Sqrt(100E+998)` is `1.0E+500`. An exact root takes the scale closest to the ideal one that the precision allows; an inexact root has the precision's digits (`Sqrt(2)` is `1.414213562373095049`). An odd root of a negative value is negative (`Cbrt(-8)` is `-2`); an even root of a negative value throws. The square root of zero is zero at the ideal scale (`Sqrt(0.00000)` is `0.000`).
 
+## Exponential, logarithms, fractional power
+
+| Method | Semantics |
+|---|---|
+| `FullDecimal.Exp(x)`, `Log(x)` (natural), `Log10(x)`, `Log2(x)`, `Log(x, newBase)`, `Pow(x, y)` (FullDecimal y) | 19 significant digits, **correctly rounded** half to even, strict (also left of the point: `Exp(100)` is `2.688117141816135448E+43`) |
+| `Exp(x, digits)`, `Exp(x, digits, mode)`, the same for `Log10`, `Log2`, `Pow(x, y, digits, mode)`, `Log(x, newBase, digits, mode)`; `Log(x, digits, mode)` | Exactly `digits` significant digits, correctly rounded in every mode (`RoundingMode` or `MidpointRounding`). The natural logarithm has no `(x, digits)` overload: `Log(x, 10)` is the logarithm to base 10 |
+
+**Exact cases:** `Exp(0)` is `1`, `Log(1)` is `0`, `Log10(10^k)` is `k` (`Log10(0.001)` is `-3`), `Log2(2^k)` is `k` (`Log2(0.125)` is `-3`), all at scale 0 (rounded when longer than `digits`); `Log(x, b)` when it is a finite decimal (`Log(8, 4)` is `1.5`, `Log(1000, 100)` is `1.5`). **`Pow(x, y)`:** an integral `y` (also `2.0`) is the integer power; a fractional `y` gives the exact result when there is one, at the scale closest to ceil(y · scale(x)), as the roots: `Pow(4, 0.5)` is `2`, `Pow(4.00, 0.5)` is `2.0`, `Pow(4, 1.5)` is `8`, `Pow(100, -0.5)` is `0.1` (Python's `decimal` pads these to the precision). Otherwise 19 digits: `Pow(2, 0.5)` is `1.414213562373095049`. `0^y` is 0 for y > 0 (scale ceil(y · scale)) and throws for y < 0; `x^0` is 1.
+
 ## Rounding
 
 | Method | Semantics |
@@ -158,9 +167,9 @@ The rule guards the alignment of `+ −`, `×`, `Round` to more decimals, the in
 
 | Exception | When |
 |---|---|
-| `DivideByZeroException` | `/`, `Divide`, `%`, `Remainder`, `DivRem` by zero; `Pow(0, n)` for n < 0 |
-| `OverflowException` | A scale outside ±`MaxScale` (a product's scale, `new FullDecimal(m, scale)`, `Round` with such `decimals`, `Parse`); the resource rule; a conversion out of range (the integer types, `decimal`); NaN or an infinity converted from `double` / `float` |
-| `ArgumentOutOfRangeException` | `digits` < 1; an undefined `RoundingMode` or `MidpointRounding`; an even root of a negative value; a root degree < 1 |
+| `DivideByZeroException` | `/`, `Divide`, `%`, `Remainder`, `DivRem` by zero; `Pow(0, y)` for y < 0 |
+| `OverflowException` | A scale outside ±`MaxScale` (a product's scale, `Exp` of \|x\| beyond about 2.47·10^9, `new FullDecimal(m, scale)`, `Round` with such `decimals`, `Parse`); the resource rule; a conversion out of range (the integer types, `decimal`); NaN or an infinity converted from `double` / `float` |
+| `ArgumentOutOfRangeException` | `digits` < 1; an undefined `RoundingMode` or `MidpointRounding`; an even root of a negative value; a root degree < 1; a logarithm of a value ≤ 0, a base ≤ 0 or 1; a negative value to a fractional power |
 | `ArgumentNullException` | A `null` `FullInt` or string |
 | `ArgumentException` | `CompareTo(object)` with another type; `AllowHexSpecifier` / `AllowBinarySpecifier` or an undefined `NumberStyles` |
 | `FormatException` | Invalid text; the formats `"D"`, `"X"`, `"B"` or an invalid format string |
@@ -171,11 +180,11 @@ The rule guards the alignment of `+ −`, `×`, `Round` to more decimals, the in
 
 - **Members:** `FullDecimal()` (0), from every integer type and `FullInt` (implicit, scale 0), `FullDecimal(FullInt mantissa, int32_t scale)`; `Mantissa()` (a `const FullInt&`), `Scale()`, `Sign()`, `IsZero()`, `IsNegative()`, `Precision()`, `StripTrailingZeros()`; `FullDecimal::Compare(a, b)`; `MaxScale`, `DefaultDigits` (19), `ResourceDigits` (the resource limit, public here).
 - **Conversions:** `explicit operator double` / `float` (correctly rounded); `FromDouble`, `FromFloat` (the shortest form), `FromDoubleExact`; `explicit operator FullInt` and the integer types (truncated toward zero), `TruncatedInteger()`. No `decimal`.
-- **Free functions:** `+ - *` (exact), `/` and `Divide(a, b)`, `Divide(a, b, digits, mode)`, the rounded `Add` / `Subtract` / `Multiply(a, b, digits, mode)`, `Round(value, decimals = 0, mode)`, `Round(value, mode)`, `Truncate`, `Floor`, `Ceiling`, `RoundToPrecision`, `DivRem(a, b, remainder)` (returns the quotient, writes the remainder, as FullInt), `Remainder`, `%`, `Sqrt`, `Cbrt`, `RootN`, `Pow(value, exponent)` and their `(…, digits, mode)` forms, `Abs`, `Max`, `Min`, `==` and `<=>` by value, `std::hash`. `mode` is `RoundingMode` from `<fullnumerics/RoundingMode.h>` (no `MidpointRounding`).
+- **Free functions:** `+ - *` (exact), `/` and `Divide(a, b)`, `Divide(a, b, digits, mode)`, the rounded `Add` / `Subtract` / `Multiply(a, b, digits, mode)`, `Round(value, decimals = 0, mode)`, `Round(value, mode)`, `Truncate`, `Floor`, `Ceiling`, `RoundToPrecision`, `DivRem(a, b, remainder)` (returns the quotient, writes the remainder, as FullInt), `Remainder`, `%`, `Sqrt`, `Cbrt`, `RootN`, `Pow(value, exponent)` (int or FullDecimal exponent), `Exp`, `Log`, `Log(value, newBase)`, `Log10`, `Log2` and their `(…, digits, mode)` forms, `Abs`, `Max`, `Min`, `==` and `<=>` by value, `std::hash`. `mode` is `RoundingMode` from `<fullnumerics/RoundingMode.h>` (no `MidpointRounding`).
 - **In place for hot loops:** `Add(result, a, b)`, `Subtract`, `Multiply`; `+=`, `-=`, `*=`, `/=`. `result` may be an operand.
 - **Text:** the invariant form only: `ToString()`, `operator<<`, `Parse(std::string_view)`, `TryParse(text, result)` (white space, a sign, digits with a point, an exponent). No cultures, format strings or `NumberStyles`.
-- **Exceptions:** `std::domain_error` for a zero divisor and 0 to a negative power, `std::overflow_error` for the scale, the resource rule, NaN / infinity and integer conversions out of range, `std::out_of_range` for `digits` < 1, an undefined mode, a root degree < 1 and an even root of a negative value, `std::invalid_argument` for invalid text.
+- **Exceptions:** `std::domain_error` for a zero divisor and 0 to a negative power, `std::overflow_error` for the scale, the resource rule, NaN / infinity and integer conversions out of range, `std::out_of_range` for `digits` < 1, an undefined mode, a root degree < 1, an even root of a negative value, a logarithm of a value ≤ 0 or to a base ≤ 0 or 1 and a negative value to a fractional power, `std::invalid_argument` for invalid text.
 
 ## Planned
 
-Elementary functions as static members (`Exp`, `Log`, fractional `Pow`, trigonometry, `Pi`, `E`), generic math (`INumber<FullDecimal>`), JSON. See the plan in [FULLDECIMAL_DESIGN.md](FULLDECIMAL_DESIGN.md#11-plan).
+Trigonometry (`Sin`, `Cos`, `Tan`, the inverse and hyperbolic functions), the constants `Pi`, `E`, generic math (`INumber<FullDecimal>`), JSON. See the plan in [FULLDECIMAL_DESIGN.md](FULLDECIMAL_DESIGN.md#11-plan).

@@ -447,6 +447,182 @@ def pow_ref(x, n, digits, mode):
 
 
 # --------------------------------------------------------------------------------------------
+# the functions in every mode: MPFR with a Ziv loop on exact rational bounds (stage 9b)
+# --------------------------------------------------------------------------------------------
+
+from fractions import Fraction
+
+
+def to_mpq(v):
+    m, s = v
+    return gmpy2.mpq(m, 10**s) if s >= 0 else gmpy2.mpq(m * 10**(-s))
+
+
+def to_frac(v):
+    m, s = v
+    return Fraction(m, 10**s) if s >= 0 else Fraction(m * 10**(-s))
+
+
+def pow10q(e):
+    return gmpy2.mpq(10**e) if e >= 0 else gmpy2.mpq(1, 10**(-e))
+
+
+def floor_log10_q(q):
+    e = nd(q.numerator) - nd(q.denominator)
+    while pow10q(e) > q:
+        e -= 1
+    while pow10q(e + 1) <= q:
+        e += 1
+    return e
+
+
+def round_interval_q(lo, hi, digits, mode):
+    """Every point of [lo, hi] rounds alike to `digits` digits (the value is no decimal and no
+    midpoint): that rounding, else None."""
+    if lo <= 0 <= hi:
+        return None
+    neg = hi < 0
+    if neg:
+        lo, hi = -hi, -lo
+    t = digits - 1 - floor_log10_q(lo)
+    sc = pow10q(t) * 2
+    a, b = lo * sc, hi * sc               # exact floors (gmpy2.floor of an mpq is a 53-bit mpfr)
+    hl, hh = int(a.numerator // a.denominator), int(b.numerator // b.denominator)
+    if hl != hh:
+        return None
+    q, odd = divmod(hl, 2)
+    q = round_q(q, 1 if odd else -1, True, mode, neg)
+    if nd(q) > digits:
+        q //= 10
+        t -= 1
+    return (-q if neg else q, t)
+
+
+def mpfr_correct(name, args, digits, mode):
+    """The correctly rounded decimal of a transcendental (or irrational) value by MPFR: the error
+    bound covers the inputs' rounding to binary times the function's condition, plus its ulps."""
+    bits = int(digits * 3.33) + 64
+    for _ in range(14):
+        with gmpy2.context(precision=bits, emax=gmpy2.get_emax_max(), emin=gmpy2.get_emin_min()):
+            xs = [gmpy2.mpfr(to_mpq(a)) for a in args]
+            if name == "exp":
+                v = gmpy2.exp(xs[0]); cond = abs(float(xs[0])) + 2
+            elif name in ("ln", "log10", "log2"):
+                v = {"ln": gmpy2.log, "log10": gmpy2.log10, "log2": gmpy2.log2}[name](xs[0])
+                cond = 1 / max(abs(float(gmpy2.log(xs[0]))), 1e-300) + 2
+            elif name == "logb":
+                lx, lb = gmpy2.log(xs[0]), gmpy2.log(xs[1])
+                v = lx / lb
+                cond = 1 / max(abs(float(lx)), 1e-300) + 1 / max(abs(float(lb)), 1e-300) + 4
+            elif name == "powf":
+                v = xs[0] ** xs[1]
+                y = abs(float(xs[1]))
+                cond = y + y * abs(float(gmpy2.log(xs[0]))) + 4
+            else:
+                raise ValueError(name)
+            vq = gmpy2.mpq(v)
+        cb = int(gmpy2.ceil(gmpy2.log2(gmpy2.mpfr(cond)))) if cond < float("inf") else bits
+        err = abs(vq) * gmpy2.mpq(1, 2**max(1, bits - 10 - cb))
+        r = round_interval_q(vq - err, vq + err, digits, mode)
+        if r is not None:
+            return r
+        bits *= 2
+    raise Mismatch(f"mpfr {name} {[fmt(a) for a in args]} {digits} {mode}: undecided")
+
+
+def strip_to(m, s, min_scale):
+    while s > min_scale and m % 10 == 0 and m != 0:
+        m //= 10
+        s -= 1
+    return m, s
+
+
+def frac_to_decimal(f):
+    """A Fraction with denominator 2^a 5^b as (mantissa, scale), else None."""
+    d = f.denominator
+    a = b = 0
+    while d % 2 == 0:
+        d //= 2
+        a += 1
+    while d % 5 == 0:
+        d //= 5
+        b += 1
+    if d != 1:
+        return None
+    sc = max(a, b)
+    return (f.numerator * 10**sc // f.denominator, sc)
+
+
+def fn_ref(name, x, digits, mode):
+    """Exp, Ln, Log10, Log2 (exact cases first: exp(0) = 1, ln(1) = 0, log10(10^k) = k, log2(2^k) = k,
+    all at scale 0), else MPFR correctly rounded."""
+    X = to_frac(x)
+    if name == "exp" and X == 0:
+        return (1, 0)
+    if name == "ln" and X == 1:
+        return (0, 0)
+    k = None
+    if name == "log10":
+        m0, s0 = strip_zeros(x[0], x[1])
+        if m0 == 1:
+            k = -s0
+    if name == "log2" and X.numerator & (X.numerator - 1) == 0 and X.denominator & (X.denominator - 1) == 0:
+        k = X.numerator.bit_length() - X.denominator.bit_length()
+    if k is not None:                         # exact: rounded only when longer than `digits`
+        return (k, 0) if nd(k) <= digits else ref_roundsig((k, 0), digits, mode)
+    return mpfr_correct(name, [x], digits, mode)
+
+
+def logb_ref(x, b, digits, mode):
+    X, B = to_frac(x), to_frac(b)
+    if X == 1:
+        return (0, 0)
+    import math
+    approx = math.log(X.numerator / X.denominator) / math.log(B.numerator / B.denominator)
+    fr = Fraction(approx).limit_denominator(1000)
+    p, q = fr.numerator, fr.denominator
+    if frac_to_decimal(Fraction(1, q)) is not None and abs(p) * max(len(str(B.numerator)), len(str(B.denominator))) < 20000 \
+            and q * max(len(str(X.numerator)), len(str(X.denominator))) < 20000:
+        if X**q == B**p:
+            m, s = frac_to_decimal(fr)
+            m, s = strip_to(m, s, 0)
+            return (m, s) if nd(m) <= digits else ref_roundsig((m, s), digits, mode)
+    return mpfr_correct("logb", [x, b], digits, mode)
+
+
+def powf_ref(x, y, digits, mode):
+    """Pow(x, y) with y a FullDecimal: integral y as the integer power; 0^y for y > 0 is 0 at scale
+    ceil(y * scale(x)); an exact rational power that is a finite decimal is exact at the scale closest
+    to ceil(y * scale(x)) within max(19, its digits) (digits 0) or `digits`; else correctly rounded
+    (digits 0: 19 digits, HalfEven)."""
+    X, Y = to_frac(x), to_frac(y)
+    if Y.denominator == 1:
+        return pow_ref(x, int(Y), digits, mode)
+    ideal_f = -((-Y * x[1]) // 1)
+    if X == 0:
+        return DBZ if Y < 0 else (0, int(ideal_f))
+    a, q = Y.numerator, Y.denominator
+    num, den = X.numerator, X.denominator
+    if q <= max(num.bit_length(), den.bit_length(), 1) or (num == 1 and den == 1):
+        rn, ok1 = gmpy2.iroot(gmpy2.mpz(num), q)
+        rd, ok2 = gmpy2.iroot(gmpy2.mpz(den), q)
+        if ok1 and ok2:
+            dec = frac_to_decimal(Fraction(int(rn), int(rd)) ** a)
+            if dec is not None:
+                m0, s0 = strip_zeros(*dec) if dec[0] != 0 else dec
+                k = nd(m0)
+                limit = max(DEFAULT_DIGITS, k) if digits == 0 else digits
+                if k > limit:
+                    return ref_roundsig((m0, s0), digits, mode)
+                pad = min(int(ideal_f) - s0, limit - k)
+                if pad > 0:
+                    m0 *= 10**pad
+                    s0 += pad
+                return (m0, s0)
+    return mpfr_correct("powf", [x, y], digits or DEFAULT_DIGITS, mode if digits else "HalfEven")
+
+
+# --------------------------------------------------------------------------------------------
 # the Python decimal side
 # --------------------------------------------------------------------------------------------
 
@@ -686,6 +862,30 @@ def case_pow(x, n, digits, mode):
             elif to_dec(py) != to_dec(ref):
                 agree(f"pow {fmt(x)} {n} {digits} {mode} (value)", py, ref)
     return f"pow {fmt(x)} {n} {digits} {mode} {fmt(ref)}"
+
+
+def case_fn(name, x, digits, mode):
+    check_scale(x)
+    ref = fn_ref(name, x, digits, mode)
+    if mode == "HalfEven" and name in ("exp", "ln", "log10"):
+        agree(f"{name} {fmt(x)} {digits}", py_func(name, x, digits), ref)
+    check_scale(ref)
+    return f"{name} {fmt(x)} {digits} {mode} {fmt(ref)}"
+
+
+def case_logb(x, b, digits, mode):
+    check_scale(x); check_scale(b)
+    ref = logb_ref(x, b, digits, mode)
+    check_scale(ref)
+    return f"logb {fmt(x)} {fmt(b)} {digits} {mode} {fmt(ref)}"
+
+
+def case_powf(x, y, digits, mode):
+    check_scale(x); check_scale(y)
+    ref = powf_ref(x, y, digits, mode)
+    if ref != DBZ:
+        check_scale(ref)
+    return f"powf {fmt(x)} {fmt(y)} {digits} {mode} {fmt(ref)}"
 
 
 def case_func(name, x, digits):
@@ -1383,18 +1583,145 @@ def gen_pow():
     return out
 
 
+def gen_log(name):
+    rnd = random.Random(f"{SEED}:{name}")
+    base = {"log10": "10", "log2": "2"}[name]
+    rule = [f"{name.capitalize()}(x, digits, mode): exactly `digits` significant digits, correctly rounded in every mode;",
+            f"exact for x = {base}^k: the integer k at scale 0, rounded only when longer than `digits`; x <= 0 throws (not generated)"]
+    out = Out(name, rule, f"{name} x digits mode result",
+              "MPFR with a Ziv loop on exact rational bounds" + ("; HalfEven equals decimal Context(prec=digits).log10" if name == "log10" else ""),
+              "stage 9b")
+
+    def cases(x, d):
+        for m in MODE_NAMES:
+            out.add(case_fn(name, x, d, m))
+
+    out.section("hand-picked: exact powers, near 1, large and small")
+    hp = [(1, 0), (10, 0), (1000, 0), (1, 5), (10, 3), (2, 0), (8, 0), (5, 1), (125, 3), (25, 2), (3, 0),
+          (10**20 + 1, 20), (10**20 - 1, 20), (2**64, 0), (2**64 + 1, 0), (1, -300), (7, 300), (1024, 0)]
+    for x in hp:
+        for d in (1, 5, 19, 30):
+            cases(x, d)
+    out.section("random arguments, digits 1..40")
+    for _ in range(200):
+        x = (rand_mantissa(rnd, rnd.randint(1, 25)), rnd.randint(-40, 60))
+        if rnd.random() < 0.15:
+            k = rnd.randint(5, 30)
+            x = (10**k + signed(rnd, rnd.randint(1, 1000)), k)
+        cases(x, rnd.choice([1, 2, 5, 10, 19, 20, rnd.randint(1, 40)]))
+    out.section("higher precision: digits 60..150, HalfEven and Down")
+    for _ in range(20):
+        x = (rand_mantissa(rnd, rnd.randint(1, 40)), rnd.randint(-20, 40))
+        d = rnd.randint(60, 150)
+        out.add(case_fn(name, x, d, "HalfEven"))
+        out.add(case_fn(name, x, d, "Down"))
+    return out
+
+
+def gen_logb():
+    rnd = random.Random(f"{SEED}:logb")
+    rule = ["Log(x, b, digits, mode): exactly `digits` significant digits, correctly rounded in every mode;",
+            "exact when the value is a finite decimal p/q (x^q = b^p): at scale 0 for an integer, else its own scale,",
+            "rounded only when longer than `digits`; Log(1, b) = 0"]
+    out = Out("logb", rule, "logb x b digits mode result",
+              "exact cases by Python fractions (x^q == b^p), the rest MPFR with a Ziv loop on exact rational bounds",
+              "stage 9b")
+
+    def cases(x, b, d):
+        for m in MODE_NAMES:
+            out.add(case_logb(x, b, d, m))
+
+    out.section("hand-picked: exact and inexact")
+    for x, b, d in [((8, 0), (4, 0), 5), ((1000, 0), (100, 0), 5), ((1, 0), (7, 0), 5), ((2, 0), (8, 0), 5),
+                    ((4, 0), (8, 0), 5), ((1, 3), (10, 0), 5), ((32, 0), (4, 0), 1), ((9, 0), (27, 0), 19),
+                    ((3, 0), (9, 0), 19), ((25, 2), (5, 1), 19), ((7, 0), (3, 0), 19), ((5, 1), (2, 0), 19),
+                    ((10**20 + 1, 20), (3, 0), 19), ((243, 0), (3, 0), 2), ((1, 0), (5, 1), 3)]:
+        cases(x, b, d)
+    out.section("constructed exact cases: x = c^i, b = c^j")
+    for _ in range(40):
+        c = (rnd.randint(2, 30), rnd.choice([0, 0, 1]))
+        i, j = rnd.randint(-6, 12), rnd.randint(1, 8)
+        if i == 0:
+            continue
+        x = (c[0]**abs(i), c[1] * abs(i))
+        if i < 0:
+            fx = Fraction(1) / to_frac(x)
+            dec = frac_to_decimal(fx)
+            if dec is None:
+                continue
+            x = dec
+        b = (c[0]**j, c[1] * j)
+        if to_frac(b) == 1:                  # 10^j * 10^-j: no base 1
+            continue
+        cases(x, b, rnd.choice([1, 3, 19, 30]))
+    out.section("random arguments and bases, digits 1..40")
+    for _ in range(120):
+        x = (rand_mantissa(rnd, rnd.randint(1, 20)), rnd.randint(-20, 30))
+        b = (rand_mantissa(rnd, rnd.randint(1, 6)), rnd.randint(-3, 5))
+        if to_frac(b) == 1:
+            continue
+        cases(x, b, rnd.choice([1, 2, 5, 19, 20, rnd.randint(1, 40)]))
+    return out
+
+
+def gen_powf():
+    rnd = random.Random(f"{SEED}:powf")
+    rule = ["Pow(x, y) with a FullDecimal exponent (digits 0: the default, HalfEven): an integral y is the integer power",
+            "(as pow.txt); 0^y for y > 0 is 0 at scale ceil(y * scale(x)); an exact power that is a finite decimal is exact",
+            "at the scale closest to ceil(y * scale(x)) within max(19, its digits) digits (digits 0) or `digits` (longer:",
+            "rounded); otherwise correctly rounded to `digits` (digits 0: 19); x < 0 with a fractional y throws (not generated)"]
+    out = Out("powf", rule, "powf x y digits mode result",
+              "exact cases by Python fractions and gmpy2 iroot, the rest MPFR with a Ziv loop on exact rational bounds",
+              "stage 9b")
+
+    def cases(x, y, d):
+        if d == 0:
+            out.add(case_powf(x, y, 0, "HalfEven"))
+        else:
+            for m in MODE_NAMES:
+                out.add(case_powf(x, y, d, m))
+
+    out.section("hand-picked: exact roots and powers, inexact, zero, integral exponents")
+    for x, y, d in [((4, 0), (5, 1), 0), ((400, 2), (5, 1), 0), ((8, 0), (5, 1), 0), ((1024, 0), (1, 1), 0),
+                    ((4, 0), (15, 1), 0), ((25, 2), (5, 1), 0), ((100, 0), (-5, 1), 0), ((2, 0), (5, 1), 0),
+                    ((2, 0), (5, 1), 30), ((4, 0), (5, 1), 5), ((4, 0), (25, 2), 0), ((16, 0), (25, 2), 0),
+                    ((16, 0), (-75, 2), 0), ((0, 3), (5, 1), 0), ((0, 0), (25, 1), 0), ((0, 2), (-5, 1), 0),
+                    ((4, 0), (20, 1), 0), ((15, 1), (30, 1), 0), ((2, 0), (-20, 1), 5), ((1, 0), (123, 2), 0),
+                    ((100, 2), (5, 1), 0), ((9, 0), (5, 1), 1), ((10, 0), (5, 1), 19), ((27, 3), (-1, 0), 0),
+                    ((3, 0), (12345, 4), 19), ((7, 1), (-31, 1), 25), ((1000001, 6), (1000000, 0), 19)]:
+        cases(x, y, d)
+    out.section("exact powers by construction: x = r^q, y = a/q")
+    for _ in range(60):
+        q = rnd.choice([2, 4, 5, 10, 20, 25])
+        r = (rnd.randint(1, 40), rnd.choice([0, 0, 1, 2]))
+        x = (r[0]**q, r[1] * q)
+        a = rnd.randint(-7, 15)
+        if a == 0:
+            continue
+        yf = Fraction(a, q)
+        y = frac_to_decimal(yf)
+        cases(x, y, rnd.choice([0, 0, rnd.randint(1, 30)]))
+    out.section("random bases and fractional exponents, default and explicit")
+    for _ in range(200):
+        x = (rand_mantissa(rnd, rnd.randint(1, 15)), rnd.randint(-5, 15))
+        y = (signed(rnd, rand_mantissa(rnd, rnd.randint(1, 8))), rnd.randint(1, 6))
+        cases(x, y, rnd.choice([0, 0, rnd.choice([1, 2, 5, 19, 20, rnd.randint(1, 40)])]))
+    return out
+
+
 def gen_func(name):
     rnd = random.Random(f"{SEED}:{name}")
     if name == "exp":
-        rule = ["Exp(x, digits): exactly `digits` significant digits, correctly rounded, HalfEven only;",
-                "exact cases (exp(0) = 1) as decimal gives them"]
+        rule = ["Exp(x, digits, mode): exactly `digits` significant digits, correctly rounded in every mode;",
+                "the exact case exp(0) = 1 (scale 0, as decimal gives it)"]
     else:
-        rule = ["Ln(x, digits): exactly `digits` significant digits, correctly rounded, HalfEven only;",
-                "exact cases (ln(1) = 0) as decimal gives them; x <= 0 not generated (the exception is not decided yet)"]
-    out = Out(name, rule, f"{name} x digits mode result   (mode is always HalfEven)",
-              f"decimal Context(prec=digits).{name} (correctly rounded, half-even); each result checked to lie "
-              "within half an ulp of MPFR with spare bits",
-              "NOT YET CONSUMED (stage 9b; the scale of exact cases, Q8, may still change)")
+        rule = ["Ln(x, digits, mode) (FullDecimal.Log): exactly `digits` significant digits, correctly rounded in every mode;",
+                "the exact case ln(1) = 0 (scale 0, as decimal gives it); x <= 0 throws (not generated)"]
+    out = Out(name, rule, f"{name} x digits mode result",
+              f"HalfEven: decimal Context(prec=digits).{name} (correctly rounded), each result within half an ulp "
+              "of MPFR; the other modes (last section): MPFR with a Ziv loop on exact rational bounds, HalfEven "
+              "cases of that section equal decimal",
+              "stage 9b")
     out.section("hand-picked")
     if name == "exp":
         hp = [(0, 0), (0, 5), (1, 0), (-1, 0), (5, 1), (-5, 1), (1, 20), (-1, 20), (100, 0), (-100, 0),
@@ -1425,6 +1752,19 @@ def gen_func(name):
         else:
             x = (rand_mantissa(rnd, rnd.randint(1, 40)), rnd.randint(-20, 40))
         out.add(case_func(name, x, rnd.randint(100, 300)))
+    out.section("every mode (MPFR reference): random arguments, digits 1..40")
+    for _ in range(160):
+        if name == "exp":
+            k = rnd.choice([1, 2, 3, 5, 8, 12, 20])
+            x = (signed(rnd, rand_mantissa(rnd, k)), rnd.randint(max(0, k - 3), k + 10))
+        else:
+            x = (rand_mantissa(rnd, rnd.randint(1, 25)), rnd.randint(-40, 60))
+            if rnd.random() < 0.2:
+                k = rnd.randint(5, 30)
+                x = (10**k + signed(rnd, rnd.randint(1, 1000)), k)
+        d = rnd.choice([1, 2, 5, 10, 19, 20, rnd.randint(1, 40)])
+        for m in MODE_NAMES:
+            out.add(case_fn(name, x, d, m))
     return out
 
 
@@ -1444,6 +1784,10 @@ GENERATORS = [
     ("pow", gen_pow),
     ("exp", lambda: gen_func("exp")),
     ("ln", lambda: gen_func("ln")),
+    ("log10", lambda: gen_log("log10")),
+    ("log2", lambda: gen_log("log2")),
+    ("logb", gen_logb),
+    ("powf", gen_powf),
 ]
 
 

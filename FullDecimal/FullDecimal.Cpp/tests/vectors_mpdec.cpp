@@ -177,14 +177,19 @@ void Case(const std::string& line, const std::vector<std::string>& f)
             Expect(op + " remainder", line, r, f[4]);
         }
     }
-    else if (op == "sqrt" || op == "exp" || op == "ln")   // libmpdec's functions: HalfEven only
+    else if (op == "sqrt" || op == "exp" || op == "ln" || op == "log10")   // libmpdec's functions: HalfEven only
     {
         if (f[3] != "HalfEven") { Skip(op + " " + f[3]); return; }
         Parse(a, f[1]);
         mpd_context_t c = Ctx(std::stoll(f[2]), MPD_ROUND_HALF_EVEN);
         if (op == "sqrt") mpd_qsqrt(r.p, a.p, &c, &st);
         else if (op == "exp") mpd_qexp(r.p, a.p, &c, &st);
-        else mpd_qln(r.p, a.p, &c, &st);
+        else if (op == "ln") mpd_qln(r.p, a.p, &c, &st);
+        else
+        {
+            // decimal's exact powers of ten: the integer at exponent 0, rounded to the precision
+            mpd_qlog10(r.p, a.p, &c, &st);
+        }
         Expect(op, line, r, f[4]);
     }
     else if (op == "root")   // libmpdec has the square root only (half-even, the explicit path)

@@ -242,4 +242,60 @@ public class VectorTests
         if (mp >= 0) r.Expect("Pow/MidpointRounding", Show(FullDecimal.Pow(x, n, digits, (MidpointRounding)mp)), p[5], line);
         if (mode == RoundingMode.HalfEven) r.Expect("Pow/default mode", Show(FullDecimal.Pow(x, n, digits)), p[5], line);
     }, numbers: 1);
+
+    [TestMethod]
+    public void Exp() => RunFile("exp", (p, line, r) =>
+    {
+        var x = Num(p[1]);
+        int digits = int.Parse(p[2], CultureInfo.InvariantCulture);
+        r.Expect("Exp(digits)", Show(FullDecimal.Exp(x, digits, Mode(p[3]))), p[4], line);
+        if (digits == 19 && p[3] == "HalfEven") r.Expect("Exp", Show(FullDecimal.Exp(x)), p[4], line);
+        int mp = Midpoint(Mode(p[3]));
+        if (mp >= 0) r.Expect("Exp/MidpointRounding", Show(FullDecimal.Exp(x, digits, (MidpointRounding)mp)), p[4], line);
+    }, numbers: 1);
+
+    [TestMethod]
+    public void Ln() => RunFile("ln", (p, line, r) =>
+    {
+        var x = Num(p[1]);
+        int digits = int.Parse(p[2], CultureInfo.InvariantCulture);
+        r.Expect("Log(digits)", Show(FullDecimal.Log(x, digits, Mode(p[3]))), p[4], line);
+        if (digits == 19 && p[3] == "HalfEven") r.Expect("Log", Show(FullDecimal.Log(x)), p[4], line);
+    }, numbers: 1);
+
+    private static void Log1(string op, Func<FullDecimal, FullDecimal> d, Func<FullDecimal, int, RoundingMode, FullDecimal> f) =>
+        RunFile(op, (p, line, r) =>
+        {
+            var x = Num(p[1]);
+            int digits = int.Parse(p[2], CultureInfo.InvariantCulture);
+            var mode = Mode(p[3]);
+            r.Expect(op, Show(f(x, digits, mode)), p[4], line);
+            if (digits == 19 && mode == RoundingMode.HalfEven) r.Expect(op + "/default", Show(d(x)), p[4], line);
+        }, numbers: 1);
+
+    [TestMethod] public void Log10() => Log1("log10", FullDecimal.Log10, FullDecimal.Log10);
+    [TestMethod] public void Log2() => Log1("log2", FullDecimal.Log2, FullDecimal.Log2);
+
+    [TestMethod]
+    public void LogBase() => RunFile("logb", (p, line, r) =>
+    {
+        var x = Num(p[1]);
+        var b = Num(p[2]);
+        int digits = int.Parse(p[3], CultureInfo.InvariantCulture);
+        var mode = Mode(p[4]);
+        r.Expect("Log(x, b, digits)", Show(FullDecimal.Log(x, b, digits, mode)), p[5], line);
+        if (digits == 19 && mode == RoundingMode.HalfEven) r.Expect("Log(x, b)", Show(FullDecimal.Log(x, b)), p[5], line);
+    });
+
+    [TestMethod]
+    public void PowFractional() => RunFile("powf", (p, line, r) =>
+    {
+        var x = Num(p[1]);
+        var y = Num(p[2]);
+        int digits = int.Parse(p[3], CultureInfo.InvariantCulture);
+        var mode = Mode(p[4]);
+        r.Expect("Pow(x, y)", Show(digits == 0 ? FullDecimal.Pow(x, y) : FullDecimal.Pow(x, y, digits, mode)), p[5], line);
+        int mp = Midpoint(mode);
+        if (digits > 0 && mp >= 0) r.Expect("Pow/MidpointRounding", Show(FullDecimal.Pow(x, y, digits, (MidpointRounding)mp)), p[5], line);
+    });
 }
