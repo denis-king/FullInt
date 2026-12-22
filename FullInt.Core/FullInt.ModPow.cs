@@ -120,6 +120,13 @@ namespace FullNumerics
         {
             int n = mw.Length;
             ulong inv = NegInverse(mw[0]);
+            if (NativeMontMul)   // x64: the whole window in the native core (pinned once, the kernel by pointer)
+            {
+                var res = new ulong[n];
+                FullIntCoreNative64.MontPow(res, Words((b << (64 * n)) % FullInt.FromWords(mw, WordOrder.LeastSignificantFirst), n),
+                    e, bits, Window(bits), mw, inv);
+                return FullInt.FromWords(res, WordOrder.LeastSignificantFirst);
+            }
             var t = new ulong[n + 2];
             void Mul(ulong[] r, ulong[] x, ulong[] y) => MontMul(r, x, y, mw, inv, t);
             void Sqr(ulong[] r, ulong[] x) => MontMul(r, x, x, mw, inv, t);

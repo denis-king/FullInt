@@ -203,24 +203,76 @@ FullInt Montgomery(const FullInt& b, const Words& e, int64_t bits, const Words& 
 {
     size_t n = mw.size();
     uint64_t inv = NegInverse(mw[0]);
-    Words t(n + 2);
-    auto mul = [&](Words& r, const Words& x, const Words& y) { MontMul(r.data(), x.data(), y.data(), mw.data(), n, inv, t.data()); };
-    auto sqr = [&](Words& r, const Words& x) { mul(r, x, x); };
-    auto alloc = [n] { return Words(n); };
-
     FullInt m = FullInt::FromWords(mw, WordOrder::LeastSignificantFirst);
     int shift = int(64 * n);
     Words x = ToLength((b << shift) % m, n);             // b·R mod m
-    Words rR = ToLength((FullInt(1) << shift) % m, n);   // 1·R: the form's one
     Words one(n);
     one[0] = 1;                                          // MontMul(a, 1) = a·R^-1: out of the form
 
     int k = WindowWidth(bits);
+#if FULLINT_X64
+    // the window straight on raw words, the kernel by pointer (no vectors swapped, no lambdas, no
+    // choice of kernel a product): 2 words 0.7-0.8 of the generic window's time, 4 0.87, 8 0.95
+    auto f = KernelChoice::MulAdx() ? &Fullint64MontMulWIN_adx : &Fullint64MontMulWIN;
+    int ni = (int)n;
+    size_t count = size_t(1) << (k - 1);
+    Words tab(count * n), buf(2 * n);
+    uint64_t* tp = tab.data();
+    std::copy(x.begin(), x.end(), tp);
+    if (count > 1)
+    {
+        f(buf.data(), tp, tp, mw.data(), ni, inv);   // x²
+        for (size_t j = 1; j < count; j++) f(tp + j * n, tp + (j - 1) * n, buf.data(), mw.data(), ni, inv);
+    }
+    uint64_t* acc = buf.data();
+    uint64_t* tmp = acc + n;
+    const uint64_t* ep = e.data();
+    const uint64_t* mp = mw.data();
+    auto bit = [ep](int64_t i) { return ((ep[size_t(i >> 6)] >> (i & 63)) & 1) != 0; };
+    bool started = false;
+    int64_t i = bits - 1;
+    while (i >= 0)
+    {
+        if (!bit(i))
+        {
+            f(tmp, acc, acc, mp, ni, inv);
+            std::swap(acc, tmp);
+            i--;
+            continue;
+        }
+        int64_t low = std::max<int64_t>(i - k + 1, 0);
+        while (!bit(low)) low++;
+        int w = 0;
+        for (int64_t j = i; j >= low; j--) w = (w << 1) | (bit(j) ? 1 : 0);
+        const uint64_t* o = tp + size_t(w >> 1) * n;
+        if (started)
+        {
+            for (int64_t j = i; j >= low; j--) { f(tmp, acc, acc, mp, ni, inv); std::swap(acc, tmp); }
+            f(tmp, acc, o, mp, ni, inv);
+            std::swap(acc, tmp);
+        }
+        else
+        {
+            std::copy(o, o + n, acc);   // the first window: no squares of 1
+            started = true;
+        }
+        i = low - 1;
+    }
+    Words r(n);
+    f(r.data(), acc, one.data(), mp, ni, inv);
+    return FullInt::FromWords(r, WordOrder::LeastSignificantFirst);
+#else
+    Words t(n + 2);
+    auto mul = [&](Words& r, const Words& x, const Words& y) { MontMul(r.data(), x.data(), y.data(), mw.data(), n, inv, t.data()); };
+    auto sqr = [&](Words& r, const Words& x) { mul(r, x, x); };
+    auto alloc = [n] { return Words(n); };
+    Words rR = ToLength((FullInt(1) << shift) % m, n);   // 1·R: the form's one
     auto odd = OddPowers(x, k, alloc, mul, sqr);
     Words acc = Slide(odd, k, e, bits, alloc, mul, sqr, rR);
     Words r(n);
     mul(r, acc, one);
     return FullInt::FromWords(r, WordOrder::LeastSignificantFirst);
+#endif
 }
 
 // Montgomery with whole products, most significant word first, n words each: T = x·y (a square when

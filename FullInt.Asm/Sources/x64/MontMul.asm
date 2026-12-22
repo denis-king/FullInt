@@ -14,7 +14,8 @@ CODE_SECTION_TAIL
 ;    the running sum). Limb order here: index 0 = LEAST significant word, unlike the other kernels
 ;    (the Montgomery callers keep their words low word first).
 ;
-;  Two words (either entry): straight code with the words and the sum in registers.
+;  Two words (either entry): straight code with the words and the sum in registers; when X and Y
+;  are the same array, the square takes three products instead of four.
 ;
 ;  Baseline: one pass a word of Y. q is known before the pass (from t_0 + x_0·y_i), so each
 ;  step j does both products and moves the sum down a word:
@@ -202,6 +203,8 @@ ENTRY Fullint64MontMulWIN
 	mov rdi, [rdx + 8]
 	mov r12, [r9]
 	mov r13, [r9 + 8]
+	cmp rdx, r8
+	je .twosq                   ; X = Y: the square
 	; y_0: t = X·y_0, then t = (t + q·M) / β
 	mov rax, rsi
 	mul qword [r8]
@@ -263,6 +266,7 @@ ENTRY Fullint64MontMulWIN
 	add rdx, r9                 ; t_1
 	adc rcx, 0                  ; t_2
 	; R = t, less M once when t >= M
+.twofinal:
 	test rcx, rcx
 	jnz .twosub
 	cmp rdx, r13
@@ -285,6 +289,59 @@ ENTRY Fullint64MontMulWIN
 	pop rbp
 	pop rbx
 	ret
+
+	; ---- two words, X = Y: the square in three products (x_0², x_0·x_1 twice, x_1²), then the
+	; two reduction steps; t_0 .. t_3 in rbx, rbp, r9, r8, t_4 in rcx ----
+.twosq:
+	mov rax, rsi
+	mul rsi                     ; x_0²
+	mov rbx, rax                ; t_0
+	mov rbp, rdx
+	mov rax, rsi
+	mul rdi                     ; x_0·x_1
+	mov r9, rax
+	mov r11, rdx
+	mov rax, rdi
+	mul rdi                     ; x_1²
+	add r9, r9                  ; 2·x_0·x_1
+	adc r11, r11
+	adc rdx, 0                  ; a product's high word is at most β - 2
+	add rbp, r9                 ; t_1
+	adc rax, r11
+	mov r9, rax                 ; t_2
+	adc rdx, 0
+	mov r8, rdx                 ; t_3
+	mov r10, rbx
+	imul r10, r14               ; q
+	mov rax, r10
+	mul r12
+	add rax, rbx                ; 0, CF the carry
+	adc rdx, 0
+	mov r11, rdx
+	mov rax, r10
+	mul r13
+	add rax, r11
+	adc rdx, 0
+	add rbp, rax                ; t_1
+	adc r9, rdx                 ; t_2
+	adc r8, 0                   ; t_3
+	mov ecx, 0
+	adc rcx, 0                  ; t_4
+	mov r10, rbp
+	imul r10, r14               ; q
+	mov rax, r10
+	mul r12
+	add rax, rbp                ; 0, CF the carry
+	adc rdx, 0
+	mov r11, rdx
+	mov rax, r10
+	mul r13
+	add rax, r11
+	adc rdx, 0
+	add rax, r9                 ; R_0
+	adc rdx, r8                 ; R_1
+	adc rcx, 0                  ; R_2: 0 or 1
+	jmp .twofinal
 
 	align 64
 ENTRY Fullint64MontMulWIN_adx

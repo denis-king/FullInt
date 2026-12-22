@@ -129,6 +129,77 @@ namespace FullNumerics
         }
 
 
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static unsafe void MontMulP(ulong* r, ulong* x, ulong* y, ulong* m, int n, ulong inv)
+        {
+#if NET5_0_OR_GREATER
+            if (MultAdx) Fullint64MontMulWIN_adx_Fast((IntPtr)r, (IntPtr)x, (IntPtr)y, (IntPtr)m, n, inv);
+            else Fullint64MontMulWIN_Fast((IntPtr)r, (IntPtr)x, (IntPtr)y, (IntPtr)m, n, inv);
+#else
+            if (MultAdx) Fullint64MontMulWIN_adx((IntPtr)r, (IntPtr)x, (IntPtr)y, (IntPtr)m, n, inv);
+            else Fullint64MontMulWIN((IntPtr)r, (IntPtr)x, (IntPtr)y, (IntPtr)m, n, inv);
+#endif
+        }
+
+        // The whole sliding window of ModPow in Montgomery form on pinned words: x = b·R mod m (n words),
+        // e the exponent's words (top bit bits - 1), k the window width; r = b^e mod m, out of the form.
+        // The arrays are pinned once and the kernel called by pointer: no delegates, no pinning a product
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static unsafe void MontPow(ulong[] r, ulong[] x, ulong[] e, long bits, int k, ulong[] m, ulong inv)
+        {
+            int n = m.Length, count = 1 << (k - 1);
+            var tab = new ulong[count * n];
+            var buf = new ulong[2 * n];
+            var one = new ulong[n];
+            one[0] = 1;                                    // MontMul(a, 1) = a·R^-1: out of the form
+            Array.Copy(x, tab, n);
+            fixed (ulong* tp = tab)
+            fixed (ulong* bp = buf)
+            fixed (ulong* op = one)
+            fixed (ulong* mp = m)
+            fixed (ulong* ep = e)
+            fixed (ulong* rp = r)
+            {
+                if (count > 1)
+                {
+                    MontMulP(bp, tp, tp, mp, n, inv);      // x²
+                    for (int j = 1; j < count; j++) MontMulP(tp + j * n, tp + (j - 1) * n, bp, mp, n, inv);
+                }
+                ulong* acc = bp, tmp = bp + n, sw;
+                bool started = false;
+                long i = bits - 1;
+                while (i >= 0)
+                {
+                    if (((ep[i >> 6] >> (int)(i & 63)) & 1) == 0)
+                    {
+                        MontMulP(tmp, acc, acc, mp, n, inv);
+                        sw = acc; acc = tmp; tmp = sw;
+                        i--;
+                        continue;
+                    }
+                    // the longest window [i .. low] of at most k bits ending in a 1
+                    long low = Math.Max(i - k + 1, 0);
+                    while (((ep[low >> 6] >> (int)(low & 63)) & 1) == 0) low++;
+                    int w = 0;
+                    for (long j = i; j >= low; j--) w = (w << 1) | (int)((ep[j >> 6] >> (int)(j & 63)) & 1);
+                    ulong* o = tp + (w >> 1) * n;
+                    if (started)
+                    {
+                        for (long j = i; j >= low; j--) { MontMulP(tmp, acc, acc, mp, n, inv); sw = acc; acc = tmp; tmp = sw; }
+                        MontMulP(tmp, acc, o, mp, n, inv);
+                        sw = acc; acc = tmp; tmp = sw;
+                    }
+                    else
+                    {
+                        for (int j = 0; j < n; j++) acc[j] = o[j];   // the first window: no squares of 1
+                        started = true;
+                    }
+                    i = low - 1;
+                }
+                MontMulP(rp, acc, op, mp, n, inv);
+            }
+        }
+
         [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
         private static extern void Fullint64MultWIN_adx(IntPtr a, IntPtr b, IntPtr r, int lenA, int lenB, int lenR);
 
