@@ -53,13 +53,14 @@ namespace FullNumerics.Tests
         {
             // the half gcd from short lengths, its recursion deep (a small leaf): the gcd and the
             // extended gcd as BigInteger, on random, common-factor, Fibonacci and near-equal operands
-            int savedFrom = Gcd.HalfFrom, savedLeaf = Gcd.LeafBits, savedExt = Gcd.ExtendedHalfFrom;
+            int savedFrom = Gcd.HalfFrom, savedLeaf = Gcd.LeafBits, savedExt = Gcd.ExtendedHalfFrom, savedJacobi = Gcd.JacobiHalfFrom;
             try
             {
                 foreach (var (from, leaf) in new[] { (3, 64 * 3), (6, 64 * 12), (20, 64 * 40) })
                 {
                     Gcd.HalfFrom = from;
                     Gcd.ExtendedHalfFrom = from;
+                    Gcd.JacobiHalfFrom = from;
                     Gcd.LeafBits = leaf;
                     var rnd = new Random(47 + from);
                     for (int i = 0; i < 120; i++)
@@ -72,11 +73,15 @@ namespace FullNumerics.Tests
                         if (i % 2 == 0) a = -a;
                         CheckGcd(a, b);
                         CheckExtendedGcd(a, b);
+                        var n = BigInteger.Abs(b) | 1;
+                        Assert.AreEqual(JacobiBinary(a, n), FullInt.JacobiSymbol((FullInt)a, (FullInt)n), "half gcd Jacobi");
+                        Assert.AreEqual(JacobiBinary(n - 1, n), FullInt.JacobiSymbol((FullInt)(n - 1), (FullInt)n), "half gcd Jacobi n - 1");
                     }
                     BigInteger f0 = 0, f1 = 1;
                     for (int i = 0; i < 20000; i++) { var t = f0 + f1; f0 = f1; f1 = t; }
                     CheckGcd(f1, f0);
                     CheckExtendedGcd(f1, f0);
+                    Assert.AreEqual(JacobiBinary(f0, f1 | 1), FullInt.JacobiSymbol((FullInt)f0, (FullInt)(f1 | 1)), "half gcd Jacobi Fibonacci");
                 }
             }
             finally
@@ -84,6 +89,7 @@ namespace FullNumerics.Tests
                 Gcd.HalfFrom = savedFrom;
                 Gcd.LeafBits = savedLeaf;
                 Gcd.ExtendedHalfFrom = savedExt;
+                Gcd.JacobiHalfFrom = savedJacobi;
             }
         }
 

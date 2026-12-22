@@ -51,16 +51,19 @@ namespace FullNumerics
             }
 
             // the values made non-negative and ordered (a >= b), the rows following them
-            internal void Normalize(ref FullInt a, ref FullInt b)
+            internal bool Normalize(ref FullInt a, ref FullInt b)
             {
-                if (a.IsNegative) { a = -a; M00 = -M00; M01 = -M01; }
-                if (b.IsNegative) { b = -b; M10 = -M10; M11 = -M11; }
+                bool changed = false;
+                if (a.IsNegative) { a = -a; M00 = -M00; M01 = -M01; changed = true; }
+                if (b.IsNegative) { b = -b; M10 = -M10; M11 = -M11; changed = true; }
                 if (a < b)
                 {
                     (a, b) = (b, a);
                     (M00, M10) = (M10, M00);
                     (M01, M11) = (M11, M01);
+                    changed = true;
                 }
+                return changed;
             }
 
             // one Euclidean step: (a, b) = (b, a - q·b)
@@ -74,30 +77,31 @@ namespace FullNumerics
         }
 
         // the reduction above; a >= b >= 0
-        internal static Matrix Reduce(ref FullInt a, ref FullInt b)
+        internal static Matrix Reduce(ref FullInt a, ref FullInt b, JacobiTrack? track = null)
         {
             long n = a.GetBitLength(), half = n / 2;
             if (b.GetBitLength() <= half + Margin) return Matrix.Identity();
-            if (n < LeafBits) return Leaf(ref a, ref b, half + Margin);
+            if (n < LeafBits) return Leaf(ref a, ref b, half + Margin, 3, track);
             // 1. the top half
             var a1 = a >> (int)half;
             var b1 = b >> (int)half;
-            var m = Reduce(ref a1, ref b1);
+            var m = Reduce(ref a1, ref b1, track);
             m.Apply(ref a, ref b);
-            m.Normalize(ref a, ref b);
+            if (m.Normalize(ref a, ref b) && track != null) track.Broken = true;   // a step of the top part was off
             if (b.GetBitLength() <= half + Margin) return m;
             // 2. one division step
             var q = FullInt.DivRem(a, b, out var r);
             a = b; b = r;
             m.Step(q);
+            track?.Step(Low3(q));
             if (b.GetBitLength() <= half + Margin) return m;
             // 3. the top part that reduces to about half: k + (n2 - k) / 2 = half
             long n2 = a.GetBitLength(), k = Math.Max(2 * half - n2, 0);
             var a2 = a >> (int)k;
             var b2 = b >> (int)k;
-            var s = Reduce(ref a2, ref b2);
+            var s = Reduce(ref a2, ref b2, track);
             s.Apply(ref a, ref b);
-            s.Normalize(ref a, ref b);
+            if (s.Normalize(ref a, ref b) && track != null) track.Broken = true;
             m.LeftMultiply(s);
             return m;
         }
@@ -109,7 +113,7 @@ namespace FullNumerics
         // steps the rows are ((-1)^k·m00, -(-1)^k·m01) and (-(-1)^k·m10, (-1)^k·m11) - and a step adds
         // magnitudes (|c - q·a| = |c| + q·|a|): the entries are kept as magnitudes in words, updated
         // in place, with the parity of k
-        internal static Matrix Leaf(ref FullInt a, ref FullInt b, long stop, int columns = 3)
+        internal static Matrix Leaf(ref FullInt a, ref FullInt b, long stop, int columns = 3, JacobiTrack? track = null)
         {
             int n = a.ToWords(WordOrder.LeastSignificantFirst).Length + 1;
             var u = new ulong[n];
@@ -143,10 +147,12 @@ namespace FullNumerics
                         ca = cc; cc = nc; cb = cd; cd = nd;
                         uu = vv; vv = wr;
                         steps++;
+                        track?.Step(wq & 7);
                     }
                     if (steps == 0)   // a quotient too large for the word cofactors: the step alone
                     {
                         ulong wq = uu / vv;
+                        track?.Step(wq & 7);
                         ca = 0; cb = 1; cc = 1; cd = wq;
                         ulong wr = uu - wq * vv;
                         uu = vv; vv = wr;
@@ -176,13 +182,14 @@ namespace FullNumerics
                     continue;
                 }
                 long sa = 0, sb = 0, sc = 0, sd = 0;
-                if (nu - nv < 2) CofactorsSigned(u, nu, v, nv, out sa, out sb, out sc, out sd);
+                if (nu - nv < 2) CofactorsSigned(u, nu, v, nv, out sa, out sb, out sc, out sd, track);
                 if (sb == 0)
                 {
                     // a large quotient: one division (u, v) = (v, u mod v)
                     var ui = FullInt.FromWords(u.AsSpan(0, nu), WordOrder.LeastSignificantFirst);
                     var vi = FullInt.FromWords(v.AsSpan(0, nv), WordOrder.LeastSignificantFirst);
                     var q = FullInt.DivRem(ui, vi, out var r);
+                    track?.Step(Low3(q));
                     Swap(ref u, ref v);
                     nu = nv;
                     var rw = r.ToWords(WordOrder.LeastSignificantFirst);
@@ -288,7 +295,7 @@ namespace FullNumerics
         private static long BitLength(ulong[] x, int n) => (n - 1) * 64L + (64 - FullHelper.LeadingZeroCount(x[n - 1]));
 
         // Knuth's algorithm L on the top 62 bits, the cofactors signed: (sa, sb; sc, sd)
-        private static void CofactorsSigned(ulong[] u, int nu, ulong[] v, int nv, out long sa, out long sb, out long sc, out long sd)
+        private static void CofactorsSigned(ulong[] u, int nu, ulong[] v, int nv, out long sa, out long sb, out long sc, out long sd, JacobiTrack? track = null)
         {
             int shift = (nu - 1) * 64 + (64 - FullHelper.LeadingZeroCount(u[nu - 1])) - 62;
             ulong uh = Bits62(u, nu, shift), vh = Bits62(v, nv, shift);
@@ -302,8 +309,93 @@ namespace FullNumerics
                 long t = sa - q * sc; sa = sc; sc = t;
                 t = sb - q * sd; sb = sd; sd = t;
                 ulong tu = uh - (ulong)q * vh; uh = vh; vh = tu;
+                track?.Step((ulong)q & 7);   // the pass is always applied: its quotients are the steps
             }
         }
+
+        private static ulong Low3(FullInt q) => q.ToWords(WordOrder.LeastSignificantFirst)[0] & 7;
+
+        // ---- the Jacobi symbol through the half gcd ----
+        //
+        // Along Euclid's remainder sequence (u, v) -> (v, u - q·v) the symbol is followed with one of
+        // the two odd: d = 0 means the answer is s·(v/u), u odd; d = 1 means s·(u/v), v odd (n odd,
+        // so no two neighbours are both even). A step, r = u - q·v:
+        //   d = 1: (u/v) = (r/v), so s·(r/v) with v first: d = 0
+        //   d = 0, v odd: (v/u) = ±(u/v) = ±(r/v) (- when both are 3 mod 4): d = 0
+        //   d = 0, v even (r odd): (v/u) = f·(v/r), f = (2/u)(2/r)·ε(w, u)ε(w, r) when v = 2w, w odd
+        //     (ε(x, y) = - when both are 3 mod 4), f = 1 when 4 divides v (u ≡ r mod v): d = 1
+        // Everything from u, v, q mod 8 - and the residues of the whole numbers mod 8 follow from the
+        // steps alone, so the half gcd's recursion on top parts carries the state as it finds the
+        // quotients (they are the whole numbers' while its margin holds; a normalization that had to
+        // act marks the state broken, and the caller goes back to its copy).
+        internal sealed class JacobiTrack
+        {
+            internal int U, V, D, S = 1;
+            internal bool Broken;
+
+            internal JacobiTrack(ulong u, ulong v) { U = (int)(u & 7); V = (int)(v & 7); }
+
+            internal JacobiTrack Copy() => new JacobiTrack(0, 0) { U = U, V = V, D = D, S = S, Broken = Broken };
+
+            internal void Step(ulong q)
+            {
+                int u = U, v = V, r = (u - (int)(q & 7) * v) & 7;
+                if (D == 1) D = 0;
+                else if ((v & 1) != 0)
+                {
+                    if ((u & 3) == 3 && (v & 3) == 3) S = -S;
+                }
+                else
+                {
+                    if ((v & 3) == 2)
+                    {
+                        int f = Two(u) * Two(r);
+                        if (((v >> 1) & 3) == 3) { if ((u & 3) == 3) f = -f; if ((r & 3) == 3) f = -f; }
+                        S *= f;
+                    }
+                    D = 1;
+                }
+                U = v; V = r;
+            }
+
+            private static int Two(int x) => (x & 7) == 3 || (x & 7) == 5 ? -1 : 1;
+        }
+
+        internal static int JacobiHalfFrom = 128;   // words: below, Lehmer's way alone (tests move it)
+
+        // (x/y), y odd and long, 0 <= x < y: the half gcd brings them down, the symbol followed;
+        // Lehmer's way (Jacobi above) finishes
+        internal static int JacobiHalf(FullInt x, FullInt y)
+        {
+            FullInt u = y, v = x;
+            var t = new JacobiTrack(Low(u), Low(v));
+            while (!v.IsZero && v.GetBitLength() > 64L * JacobiHalfFrom)
+            {
+                long before = u.GetBitLength();
+                if (before - v.GetBitLength() <= 128)
+                {
+                    FullInt su = u, sv = v;
+                    var st = t.Copy();
+                    Reduce(ref u, ref v, t);
+                    // a normalization that acted, or residues that differ from the numbers': a step was off
+                    if (t.Broken || t.U != (int)(Low(u) & 7) || t.V != (int)(Low(v) & 7))
+                    {
+                        u = su; v = sv; t = st;   // a step was off: Lehmer's way from the copy
+                        break;
+                    }
+                    if (v.IsZero || u.GetBitLength() < before) continue;
+                }
+                var q = FullInt.DivRem(u, v, out var r);
+                t.Step(Low3(q));
+                (u, v) = (v, r);
+            }
+            if (v.IsZero) return u.IsOne ? t.S : 0;   // d is 0 here (v even)
+            return t.D == 0
+                ? Jacobi(v.ToWords(WordOrder.LeastSignificantFirst), u.ToWords(WordOrder.LeastSignificantFirst), t.S)
+                : Jacobi(u.ToWords(WordOrder.LeastSignificantFirst), v.ToWords(WordOrder.LeastSignificantFirst), t.S);
+        }
+
+        private static ulong Low(FullInt x) => x.IsZero ? 0 : x.ToWords(WordOrder.LeastSignificantFirst)[0];
 
         // the gcd of long a >= b >= 0 brought down below HalfFrom words by the half gcd (the
         // matrices dropped); the caller finishes by Lehmer's passes

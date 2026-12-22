@@ -437,6 +437,43 @@ int JacobiLehmer(const std::vector<uint64_t>& xw, const std::vector<uint64_t>& y
     for (int i = nx - 1; i >= 0; i--) FullHelper::Div128(rem, x[i], d, &rem);
     return s * JacobiWords(rem, d);
 }
+
+// (x/y), y odd and long, 0 <= x < y: the half gcd brings them down, the symbol followed; Lehmer's
+// way (JacobiLehmer) finishes
+int JacobiHalf(const FullInt& x, const FullInt& y)
+{
+    FullInt u = y, v = x;
+    auto low = [](const FullInt& z) { return z.IsZero() ? uint64_t(0) : z.Words()[z.Length() - 1]; };
+    JacobiTrack t;
+    t.U = (int)(low(u) & 7);
+    t.V = (int)(low(v) & 7);
+    while (!v.IsZero() && v.GetBitLength() > int64_t(64) * JacobiHalfFrom)
+    {
+        int64_t before = u.GetBitLength();
+        if (before - v.GetBitLength() <= 128)
+        {
+            FullInt su = u, sv = v;
+            JacobiTrack st = t;
+            GcdReduce(u, v, &t);
+            // a normalization that acted, or residues that differ from the numbers': a step was off
+            if (t.Broken || t.U != (int)(low(u) & 7) || t.V != (int)(low(v) & 7))
+            {
+                u = std::move(su);   // Lehmer's way from the copy
+                v = std::move(sv);
+                t = st;
+                break;
+            }
+            if (v.IsZero() || u.GetBitLength() < before) continue;
+        }
+        FullInt r, q = DivRem(u, v, r);
+        t.Step(q.IsZero() ? 0 : q.Words()[q.Length() - 1]);
+        u = std::move(v);
+        v = std::move(r);
+    }
+    if (v.IsZero()) return u.IsOne() ? t.S : 0;   // D is 0 here (v even)
+    std::vector<uint64_t> uw = u.ToWords(WordOrder::LeastSignificantFirst), vw = v.ToWords(WordOrder::LeastSignificantFirst);
+    return t.D == 0 ? JacobiLehmer(vw, uw, t.S) : JacobiLehmer(uw, vw, t.S);
+}
 }  // namespace detail
 
 // ---- the half gcd (as FullInt.Core/FullInt.HalfGcd.cs) ----
@@ -455,6 +492,7 @@ int JacobiLehmer(const std::vector<uint64_t>& xw, const std::vector<uint64_t>& y
 int GcdHalfFrom = 1024;          // words: the gcd goes through the half gcd from here (below, Lehmer with 128-bit
                                  // cofactors is as fast; tests move it)
 int GcdLeafBits = 64 * 64;       // the recursion's base: Lehmer's passes with the matrix
+int JacobiHalfFrom = 64;         // words: the Jacobi symbol through the half gcd from here (tests move it)
 int ExtendedGcdHalfFrom = 96;    // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
 
 namespace detail
@@ -474,16 +512,57 @@ void GcdMatrix::Apply(FullInt& a, FullInt& b) const
     b = std::move(nb);
 }
 
-void GcdMatrix::Normalize(FullInt& a, FullInt& b)
+bool GcdMatrix::Normalize(FullInt& a, FullInt& b)
 {
-    if (a.IsNegative()) { a = -a; M00 = -M00; M01 = -M01; }
-    if (b.IsNegative()) { b = -b; M10 = -M10; M11 = -M11; }
+    bool changed = false;
+    if (a.IsNegative()) { a = -a; M00 = -M00; M01 = -M01; changed = true; }
+    if (b.IsNegative()) { b = -b; M10 = -M10; M11 = -M11; changed = true; }
     if (a < b)
     {
         std::swap(a, b);
         std::swap(M00, M10);
         std::swap(M01, M11);
+        changed = true;
     }
+    return changed;
+}
+
+// Along Euclid's remainder sequence (u, v) -> (v, u - q·v) the symbol is followed with one of the
+// two odd: D = 0 means the answer is S·(v/u), u odd; D = 1 means S·(u/v), v odd (n odd, so no two
+// neighbours are both even). A step, r = u - q·v:
+//   D = 1: (u/v) = (r/v), so S·(r/v) with v first: D = 0
+//   D = 0, v odd: (v/u) = ±(u/v) = ±(r/v) (- when both are 3 mod 4): D = 0
+//   D = 0, v even (r odd): (v/u) = f·(v/r), f = (2/u)(2/r)·ε(w, u)ε(w, r) when v = 2w, w odd
+//     (ε(x, y) = - when both are 3 mod 4), f = 1 when 4 divides v (u ≡ r mod v): D = 1
+// Everything from u, v, q mod 8 - and the residues of the whole numbers mod 8 follow from the steps
+// alone, so the half gcd's recursion on top parts carries the state as it finds the quotients
+// (they are the whole numbers' while its margin holds; a normalization that had to act marks the
+// state broken, and the caller goes back to its copy).
+void JacobiTrack::Step(uint64_t q)
+{
+    auto two = [](int x) { return (x & 7) == 3 || (x & 7) == 5 ? -1 : 1; };
+    int u = U, v = V, r = (u - (int)(q & 7) * v) & 7;
+    if (D == 1) D = 0;
+    else if (v & 1)
+    {
+        if ((u & 3) == 3 && (v & 3) == 3) S = -S;
+    }
+    else
+    {
+        if ((v & 3) == 2)
+        {
+            int f = two(u) * two(r);
+            if (((v >> 1) & 3) == 3)
+            {
+                if ((u & 3) == 3) f = -f;
+                if ((r & 3) == 3) f = -f;
+            }
+            S *= f;
+        }
+        D = 1;
+    }
+    U = v;
+    V = r;
 }
 
 void GcdMatrix::Step(const FullInt& q)
@@ -504,7 +583,8 @@ constexpr int Margin = 64;   // bits kept above half by every reduction
 int64_t BitLength(const Words& x, int n) { return (n - 1) * int64_t(64) + (64 - std::countl_zero(x[n - 1])); }
 
 // Knuth's algorithm L on the top 62 bits, the cofactors signed
-void CofactorsSigned(const Words& u, int nu, const Words& v, int nv, int64_t& sa, int64_t& sb, int64_t& sc, int64_t& sd)
+void CofactorsSigned(const Words& u, int nu, const Words& v, int nv, int64_t& sa, int64_t& sb, int64_t& sc, int64_t& sd,
+                     detail::JacobiTrack* track = nullptr)
 {
     int shift = (nu - 1) * 64 + (64 - std::countl_zero(u[nu - 1])) - 62;
     uint64_t uh = Bits62(u, nu, shift), vh = Bits62(v, nv, shift);
@@ -518,8 +598,11 @@ void CofactorsSigned(const Words& u, int nu, const Words& v, int nv, int64_t& sa
         int64_t t = sa - q * sc; sa = sc; sc = t;
         t = sb - q * sd; sb = sd; sd = t;
         uint64_t tu = uh - (uint64_t)q * vh; uh = vh; vh = tu;
+        if (track) track->Step((uint64_t)q);   // the pass is always applied: its quotients are the steps
     }
 }
+
+uint64_t Low3(const FullInt& q) { return q.IsZero() ? 0 : q.Words()[q.Length() - 1] & 7; }
 
 // r0 = p·x + q·y, r1 = c·x + d·y over l words (unsigned; p, q, c, d below 2^62), r0[l], r1[l] the
 // carries; the length used returned
@@ -559,7 +642,7 @@ void Put(Words& w, const FullInt& v)   // w = v, grown when short, zeros above
 // ((-1)^k·m00, -(-1)^k·m01) and (-(-1)^k·m10, (-1)^k·m11) - and a step adds magnitudes
 // (|c - q·a| = |c| + q·|a|): the entries are kept as magnitudes in words, updated in place, with the
 // parity of k
-GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop, int columns = 3)
+GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop, int columns = 3, detail::JacobiTrack* track = nullptr)
 {
     Words aw = a.ToWords(WordOrder::LeastSignificantFirst), bw = b.ToWords(WordOrder::LeastSignificantFirst);
     size_t n = aw.size() + 1;
@@ -595,10 +678,12 @@ GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop, int columns = 3)
                 ca = cc; cc = nc; cb = cd; cd = nd;
                 uu = vv; vv = wr;
                 steps++;
+                if (track) track->Step(wq);
             }
             if (steps == 0)   // a quotient too large for the word cofactors: the step alone
             {
                 uint64_t wq = uu / vv;
+                if (track) track->Step(wq);
                 ca = 0; cb = 1; cc = 1; cd = wq;
                 uint64_t wr = uu - wq * vv;
                 uu = vv; vv = wr;
@@ -625,11 +710,12 @@ GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop, int columns = 3)
             continue;
         }
         int64_t sa = 0, sb = 0, sc = 0, sd = 0;
-        if (nu - nv < 2) CofactorsSigned(u, nu, v, nv, sa, sb, sc, sd);
+        if (nu - nv < 2) CofactorsSigned(u, nu, v, nv, sa, sb, sc, sd, track);
         if (sb == 0)
         {
             // a large quotient: one division (u, v) = (v, u mod v)
             FullInt r, q = DivRem(FromLsf(u, nu), FromLsf(v, nv), r);
+            if (track) track->Step(Low3(q));
             std::swap(u, v);
             nu = nv;
             Words rw = r.ToWords(WordOrder::LeastSignificantFirst);
@@ -695,29 +781,30 @@ namespace detail
 GcdMatrix GcdLeaf(FullInt& a, FullInt& b, int64_t stop, int columns) { return Leaf(a, b, stop, columns); }
 
 // the reduction above; a >= b >= 0
-GcdMatrix GcdReduce(FullInt& a, FullInt& b)
+GcdMatrix GcdReduce(FullInt& a, FullInt& b, JacobiTrack* track)
 {
     int64_t n = a.GetBitLength(), half = n / 2;
     if (b.GetBitLength() <= half + Margin) return GcdMatrix();
-    if (n < GcdLeafBits) return Leaf(a, b, half + Margin);
+    if (n < GcdLeafBits) return Leaf(a, b, half + Margin, 3, track);
     // 1. the top half
     FullInt a1 = a >> (int)half, b1 = b >> (int)half;
-    GcdMatrix m = GcdReduce(a1, b1);
+    GcdMatrix m = GcdReduce(a1, b1, track);
     m.Apply(a, b);
-    m.Normalize(a, b);
+    if (m.Normalize(a, b) && track) track->Broken = true;   // a step of the top part was off
     if (b.GetBitLength() <= half + Margin) return m;
     // 2. one division step
     FullInt r, q = DivRem(a, b, r);
     a = std::move(b);
     b = std::move(r);
     m.Step(q);
+    if (track) track->Step(Low3(q));
     if (b.GetBitLength() <= half + Margin) return m;
     // 3. the top part that reduces to about half: k + (n2 - k) / 2 = half
     int64_t n2 = a.GetBitLength(), k = std::max<int64_t>(2 * half - n2, 0);
     FullInt a2 = a >> (int)k, b2 = b >> (int)k;
-    GcdMatrix s = GcdReduce(a2, b2);
+    GcdMatrix s = GcdReduce(a2, b2, track);
     s.Apply(a, b);
-    s.Normalize(a, b);
+    if (s.Normalize(a, b) && track) track->Broken = true;
     m.LeftMultiply(s);
     return m;
 }

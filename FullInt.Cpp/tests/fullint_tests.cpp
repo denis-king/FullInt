@@ -9,7 +9,7 @@
 #include <fullnumerics/Tuning.h>
 #include <gmp.h>
 
-namespace fullnumerics { extern int GcdDoubleFrom, GcdHalfFrom, GcdLeafBits, ExtendedGcdHalfFrom; }   // Gcd.cpp: the thresholds, moved by tests
+namespace fullnumerics { extern int GcdDoubleFrom, GcdHalfFrom, GcdLeafBits, ExtendedGcdHalfFrom, JacobiHalfFrom; }   // Gcd.cpp: the thresholds, moved by tests
 namespace fullnumerics { extern int ModPowMontgomeryUpTo, ModPowRedcFrom; }   // ModPow.cpp: Montgomery or plain, moved by a test
 
 #include <algorithm>
@@ -212,13 +212,13 @@ void GcdAgainstGmp()
     GcdDoubleFrom = saved;
 }
 
-// the half gcd from short lengths, its recursion deep (a small leaf): the gcd against GMP and the
-// extended gcd by Bezout's relation and the canonical cofactor, on random, common-factor, Fibonacci
-// and near-equal operands
+// the half gcd from short lengths, its recursion deep (a small leaf): the gcd and the Jacobi symbol
+// against GMP, the extended gcd by Bezout's relation and the canonical cofactor, on random,
+// common-factor, Fibonacci and near-equal operands
 void HalfGcdAgainstGmp()
 {
     using namespace fullnumerics;
-    int savedFrom = GcdHalfFrom, savedLeaf = GcdLeafBits, savedExt = ExtendedGcdHalfFrom;
+    int savedFrom = GcdHalfFrom, savedLeaf = GcdLeafBits, savedExt = ExtendedGcdHalfFrom, savedJacobi = JacobiHalfFrom;
     auto check = [](const FullInt& a, const FullInt& b)
     {
         Mpz ma, mb, e;
@@ -235,11 +235,20 @@ void HalfGcdAgainstGmp()
             CHECK(x2 > -m && x2 <= m, "half gcd extended: canonical");
         }
     };
+    auto jacobi = [](const FullInt& a, const FullInt& b)
+    {
+        FullInt n = Abs(b) | FullInt(1);
+        Mpz ma, mn;
+        ToMpz(a, ma.v);
+        ToMpz(n, mn.v);
+        CHECK(JacobiSymbol(a, n) == mpz_jacobi(ma.v, mn.v), Desc("half gcd Jacobi", a, n));
+    };
     for (auto [from, leaf] : { std::pair{3, 64 * 3}, std::pair{6, 64 * 12}, std::pair{20, 64 * 40} })
     {
         GcdHalfFrom = from;
         ExtendedGcdHalfFrom = from;
         GcdLeafBits = leaf;
+        JacobiHalfFrom = from;
         for (int i = 0; i < 120; i++)
         {
             int words = 8 + (int)(rng() % (i % 10 == 0 ? 400 : 80));
@@ -248,14 +257,19 @@ void HalfGcdAgainstGmp()
             if (i % 4 == 2) b = a - Abs(RandomValue(2));
             if (i % 2 == 0) a = -a;
             check(a, b);
+            jacobi(a, b);
+            jacobi(b - FullInt(1), b);
         }
         FullInt f0(0), f1(1);
         for (int i = 0; i < 20000; i++) { FullInt t = f0 + f1; f0 = f1; f1 = t; }
         check(f1, f0);
+        jacobi(f0, f1);
+        jacobi(f0 << 1, f1);
     }
     GcdHalfFrom = savedFrom;
     GcdLeafBits = savedLeaf;
     ExtendedGcdHalfFrom = savedExt;
+    JacobiHalfFrom = savedJacobi;
 }
 
 // ModPow against mpz_powm (GMP's sign rule differs: it gives a non-negative result, so the

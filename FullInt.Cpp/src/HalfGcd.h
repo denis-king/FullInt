@@ -9,6 +9,7 @@ namespace fullnumerics
 extern int GcdHalfFrom;           // words: the gcd goes through the half gcd from here
 extern int GcdLeafBits;           // the recursion's base
 extern int ExtendedGcdHalfFrom;   // words: the extended gcd likewise
+extern int JacobiHalfFrom;        // words: the Jacobi symbol likewise
 
 namespace detail
 {
@@ -18,12 +19,21 @@ struct GcdMatrix
     FullInt M00{1}, M01{0}, M10{0}, M11{1};
     void LeftMultiply(const GcdMatrix& s);   // this = s·this
     void Apply(FullInt& a, FullInt& b) const;
-    void Normalize(FullInt& a, FullInt& b);  // the values non-negative and ordered, the rows following
+    bool Normalize(FullInt& a, FullInt& b);  // the values non-negative and ordered, the rows following; true when it acted
     void Step(const FullInt& q);             // one Euclidean step: (a, b) = (b, a - q·b)
 };
 
-// a >= b >= 0 of n bits: (a, b) = M·(a, b) with b of about n/2 bits, M returned
-GcdMatrix GcdReduce(FullInt& a, FullInt& b);
+// the Jacobi symbol followed along the half gcd's Euclidean steps (Gcd.cpp)
+struct JacobiTrack
+{
+    int U = 0, V = 0, D = 0, S = 1;
+    bool Broken = false;
+    void Step(uint64_t q);
+};
+
+// a >= b >= 0 of n bits: (a, b) = M·(a, b) with b of about n/2 bits, M returned; track: the
+// Jacobi symbol followed through the steps (or null)
+GcdMatrix GcdReduce(FullInt& a, FullInt& b, JacobiTrack* track = nullptr);
 
 // Lehmer's passes with the matrix until b has at most stop bits (0: to the gcd, which a then holds);
 // columns: which of the matrix's columns are kept (1, 2 or 3; the others left 0)

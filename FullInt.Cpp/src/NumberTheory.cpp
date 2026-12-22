@@ -25,12 +25,14 @@ namespace fullnumerics
 
 bool IsPerfectSquare(const FullInt& value);   // Sqrt.cpp
 extern int ModPowRedcFrom;                     // ModPow.cpp
+extern int JacobiHalfFrom;                     // Gcd.cpp
 
 namespace detail   // ModPow.cpp
 {
 uint64_t MontNegInverse(uint64_t m);
 void MontMulWords(uint64_t* r, const uint64_t* x, const uint64_t* y, const uint64_t* m, size_t n, uint64_t inv, uint64_t* t);
 int JacobiLehmer(const std::vector<uint64_t>& x, const std::vector<uint64_t>& y, int s);   // Gcd.cpp
+int JacobiHalf(const FullInt& x, const FullInt& y);                                        // Gcd.cpp
 
 int JacobiWords(uint64_t a, uint64_t n)   // n odd, a < n
 {
@@ -117,6 +119,7 @@ int Jacobi(const FullInt& a, const FullInt& n)   // n odd, positive
     FullInt x = a % n;
     if (x.IsNegative()) x += n;
     if (n.Length() == 1) return detail::JacobiWords(x.IsZero() ? 0 : LowWord(x), LowWord(n));
+    if (n.GetBitLength() > int64_t(64) * JacobiHalfFrom) return detail::JacobiHalf(x, n);   // long: through the half gcd
     return detail::JacobiLehmer(x.ToWords(WordOrder::LeastSignificantFirst), n.ToWords(WordOrder::LeastSignificantFirst), 1);
 }
 

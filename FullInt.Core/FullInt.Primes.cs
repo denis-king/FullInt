@@ -40,6 +40,7 @@ namespace FullNumerics
             var x = a % n;
             if (x.IsNegative) x += n;
             if (n.MagnitudeBitLength() <= 64) return JacobiWords((ulong)x, (ulong)n);
+            if (n.GetBitLength() > 64L * Gcd.JacobiHalfFrom) return Gcd.JacobiHalf(x, n);   // long: through the half gcd
             return Gcd.Jacobi(x.ToWords(WordOrder.LeastSignificantFirst), n.ToWords(WordOrder.LeastSignificantFirst), 1);
         }
 
