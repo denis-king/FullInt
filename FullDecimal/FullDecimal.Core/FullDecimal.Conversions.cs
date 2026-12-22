@@ -2,9 +2,9 @@ using System;
 
 namespace FullNumerics
 {
-    // Conversions into FullDecimal (design D11): implicit and exact from the integers, FullInt and
-    // decimal. Out of FullDecimal (to integers, FullInt, decimal, double) and from double come with
-    // stage 6.
+    // Conversions (design D11, D12): implicit and exact from the integers, FullInt and decimal;
+    // explicit to them (the integers and FullInt truncated toward zero, decimal rounded to what it
+    // holds). double and float: FullDecimal.Binary.cs.
     public readonly partial struct FullDecimal
     {
         // every integer type of its own (as decimal and BigInteger): byte alone would be ambiguous
@@ -41,5 +41,85 @@ namespace FullNumerics
             ulong lo = (uint)bits[0] | ((ulong)(uint)bits[1] << 32);
             return new FullDecimal((uint)bits[2], lo, bits[3] < 0, (bits[3] >> 16) & 0xFF);
         }
+
+        // ---------------------------------------------------------------- out
+
+        /// <summary>The integer part (truncated toward zero), as a new FullInt.</summary>
+        public static explicit operator FullInt(FullDecimal value) => value.TruncatedInteger();
+
+        public static explicit operator long(FullDecimal value) => (long)value.TruncatedInteger();
+        public static explicit operator ulong(FullDecimal value) => (ulong)value.TruncatedInteger();
+        public static explicit operator int(FullDecimal value) => (int)value.TruncatedInteger();
+        public static explicit operator uint(FullDecimal value) => (uint)value.TruncatedInteger();
+        public static explicit operator short(FullDecimal value) => (short)value.TruncatedInteger();
+        public static explicit operator ushort(FullDecimal value) => (ushort)value.TruncatedInteger();
+        public static explicit operator sbyte(FullDecimal value) => (sbyte)value.TruncatedInteger();
+        public static explicit operator byte(FullDecimal value) => (byte)value.TruncatedInteger();
+        public static explicit operator char(FullDecimal value) => (char)value.TruncatedInteger();
+
+        // the integer part (toward zero) as a FullInt (OverflowException from FullInt's narrowing
+        // conversions when out of the target's range)
+        private FullInt TruncatedInteger()
+        {
+            int s = Scale;
+            if (s == 0) return Mantissa;
+            if (s < 0) return FullInt.MultiplyByPow10(MantissaRef(), -s);
+            if (Precision <= s) return FullInt.Zero;                // |value| < 1, no power of 10 built
+            return FullInt.DivRemByPow10(MantissaRef(), s).Quotient;
+        }
+
+        /// <summary>
+        /// The decimal of the same value when it has one (scale 0..28, mantissa below 2^96);
+        /// otherwise rounded half to even to the most digits decimal holds (the largest scale ≤ 28
+        /// that fits, the rule of decimal's own conversions). OverflowException when the magnitude
+        /// is above decimal.MaxValue.
+        /// </summary>
+        public static explicit operator decimal(FullDecimal value)
+        {
+            int s = value.Scale;
+            bool negative = value.IsNegative;
+            ulong hi, lo;
+            if (value._big is null && s >= 0 && s <= 28)
+            {
+                hi = value._hi;
+                lo = value._lo;
+            }
+            else if (s < 0)
+            {
+                // an integer: exact or out of range
+                if (value.IsZero) return 0m;
+                if (value.Precision - s > 29) throw DecimalOverflow();
+                hi = value._hi;
+                lo = value._lo;
+                if (value._big is not null || !Compact96.MulPow10(ref hi, ref lo, -s)) throw DecimalOverflow();
+                s = 0;
+            }
+            else
+            {
+                // fewer digits: at most 28 decimals and at most 29 digits, then down while ≥ 2^96
+                long p = value.Precision;
+                long target = Math.Min(28, s);
+                if (p - (s - target) > 29) target = Math.Max(0, s - (p - 29));
+                Span<ulong> w = stackalloc ulong[2];
+                while (true)
+                {
+                    long k = s - target;
+                    FullInt q = k > p ? FullInt.Zero : FullInt.DivideByPow10(FullInt.Abs(value.MantissaRef()), (int)k, RoundingMode.HalfEven);
+                    w.Clear();
+                    if (q.TryWriteWords(w, out _, WordOrder.LeastSignificantFirst) && w[1] <= Compact96.U32)
+                    {
+                        hi = w[1];
+                        lo = w[0];
+                        s = (int)target;
+                        break;
+                    }
+                    if (target == 0) throw DecimalOverflow();
+                    target--;
+                }
+            }
+            return new decimal((int)lo, (int)(lo >> 32), (int)hi, negative && (hi | lo) != 0, (byte)s);
+        }
+
+        private static OverflowException DecimalOverflow() => new OverflowException("FullDecimal: the value is outside the range of decimal.");
     }
 }

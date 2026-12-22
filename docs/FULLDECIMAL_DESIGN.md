@@ -1,7 +1,8 @@
 # FullDecimal: design
 
-Status: **stages 1a, 1b, 2 and 4 done (§18-§20), stage 3 on FullInt's master (release pending);
-next: 5 (release tooling) and 6 (Round, `%`, conversions).** The skeleton core exists in C# and C++.
+Status: **stages 1a, 1b, 2, 4 and 6 done (§18-§21), stage 3 on FullInt's master (release pending);
+next: 7 (division and rounded arithmetic), 5 (release tooling) alongside.** The skeleton exists in C#
+and C++.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
 work.
 
@@ -18,13 +19,15 @@ History:
   Q2 closed ([§19](#19-stages-1b-and-2-results-2026-12-21)).
 - 2026-12-22: stage 4, the skeleton core in C# and C++; Q4, Q5 (margin), Q15 closed; the text form
   bounded ([§20](#20-stage-4-results-2026-12-22)).
+- 2026-12-22: stage 6, rounding, the integer division, the conversions
+  ([§21](#21-stage-6-results-2026-12-22)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
 - [§9](#9-decisions) lists all decisions in one place.
 - [§10](#10-open-questions) lists what is still open, each with the stage that closes it.
 - [§11](#11-plan) is the plan, stage by stage, with entry and exit criteria.
-- §12-§17 are the notes and decisions as received; §18-§20 the results of stages 1a, 1b, 2, 4.
+- §12-§17 are the notes and decisions as received; §18-§21 the results of stages 1a, 1b, 2, 4, 6.
 
 FullDecimal is the second member of the FullNumerics family: arbitrary-precision decimal numbers on
 top of FullInt. The goal is FullInt's: a fast library with a familiar .NET API, plus a C++ version
@@ -545,7 +548,7 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | | **Status 2026-12-22:** all on master and tested (f20a9af, 95b9da4, 41a6de6, 4dcaab1, 18a6c84; 10^k cached below 1024). Not yet released: the package is still 1.0.0-preview.2. Open for FullInt: the hotspots of §19 (a short quotient in `DivideByPow10`, large ToString / Parse). Stage 4 does not wait for the release: it builds against master | | | |
 | **4** ✅ done (§20) | Skeleton core: the struct and invariants, `+ − ×`, compare / Equals / the hash, conversions from integers and FullInt, invariant Parse / ToString (scientific form for negative scale); the C++ mirror | 1a, 2, `GetDecimalDigitCount` | golden vectors and `decimal` differential tests pass in C# and C++; Q4, Q5 (margin) closed | — |
 | **5** | Release tooling for two packages: NuGet id, `pack`, `publish.yml` / `pipeline.yml` per package, vcpkg port `fulldecimal`, `update-registry.sh` for two ports, prefixed tags, the `FULLINT_VERSION` check; binary serialization decided (Q6) | 4 | a dry-run release of both packages from CI (artifacts, no upload) | 6 |
-| **6** | Skeleton rest: Round / Truncate / Floor / Ceiling with `RoundingMode`, round-to-significant-digits, `%`, DivRem, conversions with `decimal` and `double` (D11, D12), mixed operators | 4 | references pass, all modes | 5 |
+| **6** ✅ done (§21) | Skeleton rest: Round / Truncate / Floor / Ceiling with `RoundingMode`, round-to-significant-digits, `%`, DivRem, conversions with `decimal` and `double` (D11, D12), mixed operators | 4 | references pass, all modes | 5 |
 | **7** | Division and rounded arithmetic: the default path (A1), the explicit path (strict `digits`), D3, the ideal exponent; `Add` / `Subtract` / `Multiply(a, b, digits, mode)`; the resource rule's mechanism with a provisional limit | 6, FullInt preview.3 | references pass for both paths at precisions 1..10^4 in all modes; `x / 1 == x`, `x / 1.0 == x` properties | — |
 | **7.1** | **0.1-preview** on FullInt 1.0.0-preview.3: NuGet + C++ archive + port in our registry; "Coming from decimal" page, OPERATIONS-style reference, CHANGELOG | 5, 7 | published | 8 |
 | **8** | Formats: `decimal`'s format strings and NumberStyles, cultures | 6 | every format in every culture against `decimal` within its range (the FullInt text-test approach) | 7.1 |
@@ -950,4 +953,44 @@ stage 11.
 `1E+1073741760 + 1E-1073741760`, still tries to build the full mantissa); caching the digit count
 of the big form in its unused `_lo` / `_hi` (§19); install rules and `find_package(FullDecimal)`
 (stage 5).
+
+## 21. Stage 6 results (2026-12-22)
+
+**What exists (C# and C++ alike):**
+- **Rounding:** `Round(x)`, `Round(x, decimals)`, `Round(x, decimals, RoundingMode)` (C# also
+  `MidpointRounding`, mapped by value: `ToZero` / `ToNegativeInfinity` / `ToPositiveInfinity` work
+  from a netstandard2.0 build on .NET Core); `Truncate`, `Floor`, `Ceiling` (scale 0, as `decimal`);
+  `RoundToPrecision(x, digits, mode)` for significant digits (the name pairs with `Precision`).
+  The result scale of `Round` is `decimals`: more decimals append zeros, negative decimals round
+  left of the point (`Round(1234, -2)` is `1.2E+3`).
+- **The integer division:** `DivRem` (C#: a `(Quotient, Remainder)` tuple; C++: the quotient
+  returned, the remainder written, as FullInt), `Remainder`, `%`: the quotient truncated, scale 0;
+  the remainder with the sign of the dividend and the larger scale.
+- **Conversions:** to `double` / `float` correctly rounded (one rounding, subnormals and both range
+  ends included), from them the shortest round-trip decimal (explicit; C++ `FromDouble` /
+  `FromFloat` through `std::to_chars`) and `FromDoubleExact`; to the integer types and FullInt
+  truncated toward zero (overflow throws); C# to `decimal`: exact when it fits, otherwise half to
+  even at the largest scale ≤ 28 that fits, `OverflowException` above `decimal.MaxValue`.
+- **Cheap far cases:** when the digits dropped by a rounding outnumber the mantissa (`Round(1E-
+  1073741760, 0)`, `Ceiling` of it, `(int)` of it, the remainder of a value smaller than the
+  divisor) no power of 10 is built.
+
+**Checks:** the vectors `round` (5,565 cases, every mode, also through the `MidpointRounding`
+overloads and `Truncate` / `Floor` / `Ceiling`), `roundsig` (4,928), `rem` (2,855), `divrem`
+(2,856); the midpoint between every pair of neighbouring doubles (20,000 random pairs, subnormals
+and the top of the range included) must tie to even, just off it to the nearer neighbour, and the
+same for floats; 100,000 random values against the correctly rounded parsers of .NET Core and the
+C++ standard library; 50,000 random doubles round-trip through the shortest form and the exact
+form; 100,000 random decimals for Truncate / Floor / Ceiling / Round / `%` / DivRem / the integer
+conversions; 100,000 random values to `decimal` checked as rounded at the largest scale that fits.
+C#: 27 tests on net8.0, 26 on net48 (the parser oracle is .NET Core only), 0 failures. C++:
+422,613 checks, 0 failures on MSVC and GCC.
+
+**Found about .NET Framework (net48), recorded for the "Coming from decimal" page and the tests:**
+- its `double.Parse` does not always round correctly, so a `"R"` string it accepts as a round trip
+  can name another double: on .NET Framework the shortest form is checked by FullDecimal's own
+  (correct) conversion and, when that fails, found from the exact value;
+- its `decimal %` is wrong in the last digits at times (`-15.896300279140308679 %
+  -7.6252208819143736996932658245` ends in …515, the exact remainder in …510); `decimal %` also
+  rounds on every runtime when its intermediate overflows. FullDecimal's `%` is exact.
 

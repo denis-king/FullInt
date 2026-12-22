@@ -1,6 +1,11 @@
-// Port of FullDecimal/FullDecimal.Core (C# is master): + − ×, compare, the hash, the text form.
+// Port of FullDecimal/FullDecimal.Core (C# is master): + − ×, compare, the hash, the text form,
+// rounding, the integer division, the conversions with double / float and the integers.
 #include <fullnumerics/FullDecimal.h>
 
+#include <bit>
+#include <charconv>
+#include <cmath>
+#include <cstring>
 #include <ostream>
 #include <stdexcept>
 #include <string>
@@ -255,6 +260,265 @@ bool FullDecimal::TryParse(std::string_view text, FullDecimal& result)
     if (ParseCore(text, result) == ParseStatus::Ok) return true;
     result = FullDecimal();
     return false;
+}
+
+// ---------------------------------------------------------------- rounding
+
+namespace {
+
+void CheckMode(RoundingMode mode)
+{
+    if ((unsigned)mode > (unsigned)RoundingMode::Ceiling) throw std::out_of_range("FullDecimal: an unknown rounding mode.");
+}
+
+// whether a truncated quotient moves away from zero (half: the dropped part against half a unit)
+bool RoundAway(RoundingMode mode, bool negative, int half, bool odd)
+{
+    switch (mode)
+    {
+    case RoundingMode::Down: return false;
+    case RoundingMode::Up: return true;
+    case RoundingMode::Floor: return negative;
+    case RoundingMode::Ceiling: return !negative;
+    case RoundingMode::HalfUp: return half >= 0;
+    case RoundingMode::HalfDown: return half > 0;
+    default: return half > 0 || (half == 0 && odd);
+    }
+}
+
+}  // namespace
+
+FullDecimal Round(const FullDecimal& value, int32_t decimals, RoundingMode mode)
+{
+    CheckMode(mode);
+    FullDecimal::CheckScale(decimals);
+    int32_t s = value.Scale();
+    if (decimals == s) return value;
+    if (value.IsZero()) return FullDecimal(FullInt(), decimals);
+    if (decimals > s) return FullDecimal(MultiplyByPow10(value.Mantissa(), (int)((int64_t)decimals - s)), decimals);
+    int64_t k = (int64_t)s - decimals;
+    if (value.Precision() < k)
+    {
+        // |m| < 10^(k−1): below half a unit, no power of 10 built
+        bool away = RoundAway(mode, value.IsNegative(), -1, false);
+        return FullDecimal(away ? (value.IsNegative() ? FullInt(-1) : FullInt(1)) : FullInt(), decimals);
+    }
+    return FullDecimal(DivideByPow10(value.Mantissa(), (int)k, mode), decimals);
+}
+
+FullDecimal RoundToPrecision(const FullDecimal& value, int32_t digits, RoundingMode mode)
+{
+    CheckMode(mode);
+    if (digits < 1) throw std::out_of_range("FullDecimal: digits must be at least 1.");
+    int64_t p = value.Precision();
+    if (p <= digits) return value;
+    int64_t k = p - digits;
+    int32_t scale = FullDecimal::CheckScale(value.Scale() - k);
+    FullInt q = DivideByPow10(value.Mantissa(), (int)k, mode);
+    if (q.GetDecimalDigitCount() > digits)
+    {
+        FullInt rem;
+        q = DivRemByPow10(q, 1, rem);   // a carry to 10^digits: exact
+        scale = FullDecimal::CheckScale((int64_t)scale - 1);
+    }
+    return FullDecimal(std::move(q), scale);
+}
+
+// ---------------------------------------------------------------- the integer division
+
+namespace {
+
+void DivRemCore(const FullDecimal& a, const FullDecimal& b, bool wantQuotient, FullDecimal* quotient, FullDecimal& remainder)
+{
+    if (b.IsZero()) throw std::domain_error("division by zero");
+    int32_t sa = a.Scale(), sb = b.Scale(), s = sa > sb ? sa : sb;
+    if (FullDecimal::Compare(Abs(a), Abs(b)) < 0)
+    {
+        // |a| < |b|: the quotient 0, the remainder a at the larger scale (raised, never lowered)
+        if (quotient) *quotient = FullDecimal();
+        remainder = sa == s ? a : Round(a, s, RoundingMode::Down);
+        return;
+    }
+    FullInt ma = sa < s ? MultiplyByPow10(a.Mantissa(), s - sa) : a.Mantissa();
+    FullInt mb = sb < s ? MultiplyByPow10(b.Mantissa(), s - sb) : b.Mantissa();
+    if (wantQuotient)
+    {
+        FullInt r;
+        FullInt q = DivRem(ma, mb, r);
+        *quotient = FullDecimal(std::move(q), 0);
+        remainder = FullDecimal(std::move(r), s);
+    }
+    else
+    {
+        remainder = FullDecimal(ma % mb, s);
+    }
+}
+
+}  // namespace
+
+FullDecimal DivRem(const FullDecimal& a, const FullDecimal& b, FullDecimal& remainder)
+{
+    FullDecimal q;
+    DivRemCore(a, b, true, &q, remainder);
+    return q;
+}
+
+FullDecimal Remainder(const FullDecimal& a, const FullDecimal& b)
+{
+    FullDecimal r;
+    DivRemCore(a, b, false, nullptr, r);
+    return r;
+}
+
+// ---------------------------------------------------------------- conversions
+
+FullInt FullDecimal::TruncatedInteger() const
+{
+    if (scale_ == 0) return mantissa_;
+    if (scale_ < 0) return MultiplyByPow10(mantissa_, -scale_);
+    if (Precision() <= scale_) return FullInt();
+    FullInt rem;
+    return DivRemByPow10(mantissa_, scale_, rem);
+}
+
+namespace {
+
+// |value| rounded to `precision` bits (smallest normal exponent minNormal, subnormals below):
+// mantissa · 2^exponent; `infinite` beyond the range (C# ToBinary)
+void ToBinary(const FullDecimal& value, int precision, int minNormal, uint64_t& mantissa, int& exponent, bool& infinite)
+{
+    mantissa = 0;
+    exponent = 0;
+    infinite = false;
+    int maxExponent = -minNormal + 1;
+    int minSubnormal = minNormal - (precision - 1);
+    int32_t s = value.Scale();
+    int64_t adjusted = value.Precision() - 1 - s;
+    if (adjusted > (maxExponent + 1) * 0.30103 + 1) { infinite = true; return; }
+    if (adjusted < (minSubnormal - 2) * 0.30103 - 1) return;
+
+    FullInt m = Abs(value.Mantissa());
+    FullInt q;
+    int t = 0;
+    bool sticky = false;
+    if (s <= 0)
+    {
+        q = s == 0 ? m : MultiplyByPow10(m, -s);
+    }
+    else
+    {
+        FullInt p = MultiplyByPow10(FullInt(1), s);
+        int64_t tl = p.GetBitLength() - m.GetBitLength() + precision + 66;
+        t = (int)(tl > 0 ? tl : 0);
+        FullInt r;
+        q = DivRem(m << t, p, r);
+        sticky = !r.IsZero();
+    }
+    int64_t len = q.GetBitLength();
+    int64_t lead = len - 1 - t;
+    if (lead > maxExponent) { infinite = true; return; }
+    int64_t drop = lead >= minNormal ? len - precision : (int64_t)t + minSubnormal;
+    if (drop <= 0)
+    {
+        mantissa = static_cast<uint64_t>(q);
+        exponent = -t;
+        return;
+    }
+    bool half = false, below = true;
+    uint64_t kept = 0;
+    if (drop <= len)
+    {
+        kept = drop == len ? 0 : static_cast<uint64_t>(q >> (int)drop);
+        FullInt upper = q >> (int)(drop - 1);
+        half = !upper.IsEven();
+        below = sticky || !((upper << (int)(drop - 1)) == q);
+    }
+    bool up = half && (below || (kept & 1) != 0);
+    mantissa = kept + (up ? 1 : 0);
+    exponent = (int)(drop - t);
+    if (mantissa == (uint64_t(1) << precision)) { mantissa >>= 1; exponent++; }
+    if (mantissa != 0 && 64 - std::countl_zero(mantissa) - 1 + exponent > maxExponent) infinite = true;
+}
+
+}  // namespace
+
+FullDecimal::operator double() const
+{
+    if (IsZero()) return 0.0;
+    uint64_t mantissa;
+    int exponent;
+    bool infinite;
+    ToBinary(*this, 53, -1022, mantissa, exponent, infinite);
+    uint64_t bits = 0;
+    if (infinite) bits = 0x7FF0000000000000ull;
+    else if (mantissa != 0)
+    {
+        int len = 64 - std::countl_zero(mantissa);
+        int lead = len - 1 + exponent;
+        if (lead >= -1022) bits = ((uint64_t)(lead + 1023) << 52) | ((mantissa << (53 - len)) & 0xFFFFFFFFFFFFFull);
+        else bits = mantissa << (exponent + 1074);
+    }
+    if (IsNegative()) bits |= uint64_t(1) << 63;
+    return std::bit_cast<double>(bits);
+}
+
+FullDecimal::operator float() const
+{
+    if (IsZero()) return 0.0f;
+    uint64_t mantissa;
+    int exponent;
+    bool infinite;
+    ToBinary(*this, 24, -126, mantissa, exponent, infinite);
+    uint32_t bits = 0;
+    if (infinite) bits = 0x7F800000u;
+    else if (mantissa != 0)
+    {
+        int len = 64 - std::countl_zero(mantissa);
+        int lead = len - 1 + exponent;
+        if (lead >= -126) bits = ((uint32_t)(lead + 127) << 23) | ((uint32_t)(mantissa << (24 - len)) & 0x7FFFFFu);
+        else bits = (uint32_t)(mantissa << (exponent + 149));
+    }
+    if (IsNegative()) bits |= 1u << 31;
+    return std::bit_cast<float>(bits);
+}
+
+FullDecimal FullDecimal::FromDouble(double value)
+{
+    if (!std::isfinite(value)) throw std::overflow_error("FullDecimal: NaN and the infinities have no decimal value.");
+    char buf[64];
+    auto res = std::to_chars(buf, buf + sizeof buf, value);   // the shortest round trip
+    return Parse(std::string_view(buf, (size_t)(res.ptr - buf)));
+}
+
+FullDecimal FullDecimal::FromFloat(float value)
+{
+    if (!std::isfinite(value)) throw std::overflow_error("FullDecimal: NaN and the infinities have no decimal value.");
+    char buf[64];
+    auto res = std::to_chars(buf, buf + sizeof buf, value);
+    return Parse(std::string_view(buf, (size_t)(res.ptr - buf)));
+}
+
+FullDecimal FullDecimal::FromDoubleExact(double value)
+{
+    if (!std::isfinite(value)) throw std::overflow_error("FullDecimal: NaN and the infinities have no decimal value.");
+    uint64_t bits = std::bit_cast<uint64_t>(value);
+    bool negative = (bits >> 63) != 0;
+    int e = (int)((bits >> 52) & 0x7FF);
+    uint64_t m = bits & 0xFFFFFFFFFFFFFull;
+    if (e == 0) e = 1; else m |= uint64_t(1) << 52;
+    if (m == 0) return FullDecimal();
+    e -= 1075;
+    int tz = std::countr_zero(m);
+    m >>= tz;
+    e += tz;
+    FullInt f(m);
+    if (e >= 0)
+    {
+        f = f << e;
+        return FullDecimal(negative ? -f : f, 0);
+    }
+    f = f * Pow(FullInt(5), -e);
+    return FullDecimal(negative ? -f : f, -e);
 }
 
 std::ostream& operator<<(std::ostream& os, const FullDecimal& value) { return os << value.ToString(); }

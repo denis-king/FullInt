@@ -57,7 +57,7 @@ public class VectorTests
         private static string Short(string s) => s.Length <= 160 ? s : s.Substring(0, 160) + "...";
     }
 
-    private static void RunFile(string op, Action<string[], string, Report> check)
+    private static void RunFile(string op, Action<string[], string, Report> check, int numbers = 2)
     {
         var report = new Report();
         foreach (string line in File.ReadLines(Path.Combine(VectorsDir(), op + ".txt")))
@@ -65,7 +65,7 @@ public class VectorTests
             if (line.Length == 0 || line[0] == '#') continue;
             string[] f = line.Split(' ');
             if (f[0] != op) continue;
-            for (int i = 1; i <= 2; i++) CheckToken(f[i], line, report);
+            for (int i = 1; i <= numbers; i++) CheckToken(f[i], line, report);
             string got;
             try { check(f, line, report); continue; }
             catch (OverflowException) { got = "!Overflow"; }
@@ -100,5 +100,66 @@ public class VectorTests
         r.Expect("-cmp", (-FullDecimal.Compare(b, a)).ToString(CultureInfo.InvariantCulture), p[3], line);
         r.Expect("Equals", (a == b).ToString(), (p[3] == "0").ToString(), line);
         if (c == 0) r.Expect("hash", b.GetHashCode().ToString(CultureInfo.InvariantCulture), a.GetHashCode().ToString(CultureInfo.InvariantCulture), line);
+    });
+
+    internal static RoundingMode Mode(string name) => (RoundingMode)Enum.Parse(typeof(RoundingMode), name);
+
+    // the MidpointRounding value of a mode, -1 for HalfDown (none)
+    private static int Midpoint(RoundingMode m) => m switch
+    {
+        RoundingMode.HalfEven => 0, RoundingMode.HalfUp => 1, RoundingMode.Down => 2,
+        RoundingMode.Floor => 3, RoundingMode.Ceiling => 4, _ => -1,
+    };
+
+    [TestMethod]
+    public void Round() => RunFile("round", (p, line, r) =>
+    {
+        var x = Num(p[1]);
+        int decimals = int.Parse(p[2], CultureInfo.InvariantCulture);
+        var mode = Mode(p[3]);
+        r.Expect("round", Show(FullDecimal.Round(x, decimals, mode)), p[4], line);
+        int mp = Midpoint(mode);
+        if (mp >= 0) r.Expect("round/MidpointRounding", Show(FullDecimal.Round(x, decimals, (MidpointRounding)mp)), p[4], line);
+        if (mode == RoundingMode.HalfEven) r.Expect("round/default", Show(FullDecimal.Round(x, decimals)), p[4], line);
+        if (decimals == 0)
+        {
+            if (mode == RoundingMode.HalfEven) r.Expect("Round(x)", Show(FullDecimal.Round(x)), p[4], line);
+            if (mode == RoundingMode.Down) r.Expect("Truncate", Show(FullDecimal.Truncate(x)), p[4], line);
+            if (mode == RoundingMode.Floor) r.Expect("Floor", Show(FullDecimal.Floor(x)), p[4], line);
+            if (mode == RoundingMode.Ceiling) r.Expect("Ceiling", Show(FullDecimal.Ceiling(x)), p[4], line);
+        }
+    }, numbers: 1);
+
+    [TestMethod]
+    public void RoundToPrecision() => RunFile("roundsig", (p, line, r) =>
+    {
+        var x = Num(p[1]);
+        int digits = int.Parse(p[2], CultureInfo.InvariantCulture);
+        var mode = Mode(p[3]);
+        r.Expect("roundsig", Show(FullDecimal.RoundToPrecision(x, digits, mode)), p[4], line);
+        if (mode == RoundingMode.HalfEven) r.Expect("roundsig/default", Show(FullDecimal.RoundToPrecision(x, digits)), p[4], line);
+    }, numbers: 1);
+
+    [TestMethod]
+    public void Rem() => RunFile("rem", (p, line, r) =>
+    {
+        var a = Num(p[1]);
+        var b = Num(p[2]);
+        string got;
+        try { got = Show(a % b); } catch (DivideByZeroException) { got = "!DivideByZero"; }
+        r.Expect("%", got, p[3], line);
+        try { got = Show(FullDecimal.Remainder(a, b)); } catch (DivideByZeroException) { got = "!DivideByZero"; }
+        r.Expect("Remainder", got, p[3], line);
+    });
+
+    [TestMethod]
+    public void DivRem() => RunFile("divrem", (p, line, r) =>
+    {
+        var a = Num(p[1]);
+        var b = Num(p[2]);
+        string got;
+        try { var (q, m) = FullDecimal.DivRem(a, b); got = Show(q) + " " + Show(m); }
+        catch (DivideByZeroException) { got = "!DivideByZero"; }
+        r.Expect("DivRem", got, p[3] == "!DivideByZero" ? p[3] : p[3] + " " + p[4], line);
     });
 }

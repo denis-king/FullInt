@@ -5,13 +5,14 @@
 // 10^(−scale), the sign in the mantissa. No compact / big split: C++ FullInt keeps small values
 // inline already.
 //
-// Rules (stage 4): + − × exact (scale: the larger / the sum); trailing zeros kept (1.50 has scale
+// Rules (stages 4, 6): + − × exact (scale: the larger / the sum); trailing zeros kept (1.50 has scale
 // 2) and equal by value to the shorter form; zero has no sign; the scale is checked against
 // ±MaxScale (std::overflow_error, C# OverflowException); compare by sign, then the adjusted
 // exponent, only then aligned (D5); the hash (m mod p)·(10⁻¹)^scale mod p, p = 2^61 − 1 (§3.5).
 #pragma once
 
 #include <fullnumerics/FullInt.h>
+#include <fullnumerics/RoundingMode.h>
 #include <fullnumerics/Version.h>
 
 #include <compare>
@@ -72,6 +73,27 @@ public:
 
     // −1, 0 or 1 by value (1.5 == 1.50)
     static int Compare(const FullDecimal& left, const FullDecimal& right);
+
+    // the nearest double / float (ties to even, rounded once); beyond the range ±infinity, below ±0
+    explicit operator double() const;
+    explicit operator float() const;
+    // the shortest decimal that converts back to the same double / float (0.1 gives 0.1);
+    // std::overflow_error for NaN and the infinities (C#: the explicit conversions)
+    static FullDecimal FromDouble(double value);
+    static FullDecimal FromFloat(float value);
+    // the exact value of the double (0.1 gives 0.1000000000000000055511151231257827…)
+    static FullDecimal FromDoubleExact(double value);
+
+    // the integer part, truncated toward zero (C#: explicit conversions); the integer types throw
+    // std::overflow_error when out of range
+    explicit operator FullInt() const { return TruncatedInteger(); }
+    template <std::integral T>
+        requires(!std::same_as<T, bool>)
+    explicit operator T() const
+    {
+        return static_cast<T>(TruncatedInteger());
+    }
+    FullInt TruncatedInteger() const;
     size_t Hash() const noexcept;
 
     static int32_t CheckScale(int64_t scale);
@@ -96,6 +118,24 @@ void Multiply(FullDecimal& result, const FullDecimal& a, const FullDecimal& b);
 inline FullDecimal& operator+=(FullDecimal& a, const FullDecimal& b) { Add(a, a, b); return a; }
 inline FullDecimal& operator-=(FullDecimal& a, const FullDecimal& b) { Subtract(a, a, b); return a; }
 inline FullDecimal& operator*=(FullDecimal& a, const FullDecimal& b) { Multiply(a, a, b); return a; }
+
+// Rounding (C# FullDecimal.Rounding.cs). Round: to `decimals` digits after the point, the scale of
+// the result is `decimals` (fewer digits rounded, more zeros appended; negative decimals round left
+// of the point); std::overflow_error when |decimals| > MaxScale. Truncate / Floor / Ceiling: scale 0.
+FullDecimal Round(const FullDecimal& value, int32_t decimals = 0, RoundingMode mode = RoundingMode::HalfEven);
+inline FullDecimal Round(const FullDecimal& value, RoundingMode mode) { return Round(value, 0, mode); }
+inline FullDecimal Truncate(const FullDecimal& value) { return Round(value, 0, RoundingMode::Down); }
+inline FullDecimal Floor(const FullDecimal& value) { return Round(value, 0, RoundingMode::Floor); }
+inline FullDecimal Ceiling(const FullDecimal& value) { return Round(value, 0, RoundingMode::Ceiling); }
+// to at most `digits` significant digits: fewer are returned unchanged; otherwise exactly `digits`,
+// the scale lowered (also below zero); std::out_of_range for digits < 1
+FullDecimal RoundToPrecision(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+
+// The exact integer division: the quotient truncated toward zero (scale 0) returned, the remainder
+// a − b·q (the sign of a, the larger scale) written; std::domain_error for a zero divisor
+FullDecimal DivRem(const FullDecimal& a, const FullDecimal& b, FullDecimal& remainder);
+FullDecimal Remainder(const FullDecimal& a, const FullDecimal& b);
+inline FullDecimal operator%(const FullDecimal& a, const FullDecimal& b) { return Remainder(a, b); }
 
 inline FullDecimal Abs(const FullDecimal& value) { return value.IsNegative() ? -value : value; }
 inline FullDecimal Max(const FullDecimal& a, const FullDecimal& b) { return FullDecimal::Compare(a, b) >= 0 ? a : b; }

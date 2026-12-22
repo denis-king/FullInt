@@ -1,9 +1,14 @@
-// C++ FullDecimal tests: the golden vectors of stage 4 (add, sub, mul, cmp; every number token
+// C++ FullDecimal tests: the golden vectors of stages 4 and 6 (add, sub, mul, cmp, round, roundsig,
+// rem, divrem; every number token
 // also through both ways in and the text round trip, equal cmp pairs also by the hash) and the
 // cases of the C# CoreTests (text form, parse rejects, the hash, zero, the scale range).
 #include <fullnumerics/FullDecimal.h>
 
+#include <bit>
+#include <charconv>
+#include <cmath>
 #include <cstdio>
+#include <random>
 #include <fstream>
 #include <functional>
 #include <sstream>
@@ -58,7 +63,7 @@ static void CheckToken(const std::string& token, const std::string& line)
     Expect("Parse(ToString)", Show(FullDecimal::Parse(a.ToString())), token, line);
 }
 
-static void RunFile(const std::string& op, const std::function<void(const std::vector<std::string>&, const std::string&)>& check)
+static void RunFile(const std::string& op, const std::function<void(const std::vector<std::string>&, const std::string&)>& check, int numbers = 2)
 {
     std::ifstream in(std::string(FULLDECIMAL_VECTORS_DIR) + "/" + op + ".txt");
     if (!in) { Expect("open", "missing", op + ".txt", op); return; }
@@ -71,8 +76,7 @@ static void RunFile(const std::string& op, const std::function<void(const std::v
         std::vector<std::string> f;
         for (std::string t; ss >> t;) f.push_back(t);
         if (f.empty() || f[0] != op) continue;
-        CheckToken(f[1], line);
-        CheckToken(f[2], line);
+        for (int i = 1; i <= numbers; i++) CheckToken(f[i], line);
         try { check(f, line); }
         catch (const std::overflow_error&) { Expect(op.c_str(), "!Overflow", f.back(), line); }
         catch (const std::domain_error&) { Expect(op.c_str(), "!DivideByZero", f.back(), line); }
@@ -104,6 +108,131 @@ static void Vectors()
         Expect("==", (a == b) ? "1" : "0", f[3] == "0" ? "1" : "0", line);
         if (c == 0) Expect("hash", std::to_string(std::hash<FullDecimal>{}(b)), std::to_string(std::hash<FullDecimal>{}(a)), line);
     });
+}
+
+static fullnumerics::RoundingMode Mode(const std::string& name)
+{
+    using fullnumerics::RoundingMode;
+    static const char* names[] = {"HalfEven", "HalfUp", "HalfDown", "Down", "Up", "Floor", "Ceiling"};
+    for (int i = 0; i < 7; i++)
+        if (name == names[i]) return (RoundingMode)i;
+    throw std::invalid_argument("mode " + name);
+}
+
+static void Vectors6()
+{
+    using fullnumerics::RoundingMode;
+    RunFile("round", [](auto& f, auto& line)
+    {
+        FullDecimal x = Num(f[1]);
+        int32_t decimals = std::stoi(f[2]);
+        RoundingMode mode = Mode(f[3]);
+        Expect("round", Show(fullnumerics::Round(x, decimals, mode)), f[4], line);
+        if (decimals == 0 && mode == RoundingMode::Down) Expect("Truncate", Show(fullnumerics::Truncate(x)), f[4], line);
+        if (decimals == 0 && mode == RoundingMode::Floor) Expect("Floor", Show(fullnumerics::Floor(x)), f[4], line);
+        if (decimals == 0 && mode == RoundingMode::Ceiling) Expect("Ceiling", Show(fullnumerics::Ceiling(x)), f[4], line);
+    }, 1);
+    RunFile("roundsig", [](auto& f, auto& line)
+    {
+        Expect("roundsig", Show(fullnumerics::RoundToPrecision(Num(f[1]), std::stoi(f[2]), Mode(f[3]))), f[4], line);
+    }, 1);
+    RunFile("rem", [](auto& f, auto& line)
+    {
+        std::string got;
+        try { got = Show(Num(f[1]) % Num(f[2])); } catch (const std::domain_error&) { got = "!DivideByZero"; }
+        Expect("%", got, f[3], line);
+    });
+    RunFile("divrem", [](auto& f, auto& line)
+    {
+        std::string got;
+        try
+        {
+            FullDecimal r;
+            FullDecimal q = fullnumerics::DivRem(Num(f[1]), Num(f[2]), r);
+            got = Show(q) + " " + Show(r);
+        }
+        catch (const std::domain_error&) { got = "!DivideByZero"; }
+        Expect("DivRem", got, f[3] == "!DivideByZero" ? f[3] : f[3] + " " + f[4], line);
+    });
+}
+
+static std::string D(double d)
+{
+    char buf[64];
+    auto r = std::to_chars(buf, buf + sizeof buf, d);
+    return std::string(buf, r.ptr);
+}
+
+static void Conversions()
+{
+    std::mt19937_64 rnd(622);
+    const FullDecimal half = FullDecimal::Parse("0.5");
+    // midpoints between neighbouring doubles tie to even; just off them the nearer one
+    for (int i = 0; i < 20000; i++)
+    {
+        uint64_t bits = rnd() & 0x7FFFFFFFFFFFFFFFull;
+        if (i % 4 == 0) bits &= (1ull << 30) - 1;
+        if (i % 4 == 1) bits = 0x7FEFFFFFFFFFFFFFull - (rnd() % 1000);
+        double a = std::bit_cast<double>(bits);
+        if (!std::isfinite(a)) continue;
+        double b = std::bit_cast<double>(bits + 1);
+        if (!std::isfinite(b)) continue;
+        FullDecimal ea = FullDecimal::FromDoubleExact(a), eb = FullDecimal::FromDoubleExact(b);
+        Check((double)ea == a && (double)eb == b, "exact " + D(a));
+        FullDecimal mid = (ea + eb) * half;
+        double even = (bits & 1) == 0 ? a : b;
+        Check((double)mid == even, "midpoint " + D(a));
+        Check((double)(-mid) == -even, "negative midpoint " + D(a));
+        FullDecimal tiny(1, std::max(ea.Scale(), eb.Scale()) + 5);
+        Check((double)(mid + tiny) == b && (double)(mid - tiny) == a, "off midpoint " + D(a));
+        Check((double)FullDecimal::FromDouble(a) == a, "shortest round trip " + D(a));
+    }
+    for (int i = 0; i < 20000; i++)
+    {
+        uint32_t bits = (uint32_t)(rnd() % 0x7F7FFFFFu);
+        if (i % 4 == 0) bits &= (1u << 23) - 1;
+        float a = std::bit_cast<float>(bits), b = std::bit_cast<float>(bits + 1);
+        FullDecimal ea = FullDecimal::FromDoubleExact(a), eb = FullDecimal::FromDoubleExact(b);
+        FullDecimal mid = (ea + eb) * half;
+        Check((float)mid == ((bits & 1) == 0 ? a : b), "float midpoint");
+        FullDecimal tiny(1, std::max(ea.Scale(), eb.Scale()) + 5);
+        Check((float)(mid + tiny) == b && (float)(mid - tiny) == a && (float)ea == a, "float off midpoint");
+        Check((float)FullDecimal::FromFloat(a) == a, "float shortest round trip");
+    }
+    // against the correctly rounded parser of the standard library, on the text of the value
+    for (int i = 0; i < 50000; i++)
+    {
+        std::string digits(1, (char)('1' + rnd() % 9));
+        int n = (int)(rnd() % 45);
+        for (int j = 0; j < n; j++) digits += (char)('0' + rnd() % 10);
+        int32_t scale = (int32_t)(rnd() % 4 == 0 ? (int)(rnd() % 60) - 30 : rnd() % 4 == 1 ? 280 + (int)(rnd() % 100)
+                                 : rnd() % 4 == 2 ? -(250 + (int)(rnd() % 80)) : 1050 + (int)(rnd() % 70));
+        FullDecimal x(FullInt::Parse(digits), scale);
+        std::string text = x.ToString();
+        double d = 0;
+        float fl = 0;
+        auto r1 = std::from_chars(text.data(), text.data() + text.size(), d);
+        auto r2 = std::from_chars(text.data(), text.data() + text.size(), fl);
+        if (r1.ec == std::errc::result_out_of_range) d = text.find("E-") != std::string::npos ? 0.0 : HUGE_VAL;
+        if (r2.ec == std::errc::result_out_of_range) fl = text.find("E-") != std::string::npos ? 0.0f : HUGE_VALF;
+        Check((double)x == d, "double " + text);
+        Check((float)x == fl, "float " + text);
+    }
+    Expect("0.1", FullDecimal::FromDouble(0.1).ToString(), "0.1", "FromDouble");
+    Expect("0.1f", FullDecimal::FromFloat(0.1f).ToString(), "0.1", "FromFloat");
+    Expect("exact 0.1", FullDecimal::FromDoubleExact(0.1).ToString(), "0.1000000000000000055511151231257827021181583404541015625", "FromDoubleExact");
+    Expect("1e20", FullDecimal::FromDouble(1e20).ToString(), "1E+20", "FromDouble 1e20");
+    Check((double)FullDecimal::Parse("1e400") == HUGE_VAL && (double)FullDecimal::Parse("1e-400") == 0.0, "range ends");
+    Throws<std::overflow_error>([] { FullDecimal::FromDouble(NAN); }, "NaN");
+    // to the integers, truncated
+    Check((int64_t)FullDecimal::Parse("-1.99") == -1 && (int64_t)FullDecimal::Parse("1E+3") == 1000, "to int64");
+    Check((int)FullDecimal::Parse("9e-1073741760") == 0, "tiny to int");
+    Throws<std::overflow_error>([] { (void)(uint8_t)FullDecimal::Parse("256.5"); }, "to uint8");
+    Expect("FullInt", static_cast<FullInt>(FullDecimal::Parse("-123456789012345678901234567890.9")).ToString(), "-123456789012345678901234567890", "to FullInt");
+    // far scales stay cheap
+    Expect("far %", Show(FullDecimal::Parse("1e-1073741760") % FullDecimal(3)), "1e-1073741760", "far %");
+    Expect("far ceiling", Show(fullnumerics::Ceiling(FullDecimal::Parse("1e-1073741760"))), "1e0", "far ceiling");
+    Expect("round -2", fullnumerics::Round(FullDecimal::Parse("1234"), -2).ToString(), "1.2E+3", "Round(1234, -2)");
 }
 
 static void Core()
@@ -199,6 +328,8 @@ int main()
 {
     Core();
     Vectors();
+    Vectors6();
+    Conversions();
     std::printf("fulldecimal_tests: %ld checks, %ld failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -21,6 +21,19 @@ namespace FullNumerics
             return sl * CompareAligned(in left, in right);
         }
 
+        // |left| against |right|
+        internal static int CompareMagnitudes(in FullDecimal left, in FullDecimal right)
+        {
+            bool zl = left.IsZero, zr = right.IsZero;
+            if (zl || zr) return zl == zr ? 0 : zl ? -1 : 1;
+            int scl = left.Scale, scr = right.Scale;
+            if (left._big is null && right._big is null && scl == scr)
+                return Compact96.CompareMagnitude(left._hi, left._lo, right._hi, right._lo);
+            long el = left.Precision - scl, er = right.Precision - scr;
+            if (el != er) return el < er ? -1 : 1;
+            return CompareAligned(in left, in right);
+        }
+
         // magnitudes of equal adjusted exponents: the scale difference is at most the longer
         // mantissa's digit count, so the alignment is bounded by the operands
         private static int CompareAligned(in FullDecimal a, in FullDecimal b)
