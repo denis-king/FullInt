@@ -53,6 +53,7 @@ namespace FullNumerics
                     ulong hi = value._hi, lo = value._lo;
                     if (Compact96.MulPow10(ref hi, ref lo, up)) return new FullDecimal(hi, lo, negative, decimals);
                 }
+                CheckDigits(value.Precision + up);
                 return FromMantissa(FullInt.MultiplyByPow10(value.MantissaRef(), (int)up), decimals, copy: false);
             }
             long k = (long)s - decimals;
@@ -123,8 +124,15 @@ namespace FullNumerics
                 sticky = Compact96.DivBy64(ref hi, ref lo, Compact96.Pow10[k - 19]) != 0;
                 k = 19;
             }
-            ulong p = Compact96.Pow10[k];
-            ulong rem = Compact96.DivBy64(ref hi, ref lo, p);
+            ulong p = Compact96.Pow10[k], rem;
+            if (hi == 0)
+            {
+                // one word: a plain division
+                ulong q = lo / p;
+                rem = lo - q * p;
+                lo = q;
+            }
+            else rem = Compact96.DivBy64(ref hi, ref lo, p);
             if (rem == 0 && !sticky) return;
             ulong rest = p - rem;   // 2·rem may not fit a word
             int half = rem > rest ? 1 : rem < rest ? -1 : sticky ? 1 : 0;

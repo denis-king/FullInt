@@ -1,5 +1,5 @@
 // C++ FullDecimal tests: the golden vectors of stages 4 and 6 (add, sub, mul, cmp, round, roundsig,
-// rem, divrem; every number token
+// rem, divrem) and 7 (div, divd); every number token
 // also through both ways in and the text round trip, equal cmp pairs also by the hash) and the
 // cases of the C# CoreTests (text form, parse rejects, the hash, zero, the scale range).
 #include <fullnumerics/FullDecimal.h>
@@ -154,6 +154,71 @@ static void Vectors6()
         catch (const std::domain_error&) { got = "!DivideByZero"; }
         Expect("DivRem", got, f[3] == "!DivideByZero" ? f[3] : f[3] + " " + f[4], line);
     });
+}
+
+static void Vectors7()
+{
+    RunFile("div", [](auto& f, auto& line)
+    {
+        std::string got;
+        try { got = Show(Num(f[1]) / Num(f[2])); } catch (const std::domain_error&) { got = "!DivideByZero"; }
+        Expect("/", got, f[3], line);
+    });
+    RunFile("divd", [](auto& f, auto& line)
+    {
+        std::string got;
+        try { got = Show(fullnumerics::Divide(Num(f[1]), Num(f[2]), std::stoi(f[3]), Mode(f[4]))); }
+        catch (const std::domain_error&) { got = "!DivideByZero"; }
+        Expect("Divide(digits)", got, f[5], line);
+    });
+}
+
+static FullDecimal RandomValue(std::mt19937_64& rnd, int maxDigits, int minScale, int maxScale)
+{
+    std::string digits(1, (char)('1' + rnd() % 9));
+    int n = (int)(rnd() % (uint64_t)maxDigits);
+    for (int j = 0; j < n; j++) digits += (char)('0' + rnd() % 10);
+    FullDecimal x(FullInt::Parse(digits), minScale + (int32_t)(rnd() % (uint64_t)(maxScale - minScale + 1)));
+    return rnd() % 2 ? -x : x;
+}
+
+static void Division()
+{
+    using fullnumerics::RoundingMode;
+    std::mt19937_64 rnd(7);
+    const FullDecimal one = 1, oneZero = FullDecimal::Parse("1.0");
+    for (int i = 0; i < 20000; i++)
+    {
+        FullDecimal x = fullnumerics::Round(RandomValue(rnd, 60, -5, 0), 0);
+        Check(Show(x / one) == Show(x) && x / oneZero == x, "x / 1 " + x.ToString());
+        FullDecimal y = RandomValue(rnd, 19, 0, 10);
+        Check(Show(y / one) == Show(y), "y / 1 " + y.ToString());
+    }
+    const RoundingMode modes[] = {RoundingMode::HalfEven, RoundingMode::HalfUp, RoundingMode::HalfDown, RoundingMode::Down,
+                                  RoundingMode::Up, RoundingMode::Floor, RoundingMode::Ceiling};
+    for (int i = 0; i < 30000; i++)
+    {
+        FullDecimal a = RandomValue(rnd, 30, -20, 30), b = RandomValue(rnd, 30, -20, 30);
+        if (i % 3 == 0) b = RandomValue(rnd, 12, 200, 400);
+        if (i % 7 == 0) a = FullDecimal(MultiplyByPow10(FullInt(1), (int)(rnd() % 30)), (int32_t)(rnd() % 10) - 5);
+        int32_t digits = 1 + (int32_t)(rnd() % 39);
+        RoundingMode mode = modes[rnd() % 7];
+        Expect("Add", Show(fullnumerics::Add(a, b, digits, mode)), Show(fullnumerics::RoundToPrecision(a + b, digits, mode)), a.ToString() + " + " + b.ToString());
+        Expect("Subtract", Show(fullnumerics::Subtract(a, b, digits, mode)), Show(fullnumerics::RoundToPrecision(a - b, digits, mode)), a.ToString() + " - " + b.ToString());
+        Expect("Multiply", Show(fullnumerics::Multiply(a, b, digits, mode)), Show(fullnumerics::RoundToPrecision(a * b, digits, mode)), a.ToString() + " * " + b.ToString());
+    }
+    Expect("far add", fullnumerics::Add(FullDecimal::Parse("1E+1000000"), FullDecimal::Parse("1E-1000000"), 10, RoundingMode::Up).ToString(), "1.000000001E+1000000", "far add");
+    Expect("far sub", fullnumerics::Subtract(FullDecimal::Parse("1E+1000000"), FullDecimal::Parse("1E-1000000"), 10, RoundingMode::Down).ToString(), "9.999999999E+999999", "far sub");
+    Throws<std::overflow_error>([] { (void)(FullDecimal::Parse("1E+1073741760") + FullDecimal(1)); }, "resource +");
+    Throws<std::overflow_error>([] { (void)(FullDecimal::Parse("1E+1073741760") / FullDecimal(3)); }, "resource /");
+    Throws<std::overflow_error>([] { (void)fullnumerics::Round(FullDecimal(1), FullDecimal::MaxScale); }, "resource Round");
+    Throws<std::overflow_error>([] { (void)static_cast<FullInt>(FullDecimal::Parse("1E+1000000000")); }, "resource FullInt");
+    Throws<std::overflow_error>([] { (void)fullnumerics::Divide(FullDecimal(1), FullDecimal(3), 1000000001); }, "resource digits");
+    Expect("bounded", fullnumerics::Divide(FullDecimal::Parse("1E+1073741760"), FullDecimal(3), 2).ToString(), "3.3E+1073741759", "Divide 2 digits");
+    Expect("1/3", (FullDecimal(1) / FullDecimal(3)).ToString(), "0.3333333333333333333", "1/3");
+    Expect("6.0/2", (FullDecimal::Parse("6.0") / FullDecimal(2)).ToString(), "3.0", "6.0/2");
+    Expect("1000/3 2", fullnumerics::Divide(FullDecimal(1000), FullDecimal(3), 2).ToString(), "3.3E+2", "1000/3");
+    Throws<std::domain_error>([] { (void)(FullDecimal(1) / FullDecimal(0)); }, "/ 0");
 }
 
 static std::string D(double d)
@@ -329,7 +394,9 @@ int main()
     Core();
     Vectors();
     Vectors6();
+    Vectors7();
     Conversions();
+    Division();
     std::printf("fulldecimal_tests: %ld checks, %ld failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -97,6 +97,12 @@ public:
     size_t Hash() const noexcept;
 
     static int32_t CheckScale(int64_t scale);
+    // the resource rule (design §3.4): a result estimated above this many digits throws
+    // std::overflow_error before any memory is taken; provisional, chosen at stage 9 (C# the same)
+    static constexpr int64_t ResourceDigits = 1000000000;
+    static void CheckDigits(int64_t estimate);
+    // the default precision of the division: 19 significant digits
+    static constexpr int32_t DefaultDigits = 19;
 
 private:
     FullInt mantissa_;
@@ -109,6 +115,22 @@ FullDecimal operator-(const FullDecimal& a, const FullDecimal& b);
 FullDecimal operator*(const FullDecimal& a, const FullDecimal& b);
 FullDecimal operator-(const FullDecimal& a);
 inline FullDecimal operator+(const FullDecimal& a) { return a; }
+
+// The rounded division (C# FullDecimal.Divide.cs). The default path (operator /, Divide(a, b)):
+// max(19, the integer digits of the quotient) significant digits, half to even, never rounded
+// left of the point; the explicit path: exactly `digits` digits by the mode. An exact quotient that
+// fits keeps the scale closest to scale(a) − scale(b). std::domain_error for a zero divisor,
+// std::out_of_range for digits < 1.
+FullDecimal Divide(const FullDecimal& a, const FullDecimal& b);
+FullDecimal Divide(const FullDecimal& a, const FullDecimal& b, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+inline FullDecimal operator/(const FullDecimal& a, const FullDecimal& b) { return Divide(a, b); }
+inline FullDecimal& operator/=(FullDecimal& a, const FullDecimal& b) { return a = Divide(a, b); }
+
+// rounded arithmetic: the exact result rounded to at most `digits` significant digits; an addend far
+// below the other's last kept digit costs nothing
+FullDecimal Add(const FullDecimal& a, const FullDecimal& b, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Subtract(const FullDecimal& a, const FullDecimal& b, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Multiply(const FullDecimal& a, const FullDecimal& b, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
 
 // in place for hot loops (result may be an operand)
 void Add(FullDecimal& result, const FullDecimal& a, const FullDecimal& b);

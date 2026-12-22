@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.CompilerServices;
 
 namespace FullNumerics
@@ -39,6 +40,49 @@ namespace FullNumerics
 
         /// <summary>left − right, exact; the scale of the result is the larger of the two.</summary>
         public static FullDecimal operator -(FullDecimal left, FullDecimal right) => left + (-right);
+
+        // ---------------------------------------------------------------- rounded (design O15)
+
+        /// <summary>
+        /// left + right rounded by the mode to at most <paramref name="digits"/> significant digits
+        /// (RoundToPrecision of the exact sum); an operand far below the other's last kept digit costs
+        /// nothing (1E+1000000 + 1E-1000000 to 10 digits does not build the exact sum).
+        /// </summary>
+        public static FullDecimal Add(FullDecimal left, FullDecimal right, int digits, RoundingMode mode = RoundingMode.HalfEven)
+        {
+            CheckMode(mode);
+            if (digits < 1) throw new ArgumentOutOfRangeException(nameof(digits), "digits must be at least 1.");
+            if (!left.IsZero && !right.IsZero)
+            {
+                long el = left.Precision - 1 - left.Scale, er = right.Precision - 1 - right.Scale;
+                if (el > er) right = Sticky(in right, er, in left, el, digits);
+                else if (er > el) left = Sticky(in left, el, in right, er, digits);
+            }
+            return RoundToPrecision(left + right, digits, mode);
+        }
+
+        /// <summary>left − right rounded by the mode to at most <paramref name="digits"/> significant digits.</summary>
+        public static FullDecimal Subtract(FullDecimal left, FullDecimal right, int digits, RoundingMode mode = RoundingMode.HalfEven) =>
+            Add(left, -right, digits, mode);
+
+        /// <summary>left × right rounded by the mode to at most <paramref name="digits"/> significant digits.</summary>
+        public static FullDecimal Multiply(FullDecimal left, FullDecimal right, int digits, RoundingMode mode = RoundingMode.HalfEven)
+        {
+            CheckMode(mode);
+            if (digits < 1) throw new ArgumentOutOfRangeException(nameof(digits), "digits must be at least 1.");
+            return RoundToPrecision(left * right, digits, mode);
+        }
+
+        // The smaller operand, when its leading digit lies below both the larger one's last digit and
+        // two places below the rounding position, decides only the direction: any value of its sign
+        // in that gap rounds alike. It is replaced by ±10^x with x = min(−scale(big) − 1, ebig −
+        // digits − 3), so the exact sum stays as long as the larger operand plus `digits`.
+        private static FullDecimal Sticky(in FullDecimal small, long esmall, in FullDecimal big, long ebig, int digits)
+        {
+            long x = Math.Min(-(long)big.Scale - 1, ebig - digits - 3);
+            if (esmall >= x) return small;
+            return new FullDecimal(0, 1, small.IsNegative, (int)-x);   // −x lies within the scales of the two
+        }
 
         /// <summary>left + right, exact; the scale of the result is the larger of the two.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -116,6 +160,7 @@ namespace FullNumerics
         private static FullDecimal AddBig(in FullDecimal a, in FullDecimal b)
         {
             int sa = a.Scale, sb = b.Scale, s = sa > sb ? sa : sb;
+            CheckDigits(Math.Max(a.IsZero ? 0 : a.Precision + (s - sa), b.IsZero ? 0 : b.Precision + (s - sb)) + 1);
             FullInt ma = a.MantissaRef(), mb = b.MantissaRef();
             // a zero needs no alignment (and must not build 10^k for a far scale)
             if (sa < sb && !ma.IsZero) ma = FullInt.MultiplyByPow10(ma, sb - sa);
@@ -159,6 +204,7 @@ namespace FullNumerics
         private static FullDecimal MultiplyBig(in FullDecimal a, in FullDecimal b)
         {
             int s = CheckScale((long)a.Scale + b.Scale);
+            CheckDigits(a.Precision + b.Precision);
             return FromMantissa(a.MantissaRef() * b.MantissaRef(), s, copy: false);
         }
     }

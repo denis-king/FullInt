@@ -19,11 +19,28 @@ int32_t FullDecimal::CheckScale(int64_t scale)
     return (int32_t)scale;
 }
 
+void FullDecimal::CheckDigits(int64_t estimate)
+{
+    if (estimate > ResourceDigits)
+        throw std::overflow_error("FullDecimal: the result would have about " + std::to_string(estimate) + " digits, above the limit of " + std::to_string(ResourceDigits) + ".");
+}
+
 // ---------------------------------------------------------------- + − ×
+
+namespace {
+
+void CheckAddDigits(const FullDecimal& a, const FullDecimal& b, int32_t s)
+{
+    int64_t da = a.IsZero() ? 0 : a.Precision() + (s - a.Scale()), db = b.IsZero() ? 0 : b.Precision() + (s - b.Scale());
+    FullDecimal::CheckDigits((da > db ? da : db) + 1);
+}
+
+}  // namespace
 
 void Add(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 {
     int32_t sa = a.Scale(), sb = b.Scale(), s = sa > sb ? sa : sb;
+    if (sa != sb) CheckAddDigits(a, b, s);
     // a zero needs no alignment (and must not build 10^k for a far scale)
     FullInt m;
     if (sa < sb && !a.IsZero()) m = MultiplyByPow10(a.Mantissa(), sb - sa) + b.Mantissa();
@@ -35,6 +52,7 @@ void Add(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 void Subtract(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 {
     int32_t sa = a.Scale(), sb = b.Scale(), s = sa > sb ? sa : sb;
+    if (sa != sb) CheckAddDigits(a, b, s);
     FullInt m;
     if (sa < sb && !a.IsZero()) m = MultiplyByPow10(a.Mantissa(), sb - sa) - b.Mantissa();
     else if (sb < sa && !b.IsZero()) m = a.Mantissa() - MultiplyByPow10(b.Mantissa(), sa - sb);
@@ -45,6 +63,7 @@ void Subtract(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 void Multiply(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 {
     int32_t s = FullDecimal::CheckScale((int64_t)a.Scale() + b.Scale());
+    FullDecimal::CheckDigits(a.Precision() + b.Precision());
     result = FullDecimal(a.Mantissa() * b.Mantissa(), s);
 }
 
@@ -295,7 +314,11 @@ FullDecimal Round(const FullDecimal& value, int32_t decimals, RoundingMode mode)
     int32_t s = value.Scale();
     if (decimals == s) return value;
     if (value.IsZero()) return FullDecimal(FullInt(), decimals);
-    if (decimals > s) return FullDecimal(MultiplyByPow10(value.Mantissa(), (int)((int64_t)decimals - s)), decimals);
+    if (decimals > s)
+    {
+        FullDecimal::CheckDigits(value.Precision() + ((int64_t)decimals - s));
+        return FullDecimal(MultiplyByPow10(value.Mantissa(), (int)((int64_t)decimals - s)), decimals);
+    }
     int64_t k = (int64_t)s - decimals;
     if (value.Precision() < k)
     {
@@ -339,6 +362,7 @@ void DivRemCore(const FullDecimal& a, const FullDecimal& b, bool wantQuotient, F
         remainder = sa == s ? a : Round(a, s, RoundingMode::Down);
         return;
     }
+    FullDecimal::CheckDigits(a.Precision() + (s - sa));
     FullInt ma = sa < s ? MultiplyByPow10(a.Mantissa(), s - sa) : a.Mantissa();
     FullInt mb = sb < s ? MultiplyByPow10(b.Mantissa(), s - sb) : b.Mantissa();
     if (wantQuotient)
@@ -370,12 +394,124 @@ FullDecimal Remainder(const FullDecimal& a, const FullDecimal& b)
     return r;
 }
 
+// ---------------------------------------------------------------- the rounded division
+
+namespace {
+
+// |a| against |b| by their leading digits: a·10^(pb − pa) against b
+int CompareLeading(const FullInt& a, int64_t pa, const FullInt& b, int64_t pb)
+{
+    std::strong_ordering c = pa == pb ? a <=> b : pa > pb ? a <=> MultiplyByPow10(b, (int)(pa - pb)) : MultiplyByPow10(a, (int)(pb - pa)) <=> b;
+    return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+
+// the general division (C# DivideCore); digits 0: the default path
+FullDecimal DivideCore(const FullDecimal& a, const FullDecimal& b, int32_t digits, RoundingMode mode)
+{
+    if (b.IsZero()) throw std::domain_error("division by zero");
+    int64_t ideal = (int64_t)a.Scale() - b.Scale();
+    if (a.IsZero()) return FullDecimal(FullInt(), FullDecimal::CheckScale(ideal));
+    bool negative = a.IsNegative() != b.IsNegative();
+    FullInt ma = Abs(a.Mantissa()), mb = Abs(b.Mantissa());
+    int64_t pa = a.Precision(), pb = b.Precision();
+    int64_t ea = pa - 1 - a.Scale(), eb = pb - 1 - b.Scale();
+    int64_t eq = ea - eb - (CompareLeading(ma, pa, mb, pb) < 0 ? 1 : 0);
+    int64_t w = digits > 0 ? digits : std::max<int64_t>(FullDecimal::DefaultDigits, eq + 1);
+    FullDecimal::CheckDigits(w);
+    int64_t scale = w - 1 - eq;
+    int64_t k = scale - ideal;
+    FullDecimal::CheckDigits(std::max(pa + std::max<int64_t>(k, 0), pb + std::max<int64_t>(-k, 0)));
+    FullInt n = k > 0 ? MultiplyByPow10(ma, (int)k) : ma;
+    FullInt d = k < 0 ? MultiplyByPow10(mb, (int)-k) : mb;
+    FullInt r;
+    FullInt q = DivRem(n, d, r);
+    if (!r.IsZero())
+    {
+        auto c = (r << 1) <=> d;
+        int half = c < 0 ? -1 : c > 0 ? 1 : 0;
+        if (RoundAway(mode, negative, half, !q.IsEven()))
+        {
+            q += FullInt(1);
+            if ((digits > 0 || scale > 0) && q.GetDecimalDigitCount() > w)
+            {
+                FullInt rem;
+                q = DivRemByPow10(q, 1, rem);
+                scale--;
+            }
+        }
+    }
+    else
+    {
+        // exact: the trailing zeros removed toward the ideal scale
+        while (scale > ideal && DivRem(nullptr, q, 10u) == 0)
+        {
+            int step = (int)std::min<int64_t>(19, scale - ideal);
+            while (step > 1 && DivRem(nullptr, q, Pow10Word(step)) != 0) step--;
+            FullInt rem;
+            q = DivRemByPow10(q, step, rem);
+            scale -= step;
+        }
+    }
+    return FullDecimal(negative ? -q : q, FullDecimal::CheckScale(scale));
+}
+
+// the smaller addend far below the larger one's last kept digit: ±10^x decides alike (C# Sticky)
+FullDecimal Sticky(const FullDecimal& small, int64_t esmall, const FullDecimal& big, int64_t ebig, int32_t digits)
+{
+    int64_t x = std::min(-(int64_t)big.Scale() - 1, ebig - digits - 3);
+    if (esmall >= x) return small;
+    return FullDecimal(FullInt(small.IsNegative() ? -1 : 1), (int32_t)-x);
+}
+
+void CheckDigitsArgument(int32_t digits)
+{
+    if (digits < 1) throw std::out_of_range("FullDecimal: digits must be at least 1.");
+}
+
+}  // namespace
+
+FullDecimal Divide(const FullDecimal& a, const FullDecimal& b) { return DivideCore(a, b, 0, RoundingMode::HalfEven); }
+
+FullDecimal Divide(const FullDecimal& a, const FullDecimal& b, int32_t digits, RoundingMode mode)
+{
+    CheckMode(mode);
+    CheckDigitsArgument(digits);
+    return DivideCore(a, b, digits, mode);
+}
+
+FullDecimal Add(const FullDecimal& a, const FullDecimal& b, int32_t digits, RoundingMode mode)
+{
+    CheckMode(mode);
+    CheckDigitsArgument(digits);
+    if (!a.IsZero() && !b.IsZero())
+    {
+        int64_t ea = a.Precision() - 1 - a.Scale(), eb = b.Precision() - 1 - b.Scale();
+        if (ea > eb) return RoundToPrecision(a + Sticky(b, eb, a, ea, digits), digits, mode);
+        if (eb > ea) return RoundToPrecision(Sticky(a, ea, b, eb, digits) + b, digits, mode);
+    }
+    return RoundToPrecision(a + b, digits, mode);
+}
+
+FullDecimal Subtract(const FullDecimal& a, const FullDecimal& b, int32_t digits, RoundingMode mode) { return Add(a, -b, digits, mode); }
+
+FullDecimal Multiply(const FullDecimal& a, const FullDecimal& b, int32_t digits, RoundingMode mode)
+{
+    CheckMode(mode);
+    CheckDigitsArgument(digits);
+    return RoundToPrecision(a * b, digits, mode);
+}
+
 // ---------------------------------------------------------------- conversions
 
 FullInt FullDecimal::TruncatedInteger() const
 {
     if (scale_ == 0) return mantissa_;
-    if (scale_ < 0) return MultiplyByPow10(mantissa_, -scale_);
+    if (scale_ < 0)
+    {
+        if (IsZero()) return FullInt();
+        CheckDigits(Precision() - (int64_t)scale_);
+        return MultiplyByPow10(mantissa_, -scale_);
+    }
     if (Precision() <= scale_) return FullInt();
     FullInt rem;
     return DivRemByPow10(mantissa_, scale_, rem);

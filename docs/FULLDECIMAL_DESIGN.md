@@ -1,8 +1,8 @@
 # FullDecimal: design
 
-Status: **stages 1a, 1b, 2, 4 and 6 done (§18-§21), stage 3 on FullInt's master (release pending);
-next: 7 (division and rounded arithmetic), 5 (release tooling) alongside.** The skeleton exists in C#
-and C++.
+Status: **stages 1a, 1b, 2, 4, 6 and 7 done (§18-§22), stage 3 on FullInt's master (release
+pending); next: 5 (release tooling), then 7.1 (0.1-preview, after FullInt 1.0.0-preview.3).** The
+arithmetic of 0.1-preview exists in C# and C++.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
 work.
 
@@ -21,13 +21,15 @@ History:
   bounded ([§20](#20-stage-4-results-2026-12-22)).
 - 2026-12-22: stage 6, rounding, the integer division, the conversions
   ([§21](#21-stage-6-results-2026-12-22)).
+- 2026-12-22: stage 7, the rounded division, the rounded arithmetic, the resource rule
+  ([§22](#22-stage-7-results-2026-12-22)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
 - [§9](#9-decisions) lists all decisions in one place.
 - [§10](#10-open-questions) lists what is still open, each with the stage that closes it.
 - [§11](#11-plan) is the plan, stage by stage, with entry and exit criteria.
-- §12-§17 are the notes and decisions as received; §18-§21 the results of stages 1a, 1b, 2, 4, 6.
+- §12-§17 are the notes and decisions as received; §18-§22 the results of stages 1a, 1b, 2, 4, 6, 7.
 
 FullDecimal is the second member of the FullNumerics family: arbitrary-precision decimal numbers on
 top of FullInt. The goal is FullInt's: a fast library with a familiar .NET API, plus a C++ version
@@ -516,7 +518,7 @@ Round; `gmpy2`; `allcr`).
 |---|---|---|
 | Q5 | The Sqrt scale for odd scales (the margin closed at stage 4) | 9a |
 | Q6 | Binary serialization (the compact layout must not leak); JSON (number or string) | 5 / 10 |
-| Q7 | The resource limit's value; the estimate formulas per operation | 7 (mechanism) / 9 (value) |
+| Q7 | The resource limit's value (provisional 10^9 digits, §22) | 9 |
 | Q8 | Roots on the default path with max(precision, integer digits of the root); Exp / Log / trig exactly to `digits`; `Pow` with negative n by the division rule; Pow's exact cases | 9a |
 | Q10 | A global precision setting (not in 0.1-preview): needed at all? | after 0.1-preview |
 | Q12 | A convenience precision form in words | later |
@@ -549,7 +551,7 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | **4** ✅ done (§20) | Skeleton core: the struct and invariants, `+ − ×`, compare / Equals / the hash, conversions from integers and FullInt, invariant Parse / ToString (scientific form for negative scale); the C++ mirror | 1a, 2, `GetDecimalDigitCount` | golden vectors and `decimal` differential tests pass in C# and C++; Q4, Q5 (margin) closed | — |
 | **5** | Release tooling for two packages: NuGet id, `pack`, `publish.yml` / `pipeline.yml` per package, vcpkg port `fulldecimal`, `update-registry.sh` for two ports, prefixed tags, the `FULLINT_VERSION` check; binary serialization decided (Q6) | 4 | a dry-run release of both packages from CI (artifacts, no upload) | 6 |
 | **6** ✅ done (§21) | Skeleton rest: Round / Truncate / Floor / Ceiling with `RoundingMode`, round-to-significant-digits, `%`, DivRem, conversions with `decimal` and `double` (D11, D12), mixed operators | 4 | references pass, all modes | 5 |
-| **7** | Division and rounded arithmetic: the default path (A1), the explicit path (strict `digits`), D3, the ideal exponent; `Add` / `Subtract` / `Multiply(a, b, digits, mode)`; the resource rule's mechanism with a provisional limit | 6, FullInt preview.3 | references pass for both paths at precisions 1..10^4 in all modes; `x / 1 == x`, `x / 1.0 == x` properties | — |
+| **7** ✅ done (§22) | Division and rounded arithmetic: the default path (A1), the explicit path (strict `digits`), D3, the ideal exponent; `Add` / `Subtract` / `Multiply(a, b, digits, mode)`; the resource rule's mechanism with a provisional limit | 6, FullInt preview.3 | references pass for both paths at precisions 1..10^4 in all modes; `x / 1 == x`, `x / 1.0 == x` properties | — |
 | **7.1** | **0.1-preview** on FullInt 1.0.0-preview.3: NuGet + C++ archive + port in our registry; "Coming from decimal" page, OPERATIONS-style reference, CHANGELOG | 5, 7 | published | 8 |
 | **8** | Formats: `decimal`'s format strings and NumberStyles, cultures | 6 | every format in every culture against `decimal` within its range (the FullInt text-test approach) | 7.1 |
 | **9** | Functions, each sub-stage done when it matches the gmpy2 / libmpdec vectors in all modes: **9a** roots (Q8 decided first); **9b** Exp, Log family, Pow; **9c** trig, inverse, hyperbolic; **9d** constants. The resource limit's final value (Q7) | 7; `IntegerRoot`, `IsPerfectPower` | per sub-stage | 10 |
@@ -993,4 +995,41 @@ C#: 27 tests on net8.0, 26 on net48 (the parser oracle is .NET Core only), 0 fai
 - its `decimal %` is wrong in the last digits at times (`-15.896300279140308679 %
   -7.6252208819143736996932658245` ends in …515, the exact remainder in …510); `decimal %` also
   rounds on every runtime when its intermediate overflows. FullDecimal's `%` is exact.
+
+## 22. Stage 7 results (2026-12-22)
+
+**What exists (C# and C++ alike):**
+- **The default division** (operator `/`, `Divide(a, b)`): the working precision max(19, the
+  integer digits of the quotient), half to even, never rounded left of the point (A1); an exact
+  quotient that fits is exact at the scale closest to the ideal one. C#: the compact paths of the
+  prototype (one word, 96 bits by one word) before the general one; C++: the general one.
+- **The explicit division** `Divide(a, b, digits, mode)` (C# also `MidpointRounding`): exactly
+  `digits` digits, also left of the point.
+- **The general algorithm:** the quotient's adjusted exponent from the operands' (one comparison of
+  their leading digits decides between ea − eb and ea − eb − 1); one integer division giving
+  exactly w digits; the remainder decides the rounding (2r against the divisor); a carry to 10^w
+  goes back to w digits (on the default path only right of the point); an exact quotient has its
+  trailing zeros removed down to the ideal scale.
+- **Rounded arithmetic** `Add`, `Subtract`, `Multiply(a, b, digits, mode)`: the exact result
+  rounded; an addend whose leading digit lies below both the other's last digit and two places below
+  the rounding position is replaced by ±10^x in that gap (it decides only the direction), so
+  `1E+1000000 + 1E-1000000` to 10 digits never builds the exact sum.
+- **The resource rule** (§3.4, mechanism): estimates before any allocation in the alignment of
+  `+ −`, `×`, `Round` to more decimals, the integer part of a negative scale, `%` / DivRem, both
+  divisions (the working precision and the scaled operands); provisional limit 10^9 digits
+  (`ResourceDigits`, internal in C#, a constant in C++), `OverflowException` / `std::overflow_error`.
+  Comparison, the hash, the text and the binary conversions are bounded by the operands already.
+
+**Checks:** the vectors `div` (4,399 cases, each also through the general path in C#) and `divd`
+(4,539, all modes, also through `MidpointRounding`); `x / 1 == x`, `x / 1.0 == x` and the scale kept
+for 20,000 random integers up to 60 digits; the default path against the explicit one and its error
+within half a unit (20,000 pairs); the rounded `Add` / `Subtract` / `Multiply` against the exact
+result rounded, all modes, a third of them with the addend 200-400 places below (30,000); the
+resource rule at every guarded place. C#: 34 tests on net8.0, 33 on net48, 0 failures; C++:
+597,315 checks, 0 failures on MSVC and GCC.
+
+**A quick timing** (not a benchmark, the machine busy; .NET 8 / net48, ns): `/` 69 against
+decimal's 60 / 102 against 146; `a / b * c` 72 against 107 / 122 against 329; `Round(x, 2)` 16
+against 11 / 46 against 47 (it was 29 on .NET 8: the compact cut now divides one word directly when
+the mantissa fits one).
 

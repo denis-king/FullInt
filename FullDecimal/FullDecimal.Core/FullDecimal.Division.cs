@@ -48,7 +48,8 @@ namespace FullNumerics
                 remainder = sa == s ? a : Round(a, s, RoundingMode.Down);
                 return;
             }
-            // |a| ≥ |b|: the alignment is bounded by the operands (a's digits reach b's)
+            // |a| ≥ |b|: the quotient has about (a's digits aligned) − (b's digits) digits
+            CheckDigits(a.Precision + (s - sa));
             FullInt ma = a.MantissaRef(), mb = b.MantissaRef();
             if (sa < s) ma = FullInt.MultiplyByPow10(ma, s - sa);
             if (sb < s) mb = FullInt.MultiplyByPow10(mb, s - sb);

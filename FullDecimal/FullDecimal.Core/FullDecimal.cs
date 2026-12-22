@@ -87,6 +87,22 @@ namespace FullNumerics
             return new FullDecimal(copy ? new FullInt(mantissa) : mantissa, 0, 0, scale << 1);
         }
 
+        // The resource rule (design §3.4): the digits of a result are estimated from the exponents
+        // and the operands' lengths before any memory is taken; above this constant the operation
+        // throws, in C# and C++ at the same places. Provisional (about 415 MB of mantissa); the value
+        // is chosen at stage 9.
+        internal const long ResourceDigits = 1_000_000_000;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CheckDigits(long estimate)
+        {
+            if (estimate > ResourceDigits) ThrowDigits(estimate);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ThrowDigits(long estimate) =>
+            throw new OverflowException($"FullDecimal: the result would have about {estimate} digits, above the limit of {ResourceDigits}.");
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal static int CheckScale(long scale)
         {

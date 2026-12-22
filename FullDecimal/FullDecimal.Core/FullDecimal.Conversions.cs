@@ -63,7 +63,12 @@ namespace FullNumerics
         {
             int s = Scale;
             if (s == 0) return Mantissa;
-            if (s < 0) return FullInt.MultiplyByPow10(MantissaRef(), -s);
+            if (s < 0)
+            {
+                if (IsZero) return FullInt.Zero;
+                CheckDigits(Precision - (long)s);
+                return FullInt.MultiplyByPow10(MantissaRef(), -s);
+            }
             if (Precision <= s) return FullInt.Zero;                // |value| < 1, no power of 10 built
             return FullInt.DivRemByPow10(MantissaRef(), s).Quotient;
         }

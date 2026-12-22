@@ -162,4 +162,31 @@ public class VectorTests
         catch (DivideByZeroException) { got = "!DivideByZero"; }
         r.Expect("DivRem", got, p[3] == "!DivideByZero" ? p[3] : p[3] + " " + p[4], line);
     });
+
+    [TestMethod]
+    public void Div() => RunFile("div", (p, line, r) =>
+    {
+        var a = Num(p[1]);
+        var b = Num(p[2]);
+        string got;
+        try { got = Show(a / b); } catch (DivideByZeroException) { got = "!DivideByZero"; }
+        r.Expect("/", got, p[3], line);
+        // the general path on the same case (the compact fast path is skipped)
+        try { got = Show(FullDecimal.DivideCore(in a, in b, 0, RoundingMode.HalfEven)); } catch (DivideByZeroException) { got = "!DivideByZero"; }
+        r.Expect("/ general", got, p[3], line);
+    });
+
+    [TestMethod]
+    public void Divd() => RunFile("divd", (p, line, r) =>
+    {
+        var a = Num(p[1]);
+        var b = Num(p[2]);
+        int digits = int.Parse(p[3], CultureInfo.InvariantCulture);
+        var mode = Mode(p[4]);
+        string got;
+        try { got = Show(FullDecimal.Divide(a, b, digits, mode)); } catch (DivideByZeroException) { got = "!DivideByZero"; }
+        r.Expect("Divide(digits)", got, p[5], line);
+        int mp = Midpoint(mode);
+        if (mp >= 0 && p[5] != "!DivideByZero") r.Expect("Divide/MidpointRounding", Show(FullDecimal.Divide(a, b, digits, (MidpointRounding)mp)), p[5], line);
+    });
 }
