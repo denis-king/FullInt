@@ -1,5 +1,5 @@
 // C++ FullDecimal tests: the golden vectors of stages 4 and 6 (add, sub, mul, cmp, round, roundsig,
-// rem, divrem) and 7 (div, divd); every number token
+// rem, divrem), 7 (div, divd) and 9a (sqrt, root, pow); every number token
 // also through both ways in and the text round trip, equal cmp pairs also by the hash) and the
 // cases of the C# CoreTests (text form, parse rejects, the hash, zero, the scale range).
 #include <fullnumerics/FullDecimal.h>
@@ -389,6 +389,81 @@ static void Core()
     Expect("max", Max(FullDecimal::Parse("-1.50"), FullDecimal::Parse("-1.5")).ToString(), "-1.50", "Max");
 }
 
+static void Vectors9a()
+{
+    RunFile("sqrt", [](auto& f, auto& line)
+    {
+        FullDecimal x = Num(f[1]);
+        int digits = std::stoi(f[2]);
+        Expect("Sqrt(digits)", Show(fullnumerics::Sqrt(x, digits, Mode(f[3]))), f[4], line);
+        Expect("RootN(2, digits)", Show(fullnumerics::RootN(x, 2, digits, Mode(f[3]))), f[4], line);
+    }, 1);
+    RunFile("root", [](auto& f, auto& line)
+    {
+        FullDecimal x = Num(f[1]);
+        int n = std::stoi(f[2]), digits = std::stoi(f[3]);
+        if (digits == 0)
+        {
+            Expect("RootN", Show(fullnumerics::RootN(x, n)), f[5], line);
+            if (n == 2) Expect("Sqrt", Show(fullnumerics::Sqrt(x)), f[5], line);
+            if (n == 3) Expect("Cbrt", Show(fullnumerics::Cbrt(x)), f[5], line);
+            return;
+        }
+        Expect("RootN(digits)", Show(fullnumerics::RootN(x, n, digits, Mode(f[4]))), f[5], line);
+        if (n == 3) Expect("Cbrt(digits)", Show(fullnumerics::Cbrt(x, digits, Mode(f[4]))), f[5], line);
+    }, 1);
+    RunFile("pow", [](auto& f, auto& line)
+    {
+        FullDecimal x = Num(f[1]);
+        int n = std::stoi(f[2]), digits = std::stoi(f[3]);
+        std::string got;
+        try { got = Show(digits == 0 ? fullnumerics::Pow(x, n) : fullnumerics::Pow(x, n, digits, Mode(f[4]))); }
+        catch (const std::domain_error&) { got = "!DivideByZero"; }
+        Expect("Pow", got, f[5], line);
+    }, 1);
+}
+
+static void Roots()
+{
+    std::mt19937_64 rnd(9001);
+    for (int i = 0; i < 3000; i++)
+    {
+        FullDecimal x = RandomValue(rnd, i < 2000 ? 25 : 120, -20, 59);
+        Check(fullnumerics::Sqrt(x * x) == Abs(x), "Sqrt(x*x) " + x.ToString());
+        Check(fullnumerics::Cbrt(x * x * x) == x, "Cbrt(x^3) " + x.ToString());
+        Check(fullnumerics::RootN(fullnumerics::Pow(x, 4), 4) == Abs(x), "RootN(x^4, 4) " + x.ToString());
+        Check(fullnumerics::RootN(x, 1) == x, "RootN(x, 1) " + x.ToString());
+    }
+    Expect("Sqrt(2)", fullnumerics::Sqrt(FullDecimal(2)).ToString(), "1.414213562373095049", "Sqrt(2)");
+    Expect("Cbrt(-8)", fullnumerics::Cbrt(FullDecimal(-8)).ToString(), "-2", "Cbrt(-8)");
+    Expect("Sqrt(2.2500)", fullnumerics::Sqrt(FullDecimal::Parse("2.2500")).ToString(), "1.50", "Sqrt(2.2500)");
+    Expect("Sqrt(100E+998)", fullnumerics::Sqrt(FullDecimal(FullInt(100), -998)).ToString(), "1.0E+500", "Sqrt(100E+998)");
+    FullDecimal huge(FullInt(9), -(FullDecimal::MaxScale - 2));
+    Expect("Sqrt(huge)", fullnumerics::Sqrt(huge).ToString(), "3E+536870879", "Sqrt(9E+(MaxScale-2))");
+    Check(fullnumerics::Sqrt(FullDecimal(FullInt(2), -1000)).Precision() == 501, "Sqrt(2E+1000): all integer digits");
+    Expect("Pow(1.50, 2)", fullnumerics::Pow(FullDecimal::Parse("1.50"), 2).ToString(), "2.2500", "Pow");
+    Expect("Pow(2, -2)", fullnumerics::Pow(FullDecimal(2), -2).ToString(), "0.25", "Pow");
+    Expect("Pow(3, -1, 2, Ceiling)", fullnumerics::Pow(FullDecimal(3), -1, 2, fullnumerics::RoundingMode::Ceiling).ToString(), "0.34", "Pow");
+    Check(fullnumerics::Pow(FullDecimal(-1), INT32_MAX) == FullDecimal(-1) && fullnumerics::Pow(FullDecimal(1), INT32_MIN) == FullDecimal(1), "Pow(+-1)");
+    Throws<std::out_of_range>([] { fullnumerics::Sqrt(FullDecimal(-1)); }, "Sqrt(-1)");
+    Throws<std::out_of_range>([] { fullnumerics::RootN(FullDecimal(-16), 4); }, "RootN(-16, 4)");
+    Throws<std::out_of_range>([] { fullnumerics::RootN(FullDecimal(16), 0); }, "RootN(16, 0)");
+    Throws<std::out_of_range>([] { fullnumerics::Sqrt(FullDecimal(2), 0); }, "Sqrt(2, 0)");
+    Throws<std::domain_error>([] { fullnumerics::Pow(FullDecimal(), -1); }, "Pow(0, -1)");
+    Throws<std::overflow_error>([] { fullnumerics::Pow(FullDecimal(2), INT32_MAX); }, "Pow(2, max)");
+    Throws<std::overflow_error>([] { fullnumerics::Sqrt(FullDecimal(FullInt(2), -(FullDecimal::MaxScale - 2))); }, "Sqrt(2E+huge)");
+    std::mt19937_64 rp(9002);
+    for (int i = 0; i < 400; i++)
+    {
+        FullDecimal x = RandomValue(rp, 12, -20, 59);
+        int n = (int)(rp() % 25);
+        FullDecimal p = 1;
+        for (int k = 0; k < n; k++) p *= x;
+        Expect("Pow", Show(fullnumerics::Pow(x, n)), Show(p), "Pow " + x.ToString());
+        if (n > 0) Check(fullnumerics::Pow(x, -n) == fullnumerics::Divide(FullDecimal(1), p), "Pow negative " + x.ToString());
+    }
+}
+
 int main()
 {
     Core();
@@ -397,6 +472,8 @@ int main()
     Vectors7();
     Conversions();
     Division();
+    Vectors9a();
+    Roots();
     std::printf("fulldecimal_tests: %ld checks, %ld failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

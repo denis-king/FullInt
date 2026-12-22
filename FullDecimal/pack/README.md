@@ -21,6 +21,8 @@ FullDecimal third = FullDecimal.Divide(1, 3, 50, RoundingMode.Down);   // 50 dig
 - **Division** to 19 significant digits by default (more when the quotient has more integer digits:
   it never rounds left of the point), or to the digits you give, with any `RoundingMode`: `HalfEven`
   (the default), `HalfUp`, `HalfDown`, `Down`, `Up`, `Floor`, `Ceiling`.
+- **Roots** `Sqrt`, `Cbrt`, `RootN` the same way (an exact root is always exact: `Sqrt(x * x) == x`)
+  and the integer power `Pow(x, n)` (exact for n ≥ 0).
 - **Trailing zeros are kept** (`1.50` stays `1.50`) and compare equal to the shorter form
   (`1.50 == 1.5`, the same hash).
 - **No NaN, no infinities, no negative zero.** Division by zero throws.

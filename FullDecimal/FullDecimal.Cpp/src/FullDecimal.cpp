@@ -659,4 +659,167 @@ FullDecimal FullDecimal::FromDoubleExact(double value)
 
 std::ostream& operator<<(std::ostream& os, const FullDecimal& value) { return os << value.ToString(); }
 
+// ---------------------------------------------------------------- roots and the integer power (C# FullDecimal.Roots.cs)
+
+namespace {
+
+int64_t FloorDiv(int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+int64_t CeilDiv(int64_t a, int64_t b) { return a >= 0 ? (a + b - 1) / b : -(-a / b); }
+
+// the trailing zeros of q removed while scale > minScale
+void StripZeros(FullInt& q, int64_t& scale, int64_t minScale)
+{
+    while (scale > minScale && DivRem(nullptr, q, 10u) == 0)
+    {
+        int step = (int)std::min<int64_t>(19, scale - minScale);
+        while (step > 1 && DivRem(nullptr, q, Pow10Word(step)) != 0) step--;
+        FullInt rem;
+        q = DivRemByPow10(q, step, rem);
+        scale -= step;
+    }
+}
+
+FullInt RootRem(const FullInt& value, int n, FullInt& remainder)
+{
+    return n == 2 ? IntegerSqrtRem(value, remainder) : IntegerRootRem(value, n, remainder);
+}
+
+// the default path's exact root, if any (C# TryExactRoot): n divides the scale of the value without
+// trailing zeros; the root moves toward the ideal scale with zeros within max(w, its digits) digits
+bool TryExactRoot(const FullInt& m, int64_t s, int n, int64_t w, int64_t ideal, bool negative, FullDecimal& result)
+{
+    FullInt m0 = m;
+    int64_t s0 = s;
+    StripZeros(m0, s0, INT64_MIN / 2);
+    if (s0 % n != 0) return false;
+    FullInt rem;
+    FullInt r0 = RootRem(m0, n, rem);
+    if (!rem.IsZero()) return false;
+    int64_t sr = s0 / n, k = r0.GetDecimalDigitCount();
+    int64_t pad = std::min(ideal - sr, std::max(w, k) - k);
+    if (pad > 0)
+    {
+        r0 = MultiplyByPow10(r0, (int)pad);
+        sr += pad;
+    }
+    result = FullDecimal(negative ? -r0 : r0, FullDecimal::CheckScale(sr));
+    return true;
+}
+
+// the n-th root (C# RootCore); digits 0: the default path. q = floor(root · 10^t) with one guard digit:
+// that digit and the remainder decide the rounding, no tie ambiguity.
+FullDecimal RootCore(const FullDecimal& x, int n, int32_t digits, RoundingMode mode)
+{
+    if (n < 1) throw std::out_of_range("FullDecimal: the degree must be positive.");
+    bool negative = x.IsNegative();
+    if (negative && (n & 1) == 0) throw std::out_of_range("FullDecimal: an even root of a negative value.");
+    int64_t s = x.Scale();
+    int64_t ideal = CeilDiv(s, n);
+    if (x.IsZero()) return FullDecimal(FullInt(), FullDecimal::CheckScale(ideal));
+    FullInt m = Abs(x.Mantissa());
+    int64_t d = x.Precision();
+    int64_t ar = FloorDiv(d - 1 - s, n);
+    int64_t w = digits > 0 ? digits : std::max<int64_t>(FullDecimal::DefaultDigits, ar + 1);
+    FullDecimal exact;
+    if (digits == 0 && n * (w + 1) > 2 * d + 64 && TryExactRoot(m, s, n, w, ideal, negative, exact)) return exact;
+    FullDecimal::CheckDigits(w + 1);
+    int64_t t = w - ar;
+    int64_t e = n * t - s;
+    FullInt N;
+    bool sticky = false;
+    if (e >= 0)
+    {
+        FullDecimal::CheckDigits(d + e);
+        N = MultiplyByPow10(m, (int)e);
+    }
+    else
+    {
+        FullInt tail;
+        N = DivRemByPow10(m, (int)-e, tail);
+        sticky = !tail.IsZero();
+    }
+    FullInt r;
+    FullInt q = RootRem(N, n, r);
+    bool inexact = sticky || !r.IsZero();
+    FullInt guard;
+    FullInt q1 = DivRemByPow10(q, 1, guard);
+    int last = static_cast<int>(guard);
+    int64_t scale = t - 1;
+    if (!inexact && (last == 0 || digits == 0))
+    {
+        if (last != 0) return FullDecimal(negative ? -q : q, FullDecimal::CheckScale(t));
+        if (scale > ideal) StripZeros(q1, scale, ideal);
+        return FullDecimal(negative ? -q1 : q1, FullDecimal::CheckScale(scale));
+    }
+    if (digits == 0 && e < 0 && TryExactRoot(m, s, n, w, ideal, negative, exact)) return exact;
+    int half = last > 5 ? 1 : last < 5 ? -1 : inexact ? 1 : 0;
+    if (RoundAway(mode, negative, half, !q1.IsEven()))
+    {
+        q1 += FullInt(1);
+        if ((digits > 0 || scale > 0) && q1.GetDecimalDigitCount() > w)
+        {
+            FullInt rem;
+            q1 = DivRemByPow10(q1, 1, rem);
+            scale--;
+        }
+    }
+    return FullDecimal(negative ? -q1 : q1, FullDecimal::CheckScale(scale));
+}
+
+void CheckRootArguments(int32_t digits, RoundingMode mode)
+{
+    CheckMode(mode);
+    if (digits < 1) throw std::out_of_range("FullDecimal: digits must be at least 1.");
+}
+
+// exact x^n, n >= 0 (up to 2^31)
+FullDecimal PowExact(const FullDecimal& x, int64_t n)
+{
+    if (n == 0) return FullDecimal(1);
+    if (n == 1) return x;
+    int32_t scale = FullDecimal::CheckScale(n * x.Scale());
+    if (x.IsZero()) return FullDecimal(FullInt(), scale);
+    bool negative = x.IsNegative() && (n & 1) != 0;
+    if (x.Precision() == 1 && Abs(x.Mantissa()).IsOne()) return FullDecimal(FullInt(negative ? -1 : 1), scale);
+    FullDecimal::CheckDigits(x.Precision() * n);
+    FullInt p = Pow(Abs(x.Mantissa()), (int)n);   // |m| >= 2: n < 2^31 here
+    return FullDecimal(negative ? -p : p, scale);
+}
+
+}  // namespace
+
+FullDecimal Sqrt(const FullDecimal& value) { return RootCore(value, 2, 0, RoundingMode::HalfEven); }
+FullDecimal Sqrt(const FullDecimal& value, int32_t digits, RoundingMode mode)
+{
+    CheckRootArguments(digits, mode);
+    return RootCore(value, 2, digits, mode);
+}
+FullDecimal Cbrt(const FullDecimal& value) { return RootCore(value, 3, 0, RoundingMode::HalfEven); }
+FullDecimal Cbrt(const FullDecimal& value, int32_t digits, RoundingMode mode)
+{
+    CheckRootArguments(digits, mode);
+    return RootCore(value, 3, digits, mode);
+}
+FullDecimal RootN(const FullDecimal& value, int32_t degree) { return RootCore(value, degree, 0, RoundingMode::HalfEven); }
+FullDecimal RootN(const FullDecimal& value, int32_t degree, int32_t digits, RoundingMode mode)
+{
+    CheckRootArguments(digits, mode);
+    return RootCore(value, degree, digits, mode);
+}
+
+FullDecimal Pow(const FullDecimal& value, int32_t exponent)
+{
+    if (exponent >= 0) return PowExact(value, exponent);
+    if (value.IsZero()) throw std::domain_error("division by zero");
+    return DivideCore(FullDecimal(1), PowExact(value, -(int64_t)exponent), 0, RoundingMode::HalfEven);
+}
+
+FullDecimal Pow(const FullDecimal& value, int32_t exponent, int32_t digits, RoundingMode mode)
+{
+    CheckRootArguments(digits, mode);
+    if (exponent >= 0) return RoundToPrecision(PowExact(value, exponent), digits, mode);
+    if (value.IsZero()) throw std::domain_error("division by zero");
+    return DivideCore(FullDecimal(1), PowExact(value, -(int64_t)exponent), digits, mode);
+}
+
 }  // namespace fullnumerics

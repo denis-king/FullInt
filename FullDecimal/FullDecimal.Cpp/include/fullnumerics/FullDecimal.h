@@ -160,6 +160,25 @@ FullDecimal DivRem(const FullDecimal& a, const FullDecimal& b, FullDecimal& rema
 FullDecimal Remainder(const FullDecimal& a, const FullDecimal& b);
 inline FullDecimal operator%(const FullDecimal& a, const FullDecimal& b) { return Remainder(a, b); }
 
+// Roots and the integer power (C# FullDecimal.Roots.cs, stage 9a). The default path (no digits):
+// max(19, the integer digits of the root) significant digits, half to even, never rounded left of the
+// point; an exact root is exact whatever its length (Sqrt(x * x) == x, RootN(x, 1) == x), at the
+// scale closest to ceil(scale / degree) within max(19, its digits) digits. The explicit path: exactly
+// `digits` digits by the mode, an exact root with no more digits at the scale closest to
+// ceil(scale / degree). std::out_of_range for a degree < 1, an even root of a negative value or
+// digits < 1.
+FullDecimal Sqrt(const FullDecimal& value);
+FullDecimal Sqrt(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Cbrt(const FullDecimal& value);
+FullDecimal Cbrt(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal RootN(const FullDecimal& value, int32_t degree);
+FullDecimal RootN(const FullDecimal& value, int32_t degree, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+// value^exponent: exact for exponent >= 0 (scale exponent * scale, value^0 = 1), 1 / value^|exponent|
+// by the default division for exponent < 0. With digits: the exact power rounded as RoundToPrecision,
+// or Divide(1, value^|exponent|, digits, mode). std::domain_error for 0 to a negative power.
+FullDecimal Pow(const FullDecimal& value, int32_t exponent);
+FullDecimal Pow(const FullDecimal& value, int32_t exponent, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+
 inline FullDecimal Abs(const FullDecimal& value) { return value.IsNegative() ? -value : value; }
 inline FullDecimal Max(const FullDecimal& a, const FullDecimal& b) { return FullDecimal::Compare(a, b) >= 0 ? a : b; }
 inline FullDecimal Min(const FullDecimal& a, const FullDecimal& b) { return FullDecimal::Compare(a, b) <= 0 ? a : b; }

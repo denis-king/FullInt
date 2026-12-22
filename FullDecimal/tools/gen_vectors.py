@@ -348,6 +348,104 @@ def isqrt_ref(x, digits, mode):
     return (R, t)
 
 
+def ceil_div(a, b):
+    return -((-a) // b)
+
+
+def strip_zeros(m, s):
+    """m * 10^(-s) without the trailing zeros of m (m != 0)."""
+    while m % 10 == 0:
+        m //= 10
+        s -= 1
+    return m, s
+
+
+def iroot_ref(x, n, digits, mode):
+    """n-th root by exact integer arithmetic (gmpy2 iroot_rem), any mode; a negative x for an odd n.
+    digits > 0: exactly `digits` digits, an exact root at the scale closest to ceil(scale/n) that fits.
+    digits 0, the default path: an exact root of any length is exact (at the scale closest to
+    ceil(scale/n) within max(19, its digits) digits); otherwise max(19, integer digits of the root)
+    digits, HalfEven, a carry never rounds left of the point."""
+    m, s = x
+    neg = m < 0
+    if neg and n % 2 == 0:
+        raise ValueError("even root of a negative value")
+    am = abs(m)
+    ideal = ceil_div(s, n)
+    if am == 0:
+        return (0, ideal)
+
+    def root_at(t):
+        j = n * t - s                # N = |m| * 10^j
+        if j >= 0:
+            N = am * 10**j
+            R, rem = gmpy2.iroot_rem(gmpy2.mpz(N), n)
+            R = int(R)
+            return R, rem == 0, sgn(2**n * N - (2 * R + 1)**n)
+        p = 10**(-j)
+        Nf, frac = divmod(am, p)
+        R, rem = gmpy2.iroot_rem(gmpy2.mpz(Nf), n)
+        R = int(R)
+        return R, rem == 0 and frac == 0, sgn(2**n * am - (2 * R + 1)**n * p)
+
+    ar = (nd(am) - 1 - s) // n       # the root's adjusted exponent
+    if digits == 0:
+        w = max(DEFAULT_DIGITS, ar + 1)
+        m0, s0 = strip_zeros(am, s)
+        if s0 % n == 0:
+            r0, rem = gmpy2.iroot_rem(gmpy2.mpz(m0), n)
+            if rem == 0:
+                R, t = int(r0), s0 // n
+                W = max(w, nd(R))
+                while t < ideal and nd(R) < W:
+                    R *= 10
+                    t += 1
+                return (-R if neg else R, t)
+        t = w - 1 - ar
+        R, exact, half = root_at(t)
+        if nd(R) != w or exact:
+            raise Mismatch(f"root default {fmt(x)} {n}: {R} at {t}")
+        R = round_q(R, half, True, "HalfEven", neg)
+        if nd(R) > w and t > 0:
+            R //= 10
+            t -= 1
+        return (-R if neg else R, t)
+
+    t = digits - 1 - ar
+    R, exact, half = root_at(t)
+    if nd(R) != digits:
+        raise Mismatch(f"root {fmt(x)} {n} {digits}: {R} at {t}")
+    if exact:
+        while t > ideal and R % 10 == 0:
+            R //= 10
+            t -= 1
+    else:
+        R = round_q(R, half, True, mode, neg)
+        if nd(R) > digits:
+            R //= 10
+            t -= 1
+    return (-R if neg else R, t)
+
+
+def pow_exact(x, n):
+    m, s = x
+    if n == 0:
+        return (1, 0)
+    return (m**n, n * s)
+
+
+def pow_ref(x, n, digits, mode):
+    """Integer power: exact for n >= 0 (rounded as RoundToPrecision with digits), 1 / x^|n| by the
+    division rules for n < 0 (the default division with digits 0)."""
+    if n >= 0:
+        p = pow_exact(x, n)
+        return p if digits == 0 else ref_roundsig(p, digits, mode)
+    if x[0] == 0:
+        return DBZ
+    p = pow_exact(x, -n)
+    return ref_div((1, 0), p) if digits == 0 else ref_divd((1, 0), p, digits, mode)
+
+
 # --------------------------------------------------------------------------------------------
 # the Python decimal side
 # --------------------------------------------------------------------------------------------
@@ -542,6 +640,52 @@ def case_sqrt(x, digits, mode):
         mpfr_check("sqrt", x, digits, py)
     check_scale(ref)
     return f"sqrt {fmt(x)} {digits} {mode} {fmt(ref)}"
+
+
+def mpfr_root_check(x, n, got):
+    """The root lies within half an ulp of got (HalfEven), by MPFR with spare bits."""
+    if got[0] == 0:
+        return
+    bits = int((nd(got[0]) + nd(x[0]) + abs(x[1]) + 30) * 3.33) + 64
+    with gmpy2.context(precision=bits, emax=gmpy2.get_emax_max(), emin=gmpy2.get_emin_min()):
+        xv = gmpy2.mpfr(gmpy2.mpq(x[0], 10**x[1]) if x[1] >= 0 else x[0] * 10**(-x[1]))
+        vq = gmpy2.mpq(gmpy2.rootn(xv, n))
+    g = gmpy2.mpq(got[0], 10**got[1]) if got[1] >= 0 else gmpy2.mpq(got[0] * 10**(-got[1]))
+    ulp = gmpy2.mpq(1, 10**got[1]) if got[1] >= 0 else gmpy2.mpq(10**(-got[1]))
+    err = abs(vq) * gmpy2.mpq(1, 2**(bits - 12))
+    diff = abs(vq - g)
+    if diff > ulp / 2 + err:
+        raise Mismatch(f"mpfr root({fmt(x)}, {n}): {fmt(got)} off by {float(diff / ulp):.3f} ulp")
+
+
+def case_root(x, n, digits, mode):
+    check_scale(x)
+    ref = iroot_ref(x, n, digits, mode)
+    if n == 2 and digits > 0:
+        agree(f"root/sqrt {fmt(x)} {digits} {mode}", ref, isqrt_ref(x, digits, mode))
+    if n == 2 and digits > 0 and mode == "HalfEven":
+        agree(f"root/decimal {fmt(x)} {digits}", py_func("sqrt", x, digits), ref)
+    if mode == "HalfEven":
+        mpfr_root_check(x, n, ref)
+    check_scale(ref)
+    return f"root {fmt(x)} {n} {digits} {mode} {fmt(ref)}"
+
+
+def case_pow(x, n, digits, mode):
+    check_scale(x)
+    ref = pow_ref(x, n, digits, mode)
+    if ref != DBZ:
+        check_scale(ref)
+        # decimal: an integral power is exact or rounded once by the mode; with digits 0 only
+        # n >= 0 (exact) compares, the negative default path follows the division rule
+        if digits > 0 and (n >= 0 or mode == "HalfEven"):
+            c = ctx(digits, PY_MODE[mode])
+            py = from_dec(c.power(to_dec(x), n))
+            if n >= 0:
+                agree(f"pow {fmt(x)} {n} {digits} {mode}", py, ref)
+            elif to_dec(py) != to_dec(ref):
+                agree(f"pow {fmt(x)} {n} {digits} {mode} (value)", py, ref)
+    return f"pow {fmt(x)} {n} {digits} {mode} {fmt(ref)}"
 
 
 def case_func(name, x, digits):
@@ -1142,6 +1286,103 @@ def gen_sqrt():
     return out
 
 
+def gen_root():
+    rnd = random.Random(f"{SEED}:root")
+    rule = ["RootN(x, n, digits, mode): exactly `digits` significant digits; an exact root takes the scale closest",
+            "to ceil(scale(x) / n) that fits `digits`; a negative x only for an odd n (the root negative);",
+            "digits 0: the default path (mode HalfEven): an exact root of any length is exact, at the scale closest to",
+            "ceil(scale(x) / n) within max(19, its digits) digits; otherwise max(19, integer digits of the root) digits,",
+            "half to even, a carry kept rather than rounding left of the point (A1)"]
+    out = Out("root", rule, "root x n digits mode result",
+              "exact integer roots (gmpy2 iroot_rem) with the mode; n = 2 with digits also equals the sqrt reference "
+              "and, HalfEven, decimal Context(prec=digits).sqrt; HalfEven results lie within half an ulp of MPFR rootn",
+              "stage 9a")
+
+    def cases(x, n, d):
+        if d == 0:
+            out.add(case_root(x, n, 0, "HalfEven"))
+        else:
+            for m in MODE_NAMES:
+                out.add(case_root(x, n, d, m))
+
+    def any_sign(rnd, x, n):
+        return (-x[0], x[1]) if n % 2 == 1 and rnd.random() < 0.4 else x
+
+    out.section("hand-picked: degrees 1..7, exact and inexact, odd and even scales, negative odd roots, zero")
+    for x, n, d in [((8, 0), 3, 0), ((-8, 0), 3, 0), ((27, 3), 3, 0), ((27, 2), 3, 0), ((2, 0), 3, 0), ((-2, 0), 3, 5),
+                    ((16, 0), 4, 0), ((81, 4), 4, 3), ((1, 0), 7, 0), ((0, 7), 3, 0), ((0, -7), 3, 0), ((0, 5), 2, 0),
+                    ((4, 0), 2, 0), ((4, 40), 2, 0), ((40, 1), 2, 0), ((2, 0), 2, 0), ((10**38, 0), 2, 0),
+                    ((10**40 - 1, 0), 2, 0), ((99, 0), 2, 1), ((10**19 - 1, 0), 1, 0), ((12345, 3), 1, 0), ((12345, 3), 1, 2),
+                    ((1000000000000000000000000000000001, 33), 1, 0), ((2, 0), 5, 30), ((-32, 5), 5, 0), ((3, 0), 7, 0)]:
+        cases(x, n, d)
+    out.section("default path: values with 1..80 digits, degrees 2..7; squares of long values (Sqrt(x * x) == x)")
+    for _ in range(300):
+        n = rnd.choice([2, 2, 2, 3, 3, 4, 5, 7])
+        x = money(rnd) if rnd.random() < 0.4 else general(rnd, max_digits=80, min_scale=-30, max_scale=60)
+        cases(any_sign(rnd, (abs(x[0]), x[1]), n), n, 0)
+    for _ in range(60):
+        n = rnd.choice([2, 2, 3, 4])
+        r = rand_mantissa(rnd, rnd.randint(15, 60))
+        sc = rnd.randint(-10, 40)
+        cases(any_sign(rnd, (r**n, n * sc), n), n, 0)
+        cases(any_sign(rnd, (r**n * 10, n * sc + 1), n), n, 0)     # trailing zero, odd scale
+    out.section("explicit path: degrees 2..23, digits 1..60, all modes")
+    for _ in range(160):
+        n = rnd.choice([2, 3, 3, 4, 5, 6, 7, 10, 23])
+        x = money(rnd) if rnd.random() < 0.4 else general(rnd)
+        cases(any_sign(rnd, (abs(x[0]), x[1]), n), n, rnd.choice([1, 2, 5, 19, 20, rnd.randint(1, 60)]))
+    out.section("exact powers at various scales, explicit and default")
+    for _ in range(70):
+        n = rnd.choice([2, 3, 4, 5])
+        r = rand_mantissa(rnd, rnd.randint(1, 25)) * 10**rnd.randint(0, 3)
+        x = any_sign(rnd, (r**n, rnd.randint(-10, 50)), n)
+        cases(x, n, rnd.choice([0, rnd.randint(1, 70)]))
+    out.section("large: 40..600-digit operands, digits up to 200")
+    for _ in range(25):
+        n = rnd.choice([2, 3, 5])
+        x = large(rnd, 40, 600)
+        cases(any_sign(rnd, (abs(x[0]), x[1]), n), n, rnd.choice([0, rnd.randint(1, 200)]))
+    return out
+
+
+def gen_pow():
+    rnd = random.Random(f"{SEED}:pow")
+    rule = ["Pow(x, n) (digits 0): exact for n >= 0 (scale n * scale(x); x^0 = 1), 1 / x^|n| by the default division",
+            "for n < 0; Pow(x, n, digits, mode): the exact power as RoundToPrecision for n >= 0, Divide(1, x^|n|, digits, mode)",
+            "for n < 0; 0 to a negative power: !DivideByZero"]
+    out = Out("pow", rule, "pow x n digits mode result",
+              "Python integers with the division and rounding references; decimal Context(prec=digits).power agrees "
+              "(n >= 0 all modes exactly, n < 0 HalfEven by value)",
+              "stage 9a")
+
+    def cases(x, n, d):
+        if d == 0:
+            out.add(case_pow(x, n, 0, "HalfEven"))
+        else:
+            for m in MODE_NAMES:
+                out.add(case_pow(x, n, d, m))
+
+    out.section("hand-picked")
+    for x, n, d in [((2, 0), 10, 0), ((15, 1), 2, 0), ((15, 1), 0, 0), ((0, 3), 0, 0), ((0, 3), 2, 0), ((0, 3), -1, 0),
+                    ((2, 0), -2, 0), ((5, 1), -2, 0), ((3, 0), -1, 0), ((3, 0), -1, 5), ((-2, 0), 3, 0), ((-2, 0), -3, 0),
+                    ((1, 5), 7, 0), ((-1, 0), 2**31 - 1, 0), ((1, 0), -2**31, 0), ((11, 1), 20, 10), ((7, 0), 30, 1),
+                    ((9999999999, 5), 3, 0), ((2, 0), 96, 0), ((2, 0), -96, 0)]:
+        cases(x, n, d)
+    out.section("money-like and general bases, exponents -12..30, default and explicit")
+    for _ in range(300):
+        x = money(rnd) if rnd.random() < 0.5 else general(rnd, max_digits=20, min_scale=-5, max_scale=12)
+        if x[0] == 0:
+            continue
+        n = rnd.randint(-12, 30)
+        cases(x, n, rnd.choice([0, 0, rnd.choice([1, 2, 5, 19, 20, rnd.randint(1, 60)])]))
+    out.section("large exponents of short bases")
+    for _ in range(30):
+        x = (signed(rnd, rand_mantissa(rnd, rnd.randint(1, 3))), rnd.randint(-2, 4))
+        n = rnd.choice([1, -1]) * rnd.randint(50, 400)
+        cases(x, n, rnd.choice([0, rnd.randint(1, 80)]))
+    return out
+
+
 def gen_func(name):
     rnd = random.Random(f"{SEED}:{name}")
     if name == "exp":
@@ -1199,6 +1440,8 @@ GENERATORS = [
     ("rem", lambda: gen_rem("rem")),
     ("divrem", lambda: gen_rem("divrem")),
     ("sqrt", gen_sqrt),
+    ("root", gen_root),
+    ("pow", gen_pow),
     ("exp", lambda: gen_func("exp")),
     ("ln", lambda: gen_func("ln")),
 ]

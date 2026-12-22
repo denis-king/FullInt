@@ -66,6 +66,17 @@ What stays the same: `FullDecimal` is an immutable struct with value semantics; 
 
 A zero divisor throws `DivideByZeroException`. **The scale of a quotient:** the ideal scale is scale(a) − scale(b). A quotient that fits the working precision is exact, at the scale closest to the ideal one that the precision allows: `10 / 4` is `2.5` (ideal 0, raised to 1), `1.00 / 1` is `1.00`, `1 / 8` is `0.125`, `6.0 / 2` is `3.0`. An inexact quotient has the working precision's digits: `2 / 3` is `0.6666666666666666667`. An exact quotient on the explicit path keeps the scale closest to the ideal one that fits `digits` (`Divide(1000, 5, 2)` is `2.0E+2`).
 
+## Roots and the integer power
+
+| Method | Semantics |
+|---|---|
+| `FullDecimal.Sqrt(x)`, `Cbrt(x)`, `RootN(x, degree)` | The default precision: max(19, the integer digits of the root) significant digits, half to even, never rounded left of the point. **An exact root is always exact**, whatever its length: `Sqrt(x * x) == x`, `Cbrt(x * x * x) == x`, `RootN(x, 1) == x` for every x |
+| `Sqrt(x, digits)`, `Sqrt(x, digits, mode)`, the same for `Cbrt` and `RootN(x, degree, digits, mode)` | Exactly `digits` significant digits by the mode (`RoundingMode` or `MidpointRounding`), also left of the point: `Sqrt(99, 1)` is `1E+1` |
+| `FullDecimal.Pow(x, n)` (int n) | Exact for n ≥ 0 with scale n · scale(x) (`Pow(1.50, 2)` is `2.2500`, `x^0` is 1, also `0^0`); for n < 0 it is 1 / x^\|n\| by the default division (`Pow(2, -2)` is `0.25`, `Pow(3, -1)` is `0.3333333333333333333`) |
+| `Pow(x, n, digits)`, `Pow(x, n, digits, mode)` | The exact power rounded as `RoundToPrecision` for n ≥ 0; `Divide(1, x^\|n\|, digits, mode)` for n < 0 |
+
+**The scale of a root:** the ideal scale is ceil(scale / degree), the General Decimal Arithmetic rule for the square root: `Sqrt(2.25)` is `1.5`, `Sqrt(2.2500)` is `1.50`, `Sqrt(0.09)` is `0.3`, `Sqrt(100E+998)` is `1.0E+500`. An exact root takes the scale closest to the ideal one that the precision allows; an inexact root has the precision's digits (`Sqrt(2)` is `1.414213562373095049`). An odd root of a negative value is negative (`Cbrt(-8)` is `-2`); an even root of a negative value throws. The square root of zero is zero at the ideal scale (`Sqrt(0.00000)` is `0.000`).
+
 ## Rounding
 
 | Method | Semantics |
@@ -147,9 +158,9 @@ The rule guards the alignment of `+ −`, `×`, `Round` to more decimals, the in
 
 | Exception | When |
 |---|---|
-| `DivideByZeroException` | `/`, `Divide`, `%`, `Remainder`, `DivRem` by zero |
+| `DivideByZeroException` | `/`, `Divide`, `%`, `Remainder`, `DivRem` by zero; `Pow(0, n)` for n < 0 |
 | `OverflowException` | A scale outside ±`MaxScale` (a product's scale, `new FullDecimal(m, scale)`, `Round` with such `decimals`, `Parse`); the resource rule; a conversion out of range (the integer types, `decimal`); NaN or an infinity converted from `double` / `float` |
-| `ArgumentOutOfRangeException` | `digits` < 1; an undefined `RoundingMode` or `MidpointRounding` |
+| `ArgumentOutOfRangeException` | `digits` < 1; an undefined `RoundingMode` or `MidpointRounding`; an even root of a negative value; a root degree < 1 |
 | `ArgumentNullException` | A `null` `FullInt` or string |
 | `ArgumentException` | `CompareTo(object)` with another type; `AllowHexSpecifier` / `AllowBinarySpecifier` or an undefined `NumberStyles` |
 | `FormatException` | Invalid text; the formats `"D"`, `"X"`, `"B"` or an invalid format string |
@@ -160,11 +171,11 @@ The rule guards the alignment of `+ −`, `×`, `Round` to more decimals, the in
 
 - **Members:** `FullDecimal()` (0), from every integer type and `FullInt` (implicit, scale 0), `FullDecimal(FullInt mantissa, int32_t scale)`; `Mantissa()` (a `const FullInt&`), `Scale()`, `Sign()`, `IsZero()`, `IsNegative()`, `Precision()`, `StripTrailingZeros()`; `FullDecimal::Compare(a, b)`; `MaxScale`, `DefaultDigits` (19), `ResourceDigits` (the resource limit, public here).
 - **Conversions:** `explicit operator double` / `float` (correctly rounded); `FromDouble`, `FromFloat` (the shortest form), `FromDoubleExact`; `explicit operator FullInt` and the integer types (truncated toward zero), `TruncatedInteger()`. No `decimal`.
-- **Free functions:** `+ - *` (exact), `/` and `Divide(a, b)`, `Divide(a, b, digits, mode)`, the rounded `Add` / `Subtract` / `Multiply(a, b, digits, mode)`, `Round(value, decimals = 0, mode)`, `Round(value, mode)`, `Truncate`, `Floor`, `Ceiling`, `RoundToPrecision`, `DivRem(a, b, remainder)` (returns the quotient, writes the remainder, as FullInt), `Remainder`, `%`, `Abs`, `Max`, `Min`, `==` and `<=>` by value, `std::hash`. `mode` is `RoundingMode` from `<fullnumerics/RoundingMode.h>` (no `MidpointRounding`).
+- **Free functions:** `+ - *` (exact), `/` and `Divide(a, b)`, `Divide(a, b, digits, mode)`, the rounded `Add` / `Subtract` / `Multiply(a, b, digits, mode)`, `Round(value, decimals = 0, mode)`, `Round(value, mode)`, `Truncate`, `Floor`, `Ceiling`, `RoundToPrecision`, `DivRem(a, b, remainder)` (returns the quotient, writes the remainder, as FullInt), `Remainder`, `%`, `Sqrt`, `Cbrt`, `RootN`, `Pow(value, exponent)` and their `(…, digits, mode)` forms, `Abs`, `Max`, `Min`, `==` and `<=>` by value, `std::hash`. `mode` is `RoundingMode` from `<fullnumerics/RoundingMode.h>` (no `MidpointRounding`).
 - **In place for hot loops:** `Add(result, a, b)`, `Subtract`, `Multiply`; `+=`, `-=`, `*=`, `/=`. `result` may be an operand.
 - **Text:** the invariant form only: `ToString()`, `operator<<`, `Parse(std::string_view)`, `TryParse(text, result)` (white space, a sign, digits with a point, an exponent). No cultures, format strings or `NumberStyles`.
-- **Exceptions:** `std::domain_error` for a zero divisor, `std::overflow_error` for the scale, the resource rule, NaN / infinity and integer conversions out of range, `std::out_of_range` for `digits` < 1 and an undefined mode, `std::invalid_argument` for invalid text.
+- **Exceptions:** `std::domain_error` for a zero divisor and 0 to a negative power, `std::overflow_error` for the scale, the resource rule, NaN / infinity and integer conversions out of range, `std::out_of_range` for `digits` < 1, an undefined mode, a root degree < 1 and an even root of a negative value, `std::invalid_argument` for invalid text.
 
 ## Planned
 
-Elementary functions as static members (`Sqrt`, `Exp`, `Log`, `Pow`, trigonometry, `Pi`, `E`), integer `Pow`, generic math (`INumber<FullDecimal>`), JSON. See the plan in [FULLDECIMAL_DESIGN.md](FULLDECIMAL_DESIGN.md#11-plan).
+Elementary functions as static members (`Exp`, `Log`, fractional `Pow`, trigonometry, `Pi`, `E`), generic math (`INumber<FullDecimal>`), JSON. See the plan in [FULLDECIMAL_DESIGN.md](FULLDECIMAL_DESIGN.md#11-plan).

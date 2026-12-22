@@ -189,4 +189,57 @@ public class VectorTests
         int mp = Midpoint(mode);
         if (mp >= 0 && p[5] != "!DivideByZero") r.Expect("Divide/MidpointRounding", Show(FullDecimal.Divide(a, b, digits, (MidpointRounding)mp)), p[5], line);
     });
+
+    [TestMethod]
+    public void Sqrt() => RunFile("sqrt", (p, line, r) =>
+    {
+        var x = Num(p[1]);
+        int digits = int.Parse(p[2], CultureInfo.InvariantCulture);
+        var mode = Mode(p[3]);
+        r.Expect("Sqrt(digits)", Show(FullDecimal.Sqrt(x, digits, mode)), p[4], line);
+        r.Expect("RootN(2, digits)", Show(FullDecimal.RootN(x, 2, digits, mode)), p[4], line);
+        int mp = Midpoint(mode);
+        if (mp >= 0) r.Expect("Sqrt/MidpointRounding", Show(FullDecimal.Sqrt(x, digits, (MidpointRounding)mp)), p[4], line);
+        if (mode == RoundingMode.HalfEven) r.Expect("Sqrt/default mode", Show(FullDecimal.Sqrt(x, digits)), p[4], line);
+    }, numbers: 1);
+
+    [TestMethod]
+    public void Root() => RunFile("root", (p, line, r) =>
+    {
+        var x = Num(p[1]);
+        int n = int.Parse(p[2], CultureInfo.InvariantCulture);
+        int digits = int.Parse(p[3], CultureInfo.InvariantCulture);
+        var mode = Mode(p[4]);
+        if (digits == 0)
+        {
+            r.Expect("RootN", Show(FullDecimal.RootN(x, n)), p[5], line);
+            if (n == 2) r.Expect("Sqrt", Show(FullDecimal.Sqrt(x)), p[5], line);
+            if (n == 3) r.Expect("Cbrt", Show(FullDecimal.Cbrt(x)), p[5], line);
+            return;
+        }
+        r.Expect("RootN(digits)", Show(FullDecimal.RootN(x, n, digits, mode)), p[5], line);
+        if (n == 2) r.Expect("Sqrt(digits)", Show(FullDecimal.Sqrt(x, digits, mode)), p[5], line);
+        if (n == 3) r.Expect("Cbrt(digits)", Show(FullDecimal.Cbrt(x, digits, mode)), p[5], line);
+        int mp = Midpoint(mode);
+        if (mp >= 0) r.Expect("RootN/MidpointRounding", Show(FullDecimal.RootN(x, n, digits, (MidpointRounding)mp)), p[5], line);
+        if (mode == RoundingMode.HalfEven) r.Expect("RootN/default mode", Show(FullDecimal.RootN(x, n, digits)), p[5], line);
+    }, numbers: 1);
+
+    [TestMethod]
+    public void Pow() => RunFile("pow", (p, line, r) =>
+    {
+        var x = Num(p[1]);
+        int n = int.Parse(p[2], CultureInfo.InvariantCulture);
+        int digits = int.Parse(p[3], CultureInfo.InvariantCulture);
+        var mode = Mode(p[4]);
+        if (digits == 0)
+        {
+            r.Expect("Pow", Show(FullDecimal.Pow(x, n)), p[5], line);
+            return;
+        }
+        r.Expect("Pow(digits)", Show(FullDecimal.Pow(x, n, digits, mode)), p[5], line);
+        int mp = Midpoint(mode);
+        if (mp >= 0) r.Expect("Pow/MidpointRounding", Show(FullDecimal.Pow(x, n, digits, (MidpointRounding)mp)), p[5], line);
+        if (mode == RoundingMode.HalfEven) r.Expect("Pow/default mode", Show(FullDecimal.Pow(x, n, digits)), p[5], line);
+    }, numbers: 1);
 }

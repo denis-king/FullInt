@@ -1,9 +1,10 @@
 # FullDecimal: design
 
-Status: **stages 1a, 1b, 2, 4, 5, 6, 7 and 8 done (§18-§24), stage 3 on FullInt's master (release
-pending); next: 7.1 (0.1-preview), which waits for FullInt 1.0.0-preview.3 on nuget.org.** The
-arithmetic, the text (formats, NumberStyles, cultures), the reference
-([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)) and the release tooling exist.
+Status: **stages 1a, 1b, 2, 4, 5, 6, 7, 8 and 9a done (§18-§25), stage 3 on FullInt's master
+(release pending); next: 9b (Exp, Log, fractional Pow) while 7.1 (0.1-preview) waits for FullInt
+1.0.0-preview.3 on nuget.org.** The arithmetic, the text (formats, NumberStyles, cultures), roots
+and the integer power, the reference ([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)) and
+the release tooling exist.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
 work.
 
@@ -28,6 +29,8 @@ History:
   ([§23](#23-stage-5-results-2026-12-22)).
 - 2026-12-22: stage 8, `decimal`'s formats, number styles and cultures; the operations reference
   with "Coming from decimal" ([§24](#24-stage-8-results-2026-12-22)).
+- 2026-12-22: stage 9a, roots and the integer power; Q5 and Q8 (roots, negative-n `Pow`) closed
+  ([§25](#25-stage-9a-results-2026-12-22)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
@@ -164,9 +167,9 @@ Ideal exponents from the specification, then rounding if the precision requires 
 | `/` | `scale(a) − scale(b)`, raised as far as needed, within the working precision (§3.2) |
 | `%` | the larger of the two |
 | quotient of DivRem | 0 |
-| `Sqrt` | half the scale (the specification's ideal exponent floor(exponent/2); for an odd scale to verify against the references), raised as needed |
+| `Sqrt`, `Cbrt`, `RootN(x, n)` | ceil(scale / n) (the specification's ideal exponent floor(exponent / 2) for Sqrt; Q5, §25), raised as needed |
 | `Pow(x, n)`, integer n ≥ 0 | `n · scale` |
-| `Pow(x, n)`, integer n < 0 | by the division rule (decided before stage 9a) |
+| `Pow(x, n)`, integer n < 0 | 1 / x^|n| by the division rule: ideal scale −n·scale, max(19, integer digits) (§25) |
 | `Round(x, decimals)` | `decimals` |
 | explicit `digits` overloads | the ideal scale, reduced by rounding to `digits` |
 | from integers and FullInt | 0 |
@@ -268,9 +271,9 @@ The rule (agreed 2026-12-19): **the type of the result decides the place.**
   **as static members of the type**: Sqrt, Cbrt, RootN, Pow (fractional exponent), Exp, Log,
   Log(base), Log2, Log10, Sin / Cos / Tan and the inverse and hyperbolic ones, constants Pi / E / Ln2
   (cached). C++: free functions in `fullnumerics` (ADL).
-- **Precision of roots and functions** (proposed, decided before stage 9a): roots on the default
-  path with max(precision, integer digits of the root) (the A1 analogue, value-only, so
-  `Sqrt(x²) == x`); Exp / Log / trig exactly to `digits`.
+- **Precision of roots and functions** (decided at stage 9a, Q8, §25): roots on the default path
+  with max(19, integer digits of the root) (the A1 analogue) and an exact root always exact, so
+  `Sqrt(x²) == x` for every x; Exp / Log / trig exactly to `digits` (the default 19, strict).
 - **FullInt only**: number theory (Gcd, ModPow, primes, Factorial, Binomial). Convert explicitly.
 - **The same math, two flavours:** FullInt gives exact integer results (`IntegerSqrt(10) = 3`);
   FullDecimal gives FullDecimal, exact when the result fits, otherwise rounded. Shared code, not
@@ -522,14 +525,16 @@ Round; `gmpy2`; `allcr`).
 
 | # | Question | Close by |
 |---|---|---|
-| Q5 | The Sqrt scale for odd scales (the margin closed at stage 4) | 9a |
 | Q6 | JSON (number or string) (the binary part closed at stage 5, §23) | 10 |
 | Q7 | The resource limit's value (provisional 10^9 digits, §22) | 9 |
-| Q8 | Roots on the default path with max(precision, integer digits of the root); Exp / Log / trig exactly to `digits`; `Pow` with negative n by the division rule; Pow's exact cases | 9a |
+| Q8b | Pow's exact cases with a fractional exponent (`Pow(4, 0.5) = 2`); the scale of exact Exp / Ln results; the exceptions of Ln for x ≤ 0 | 9b |
 | Q10 | A global precision setting (not in 0.1-preview): needed at all? | after 0.1-preview |
 | Q12 | A convenience precision form in words | later |
 | Q13 | `IFloatingPoint` with constants; the function interfaces | 10 / later |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
+
+Closed by 9a (§25): **Q5** (the root's ideal scale ceil(scale / n), as the vectors), **Q8** roots
+and negative-n `Pow` (the rest moved to Q8b).
 
 Closed by 4 (§20): **Q4** (accessors), **Q5** margin part (±(2^30 − 64) stays), **Q15** (the
 one-return form stays).
@@ -1144,3 +1149,56 @@ field); a per-culture cache of the format data would close most of the gap.
 - The zero-product note of §18 was wrong (corrected there).
 - Old tests assumed an invariant `ToString()`; they now pass the invariant culture explicitly.
 
+## 25. Stage 9a results (2026-12-22)
+
+**What exists (C# and C++):** `Sqrt`, `Cbrt`, `RootN(x, degree)`, each with the default path and
+`(digits)`, `(digits, RoundingMode)`, in C# also `(digits, MidpointRounding)`; `Pow(x, int)` and
+`Pow(x, int, digits, mode)`. The roots run on FullInt's `IntegerSqrtRem` / `IntegerRootRem`.
+
+**Decided (Q5, Q8; the vectors `sqrt`, `root`, `pow` freeze them):**
+- **The ideal scale of an n-th root is ceil(scale / n)** (the specification's floor(exponent / 2)
+  for the square root, also for odd scales): `Sqrt(2.25) = 1.5`, `Sqrt(2.2500) = 1.50`,
+  `Sqrt(100E+998) = 1.0E+500`, as Python's `decimal`.
+- **The explicit path:** exactly `digits` significant digits by the mode, also left of the point;
+  an exact root with no more digits takes the scale closest to the ideal one.
+- **The default path:** max(19, the integer digits of the root) digits, half to even, never
+  rounded left of the point (A1); **an exact root is always exact, whatever its length**, so
+  `Sqrt(x * x) == x`, `Cbrt(x³) == x` and `RootN(x, 1) == x` for every x (by value). The cost is
+  bounded: an exact root has about digits(x) / n digits. When the default precision grows only
+  because of a huge integer part, the exact root is tried first (`Sqrt(9E+1073741758)` is
+  `3E+536870879` at once; an inexact `Sqrt(2E+1073741758)` would need 536 million digits and the
+  resource rule throws, as the default division does for such quotients).
+- **Negative values:** `ArgumentOutOfRangeException` (C++ `std::out_of_range`) for an even root, as
+  FullInt's `IntegerSqrt`; an odd root of a negative value is negative (the modes see the sign:
+  `Floor` of a negative root moves away from zero).
+- **`Pow(x, n)`:** exact for n ≥ 0 (scale n · scale, `x^0 = 1` also for 0); n < 0 is 1 / x^|n| by
+  the default division (exact when it fits: `Pow(2, -2) = 0.25`); `0^n` for n < 0 throws
+  `DivideByZeroException`. With digits: the exact power rounded as `RoundToPrecision`, or
+  `Divide(1, x^|n|, digits, mode)` - the same semantics as the other explicit operations (exact
+  results that fit are not padded, inexact ones have exactly `digits` digits). ±1 to any power
+  costs nothing; the resource rule guards the rest. A zero base keeps the scale n · scale
+  (`Pow(0.000, 2)` is `0.000000`, as `0.000 * 0.000` and Java's `BigDecimal.pow`); Python's
+  `decimal` / libmpdec give a plain `0` (exponent 0, even for `0.000 ** 1`) - a deliberate
+  difference, the libmpdec harness skips a zero base.
+
+**How:** q = floor(root · 10^t) with one guard digit beyond the precision, from the integer root of
+|x| · 10^(n·t) (cut to an integer when |x| has more digits: the floor of the root of floor(y) is the
+floor of y's root, and the cut tail only marks the root inexact). The guard digit and the
+remainder decide every mode with no tie ambiguity: the true root lies in [q, q + 1) guard units,
+strictly above q when inexact, so a guard 5 with a nonzero remainder is above half and a guard 5
+with none is an exact tie (`Sqrt(2.25)` to one digit).
+
+**Checked (0 differences):** the `sqrt` vectors (2,443 cases, all modes), the new `root` vectors
+(1,973 cases: degrees 1-23, the default and the explicit path, negative odd roots, exact powers up
+to 60-digit roots, operands up to 600 digits) and `pow` vectors (1,047 cases: exponents -400..400,
+both paths, `!DivideByZero`), generated by exact integer references (gmpy2 `iroot_rem`, Python
+integers with the division references), with Python's `decimal` agreeing on `sqrt` and on `power`
+(n ≥ 0 every mode exactly, n < 0 HalfEven by value) and every HalfEven root within half an ulp of
+MPFR's `rootn`; 3,000 random values up to 120 digits for `Sqrt(x * x) == |x|`, `Cbrt(x³) == x`,
+`RootN(x⁴, 4) == |x|`, `RootN(x, 1) == x`; `Pow` against repeated multiplication and its negative
+against `Divide(1, ·)`; the errors and the extremes (±`MaxScale`). C#: 49 tests on net8.0, 48 on
+net48; C++: 629,642 checks under MSVC and GCC 13.
+
+**Later:** `Pow(x, n, digits)` builds the exact power first; for a huge n with few digits a rounded
+power (binary powering with guard digits and a Ziv check) is cheaper - with stage 9b, which needs
+that machinery anyway.

@@ -187,6 +187,27 @@ void Case(const std::string& line, const std::vector<std::string>& f)
         else mpd_qln(r.p, a.p, &c, &st);
         Expect(op, line, r, f[4]);
     }
+    else if (op == "root")   // libmpdec has the square root only (half-even, the explicit path)
+    {
+        if (f[2] != "2" || f[3] == "0" || f[4] != "HalfEven") { Skip(op + " other than an explicit HalfEven square root"); return; }
+        Parse(a, f[1]);
+        mpd_context_t c = Ctx(std::stoll(f[3]), MPD_ROUND_HALF_EVEN);
+        mpd_qsqrt(r.p, a.p, &c, &st);
+        Expect(op, line, r, f[5]);
+    }
+    else if (op == "pow")   // integral exponent >= 0: exact (digits 0) or rounded once by the mode
+    {
+        long long n = std::stoll(f[2]);
+        if (n < 0) { Skip(op + " with a negative exponent"); return; }
+        Parse(a, f[1]); Parse(b, f[2]);
+        // a zero base: libmpdec gives 0 with exponent 0 (0.000 ** 1 too); FullDecimal keeps
+        // n * scale, as repeated multiplication and Java's BigDecimal.pow (design §25)
+        if (mpd_iszero(a.p)) { Skip(op + " of zero"); return; }
+        mpd_context_t c = f[3] == "0" ? exact : Ctx(std::stoll(f[3]), Mode(f[4]));
+        if (n == 0) { ExpectText(op, line, "1e0", f[5]); return; }
+        mpd_qpow(r.p, a.p, b.p, &c, &st);
+        Expect(op, line, r, f[5]);
+    }
     else Skip(op);
 }
 

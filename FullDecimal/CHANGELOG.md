@@ -16,6 +16,9 @@ The first preview: the arithmetic of the type, C# and C++.
 - `RoundingMode` (from FullInt): `HalfEven`, `HalfUp`, `HalfDown`, `Down`, `Up`, `Floor`, `Ceiling`;
   C# also `MidpointRounding`.
 - `Round`, `Truncate`, `Floor`, `Ceiling`, `RoundToPrecision`; `%`, `Remainder`, `DivRem`.
+- Roots: `Sqrt`, `Cbrt`, `RootN` (19 digits by default, more for more integer digits; an exact root
+  always exact, so `Sqrt(x * x) == x`; exactly `digits` digits by the mode on request); the
+  integer power `Pow(x, n)` (exact for n >= 0, by the division rules for n < 0).
 - Conversions: implicit from the integer types, FullInt and `decimal`; explicit to them; to
   `double` / `float` correctly rounded; from them the shortest round-trip decimal, and
   `FromDoubleExact`.
