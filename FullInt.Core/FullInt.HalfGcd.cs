@@ -21,7 +21,7 @@ namespace FullNumerics
     internal static partial class Gcd
     {
         internal static int HalfFrom = 384;         // words: the gcd goes through the half gcd from here (tests move it)
-        internal static int ExtendedHalfFrom = 3;   // the extended gcd: its own Lehmer passes (on FullInt) are dearer than the leaf from 8 words
+        internal static int ExtendedHalfFrom = 64;  // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
         internal static int LeafBits = 64 * 64;  // the recursion's base: Lehmer's passes with the matrix
 
         private const int Margin = 64;          // bits kept above half by every reduction
@@ -102,12 +102,14 @@ namespace FullNumerics
             return m;
         }
 
-        // Lehmer's passes until b has at most stop bits, the matrix kept; a >= b. The matrix is a
+        // Lehmer's passes until b has at most stop bits (stop 0: to the gcd, Euclid on words at the
+        // end; the extended gcd's tail), the matrix kept - its columns by the mask columns (1: the
+        // first, 2: the second; the others left 0) - a >= b. The matrix is a
         // product of Euclidean steps, so its entries alternate in sign by a fixed pattern - after k
         // steps the rows are ((-1)^k·m00, -(-1)^k·m01) and (-(-1)^k·m10, (-1)^k·m11) - and a step adds
         // magnitudes (|c - q·a| = |c| + q·|a|): the entries are kept as magnitudes in words, updated
         // in place, with the parity of k
-        private static Matrix Leaf(ref FullInt a, ref FullInt b, long stop)
+        internal static Matrix Leaf(ref FullInt a, ref FullInt b, long stop, int columns = 3)
         {
             int n = a.ToWords(WordOrder.LeastSignificantFirst).Length + 1;
             var u = new ulong[n];
@@ -125,6 +127,54 @@ namespace FullNumerics
             bool odd = false;
             while (BitLength(v, nv) > stop)
             {
+                if (nu == 1)
+                {
+                    // one word each: Euclid on words, exact, its steps gathered in word cofactors
+                    // (magnitudes, below 2^62) and applied to the entries at once
+                    ulong uu = u[0], vv = v[0], ca = 1, cb = 0, cc = 0, cd = 1;
+                    int steps = 0;
+                    while (vv != 0 && BitLength64(vv) > stop)
+                    {
+                        ulong wq = uu / vv;
+                        if (cc != 0 && (wq >= (ulong)Limit / cc || wq >= (ulong)Limit / Math.Max(cd, 1))) break;
+                        ulong nc = ca + wq * cc, nd = cb + wq * cd;
+                        if (nc >= (ulong)Limit || nd >= (ulong)Limit) break;
+                        ulong wr = uu - wq * vv;
+                        ca = cc; cc = nc; cb = cd; cd = nd;
+                        uu = vv; vv = wr;
+                        steps++;
+                    }
+                    if (steps == 0)   // a quotient too large for the word cofactors: the step alone
+                    {
+                        ulong wq = uu / vv;
+                        ca = 0; cb = 1; cc = 1; cd = wq;
+                        ulong wr = uu - wq * vv;
+                        uu = vv; vv = wr;
+                        steps = 1;
+                    }
+                    u[0] = uu;
+                    v[0] = vv;
+                    if (lm + 1 >= m00.Length)
+                    {
+                        int size = lm + 2;
+                        Array.Resize(ref m00, size); Array.Resize(ref m01, size); Array.Resize(ref m10, size); Array.Resize(ref m11, size);
+                        Array.Resize(ref s0, size); Array.Resize(ref s1, size);
+                    }
+                    int w0 = 0, w1 = 0;
+                    if ((columns & 1) != 0)
+                    {
+                        w0 = MulAdd2(m00, m10, ca, cb, cc, cd, lm, s0, s1);   // (a single step's q < 2^64: no carry lost, p = 0)
+                        Swap(ref m00, ref s0); Swap(ref m10, ref s1);
+                    }
+                    if ((columns & 2) != 0)
+                    {
+                        w1 = MulAdd2(m01, m11, ca, cb, cc, cd, lm, s0, s1);
+                        Swap(ref m01, ref s0); Swap(ref m11, ref s1);
+                    }
+                    lm = Math.Max(w0, w1);
+                    if ((steps & 1) != 0) odd = !odd;
+                    continue;
+                }
                 long sa = 0, sb = 0, sc = 0, sd = 0;
                 if (nu - nv < 2) CofactorsSigned(u, nu, v, nv, out sa, out sb, out sc, out sd);
                 if (sb == 0)
@@ -174,10 +224,17 @@ namespace FullNumerics
                     Array.Resize(ref m00, size); Array.Resize(ref m01, size); Array.Resize(ref m10, size); Array.Resize(ref m11, size);
                     Array.Resize(ref s0, size); Array.Resize(ref s1, size);
                 }
-                int l0 = MulAdd2(m00, m10, pa, pb, pc, pd, lm, s0, s1);
-                Swap(ref m00, ref s0); Swap(ref m10, ref s1);
-                int l1 = MulAdd2(m01, m11, pa, pb, pc, pd, lm, s0, s1);
-                Swap(ref m01, ref s0); Swap(ref m11, ref s1);
+                int l0 = 0, l1 = 0;
+                if ((columns & 1) != 0)
+                {
+                    l0 = MulAdd2(m00, m10, pa, pb, pc, pd, lm, s0, s1);
+                    Swap(ref m00, ref s0); Swap(ref m10, ref s1);
+                }
+                if ((columns & 2) != 0)
+                {
+                    l1 = MulAdd2(m01, m11, pa, pb, pc, pd, lm, s0, s1);
+                    Swap(ref m01, ref s0); Swap(ref m11, ref s1);
+                }
                 lm = Math.Max(l0, l1);
                 if (sb > 0) odd = !odd;   // an odd number of steps (the second cofactor of u's row is + then)
             }
@@ -188,7 +245,9 @@ namespace FullNumerics
                 var x = FullInt.FromWords(w.AsSpan(0, lm), WordOrder.LeastSignificantFirst);
                 return negative ? -x : x;
             }
-            return new Matrix { M00 = E(m00, odd), M01 = E(m01, !odd), M10 = E(m10, !odd), M11 = E(m11, odd) };
+            var zero = new FullInt(0);
+            bool c0 = (columns & 1) != 0, c1 = (columns & 2) != 0;
+            return new Matrix { M00 = c0 ? E(m00, odd) : zero, M01 = c1 ? E(m01, !odd) : zero, M10 = c0 ? E(m10, !odd) : zero, M11 = c1 ? E(m11, odd) : zero };
         }
 
         // w = v (words, low first), the array grown when short, zeros above
@@ -223,6 +282,8 @@ namespace FullNumerics
             r1[l] = k1;
             return k0 != 0 || k1 != 0 ? l + 1 : l;
         }
+
+        private static long BitLength64(ulong x) => 64 - FullHelper.LeadingZeroCount(x);
 
         private static long BitLength(ulong[] x, int n) => (n - 1) * 64L + (64 - FullHelper.LeadingZeroCount(x[n - 1]));
 

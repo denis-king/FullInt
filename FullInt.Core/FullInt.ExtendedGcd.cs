@@ -2,48 +2,15 @@ using System;
 
 namespace FullNumerics
 {
-    // The extended gcd: Lehmer's algorithm on whole numbers with one cofactor tracked. u and v
-    // keep u = xu·|a| + (something)·|b| and v = xv·|a| + ...; a pass takes the top 62 bits of both
-    // (aligned on u), runs Knuth's algorithm L on them (the quotients both ends of the top bits
-    // agree on, as signed cofactors) and applies the 2x2 matrix to (u, v) and to (xu, xv) at once.
-    // Any matrix of determinant ±1 keeps both the gcd and the relation, so a pass whose top bits
-    // went wrong (a negative result, or no progress) is dropped for one division step. The other cofactor comes
-    // at the end from an exact division: y = (g - a·x) / b. The result is made canonical so that
-    // every implementation gives the same: x in (-m/2, m/2] for m = |b| / g (b != 0). Long numbers
-    // first go through the half gcd (FullInt.HalfGcd.cs), its matrices applied to (xu, xv) too.
+    // The extended gcd. Long numbers go through the half gcd (FullInt.HalfGcd.cs), its matrices
+    // applied to the cofactor pair (xu, xv) as well - u = xu·|a| + (something)·|b|, likewise v; the
+    // tail is the half gcd's leaf run to the gcd (Lehmer's passes on words, Euclid on words at the
+    // end, the column of the matrix x needs kept as magnitudes), x from it. Any matrix of determinant
+    // ±1 keeps both the gcd and the relation. The other cofactor comes at the end from an exact
+    // division: y = (g - a·x) / b. The result is made canonical so that every implementation gives
+    // the same: x in (-m/2, m/2] for m = |b| / g (b != 0).
     internal static class ExtendedGcdImpl
     {
-        // in-place temporaries (one set a call)
-        private sealed class Work
-        {
-            internal FullInt U = new FullInt(0), V = new FullInt(0), Xu = new FullInt(0), Xv = new FullInt(0);
-            internal FullInt NU = new FullInt(0), NV = new FullInt(0), NXu = new FullInt(0), NXv = new FullInt(0);
-            internal FullInt T1 = new FullInt(0), T2 = new FullInt(0), Q = new FullInt(0), R = new FullInt(0);
-        }
-
-        // r = p·P + q·Q, P and Q of magnitude below 2^63 (t1, t2 scratch)
-        private static void Combine(FullInt r, FullInt p, long P, FullInt q, long Q, FullInt t1, FullInt t2)
-        {
-            FullInt.Multiply(t1, p, (ulong)Math.Abs(P));
-            FullInt.Multiply(t2, q, (ulong)Math.Abs(Q));
-            if (P >= 0 && Q >= 0) FullInt.Add(r, t1, t2);
-            else if (P >= 0) FullInt.Subtract(r, t1, t2);
-            else if (Q >= 0) FullInt.Subtract(r, t2, t1);
-            else { FullInt.Add(r, t1, t2); FullInt.Subtract(r, Zero, r); }
-        }
-
-        private static readonly FullInt Zero = new FullInt(0);
-
-        // bits [s, s + 62) of |x| (most significant word first, leading zeros allowed)
-        private static long Bits62(ulong[] w, long s)
-        {
-            int n = w.Length;
-            int k = (int)(s >> 6), b = (int)(s & 63);
-            ulong lo = k < n ? w[n - 1 - k] : 0, hi = k + 1 < n ? w[n - 2 - k] : 0;
-            ulong v = b == 0 ? lo : (lo >> b) | (hi << (64 - b));
-            return (long)(v & ((1UL << 62) - 1));
-        }
-
         // gcd of words u, v (not both 0) and the cofactor of u: x·u ≡ g (mod v). The Euclidean
         // cofactors alternate in sign, so they are kept as magnitudes (at most v / g: a word) and a sign.
         internal static ulong Words(ulong u, ulong v, out ulong xMag, out bool xNeg)
@@ -73,81 +40,36 @@ namespace FullNumerics
                 x = xn ? -new FullInt(xm) : new FullInt(xm);
                 return new FullInt(g1);
             }
-            var w = new Work();
-            FullInt.Add(w.U, FullInt.Abs(a), Zero);
-            FullInt.Add(w.V, FullInt.Abs(b), Zero);
-            FullInt.Add(w.Xu, Zero, 1);
-            FullInt.Add(w.Xv, Zero, Zero);
-            if (w.U < w.V)
+            FullInt u = FullInt.Abs(a), v = FullInt.Abs(b), xu = new FullInt(1), xv = new FullInt(0);
+            if (u < v)
             {
                 // one plain step swaps them: (u, v) = (v, u), (xu, xv) = (0, 1)
-                (w.U, w.V) = (w.V, w.U);
-                (w.Xu, w.Xv) = (w.Xv, w.Xu);
+                (u, v) = (v, u);
+                (xu, xv) = (xv, xu);
             }
-            if (w.V.GetBitLength() > 64L * Gcd.ExtendedHalfFrom)
+            // long: the half gcd brings them down, its matrices applied to the cofactors as well
+            while (!v.IsZero && v.GetBitLength() > 64L * Gcd.ExtendedHalfFrom)
             {
-                // long: the half gcd brings them down, its matrices applied to the cofactors as well
-                FullInt u = w.U, v = w.V, xu = w.Xu, xv = w.Xv;
-                while (!v.IsZero && v.GetBitLength() > 64L * Gcd.ExtendedHalfFrom)
+                long before = u.GetBitLength();
+                if (before - v.GetBitLength() <= 128)
                 {
-                    long before = u.GetBitLength();
-                    if (before - v.GetBitLength() <= 128)
-                    {
-                        var m = Gcd.Reduce(ref u, ref v);
-                        m.Apply(ref xu, ref xv);
-                        if (v.IsZero || u.GetBitLength() < before) continue;
-                    }
-                    // far apart, or no reduction (v already near half of u): one division
-                    var q = FullInt.DivRem(u, v, out var r);
-                    (u, v) = (v, r);
-                    (xu, xv) = (xv, xu - q * xv);
+                    var m = Gcd.Reduce(ref u, ref v);
+                    m.Apply(ref xu, ref xv);
+                    if (v.IsZero || u.GetBitLength() < before) continue;
                 }
-                w.U = u; w.V = v; w.Xu = xu; w.Xv = xv;
+                // far apart, or no reduction (v already near half of u): one division
+                var q = FullInt.DivRem(u, v, out var r);
+                (u, v) = (v, r);
+                (xu, xv) = (xv, xu - q * xv);
             }
-            while (!w.V.IsZero)
+            if (!v.IsZero)
             {
-                long ub = w.U.GetBitLength(), vb = w.V.GetBitLength();
-                bool lehmer = ub > 62 && ub - vb < 31;
-                if (lehmer)
-                {
-                    long s = ub - 62;
-                    long uh = Bits62(w.U.value, s), vh = Bits62(w.V.value, s);
-                    long A = 1, B = 0, C = 0, D = 1;
-                    while (vh + C != 0 && vh + D != 0)
-                    {
-                        long q1 = (uh + A) / (vh + C), q2 = (uh + B) / (vh + D);
-                        if (q1 != q2) break;
-                        long t = A - q1 * C; A = C; C = t;
-                        t = B - q1 * D; B = D; D = t;
-                        t = uh - q1 * vh; uh = vh; vh = t;
-                    }
-                    if (B != 0)
-                    {
-                        Combine(w.NU, w.U, A, w.V, B, w.T1, w.T2);
-                        Combine(w.NV, w.U, C, w.V, D, w.T1, w.T2);
-                        // a valid pass: both non-negative and u smaller (else the top bits went wrong)
-                        if (!w.NU.IsNegative && !w.NV.IsNegative && w.NU < w.U)
-                        {
-                            Combine(w.NXu, w.Xu, A, w.Xv, B, w.T1, w.T2);
-                            Combine(w.NXv, w.Xu, C, w.Xv, D, w.T1, w.T2);
-                            (w.U, w.NU) = (w.NU, w.U);
-                            (w.V, w.NV) = (w.NV, w.V);
-                            (w.Xu, w.NXu) = (w.NXu, w.Xu);
-                            (w.Xv, w.NXv) = (w.NXv, w.Xv);
-                            if (w.U < w.V) { (w.U, w.V) = (w.V, w.U); (w.Xu, w.Xv) = (w.Xv, w.Xu); }
-                            continue;
-                        }
-                    }
-                }
-                // one division step: (u, v) = (v, u mod v), (xu, xv) = (xv, xu - q·xv)
-                FullInt.DivRem(w.Q, w.R, w.U, w.V);
-                FullInt.Multiply(w.T1, w.Q, w.Xv);
-                FullInt.Subtract(w.NXv, w.Xu, w.T1);
-                (w.U, w.V, w.R) = (w.V, w.R, w.U);
-                (w.Xu, w.Xv, w.NXv) = (w.Xv, w.NXv, w.Xu);
+                // the tail: the half gcd's leaf to the end, only the columns x needs
+                var m = Gcd.Leaf(ref u, ref v, 0, (xu.IsZero ? 0 : 1) | (xv.IsZero ? 0 : 2));
+                xu = m.M00 * xu + m.M01 * xv;
             }
-            x = w.Xu;
-            return w.U;
+            x = xu;
+            return u;
         }
 
         public static (FullInt Gcd, FullInt X, FullInt Y) Of(FullInt a, FullInt b)

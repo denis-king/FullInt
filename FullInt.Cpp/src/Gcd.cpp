@@ -455,7 +455,7 @@ int JacobiLehmer(const std::vector<uint64_t>& xw, const std::vector<uint64_t>& y
 int GcdHalfFrom = 1024;          // words: the gcd goes through the half gcd from here (below, Lehmer with 128-bit
                                  // cofactors is as fast; tests move it)
 int GcdLeafBits = 64 * 64;       // the recursion's base: Lehmer's passes with the matrix
-int ExtendedGcdHalfFrom = 8;     // the extended gcd: its own Lehmer passes (on FullInt) are dearer than the leaf from 24 words
+int ExtendedGcdHalfFrom = 96;    // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
 
 namespace detail
 {
@@ -552,12 +552,14 @@ void Put(Words& w, const FullInt& v)   // w = v, grown when short, zeros above
     std::copy(vw.begin(), vw.end(), w.begin());
 }
 
-// Lehmer's passes until b has at most stop bits, the matrix kept; a >= b. The matrix is a product of
+// Lehmer's passes until b has at most stop bits (stop 0: to the gcd, Euclid on words at the end; the
+// extended gcd's tail), the matrix kept - its columns by the mask columns (1: the first, 2: the
+// second; the others left 0) - a >= b. The matrix is a product of
 // Euclidean steps, so its entries alternate in sign by a fixed pattern - after k steps the rows are
 // ((-1)^k·m00, -(-1)^k·m01) and (-(-1)^k·m10, (-1)^k·m11) - and a step adds magnitudes
 // (|c - q·a| = |c| + q·|a|): the entries are kept as magnitudes in words, updated in place, with the
 // parity of k
-GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop)
+GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop, int columns = 3)
 {
     Words aw = a.ToWords(WordOrder::LeastSignificantFirst), bw = b.ToWords(WordOrder::LeastSignificantFirst);
     size_t n = aw.size() + 1;
@@ -577,6 +579,51 @@ GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop)
     };
     while (BitLength(v, nv) > stop)
     {
+        if (nu == 1)
+        {
+            // one word each: Euclid on words, exact, its steps gathered in word cofactors (magnitudes,
+            // below 2^62) and applied to the entries at once
+            uint64_t uu = u[0], vv = v[0], ca = 1, cb = 0, cc = 0, cd = 1;
+            int steps = 0;
+            while (vv != 0 && 64 - std::countl_zero(vv) > stop)
+            {
+                uint64_t wq = uu / vv;
+                if (cc != 0 && (wq >= Limit / cc || wq >= Limit / std::max<uint64_t>(cd, 1))) break;
+                uint64_t nc = ca + wq * cc, nd = cb + wq * cd;
+                if (nc >= Limit || nd >= Limit) break;
+                uint64_t wr = uu - wq * vv;
+                ca = cc; cc = nc; cb = cd; cd = nd;
+                uu = vv; vv = wr;
+                steps++;
+            }
+            if (steps == 0)   // a quotient too large for the word cofactors: the step alone
+            {
+                uint64_t wq = uu / vv;
+                ca = 0; cb = 1; cc = 1; cd = wq;
+                uint64_t wr = uu - wq * vv;
+                uu = vv; vv = wr;
+                steps = 1;
+            }
+            u[0] = uu;
+            v[0] = vv;
+            if ((size_t)lm + 1 >= m00.size()) resizeAll(lm + 2);
+            int w0 = 0, w1 = 0;
+            if (columns & 1)
+            {
+                w0 = MulAdd2(m00, m10, ca, cb, cc, cd, lm, s0, s1);   // (a single step's q < 2^64: no carry lost, p = 0)
+                std::swap(m00, s0);
+                std::swap(m10, s1);
+            }
+            if (columns & 2)
+            {
+                w1 = MulAdd2(m01, m11, ca, cb, cc, cd, lm, s0, s1);
+                std::swap(m01, s0);
+                std::swap(m11, s1);
+            }
+            lm = std::max(w0, w1);
+            if (steps & 1) odd = !odd;
+            continue;
+        }
         int64_t sa = 0, sb = 0, sc = 0, sd = 0;
         if (nu - nv < 2) CofactorsSigned(u, nu, v, nv, sa, sb, sc, sd);
         if (sb == 0)
@@ -612,12 +659,19 @@ GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop)
         nu = Length(u, len);
         nv = Length(v, len);
         if ((size_t)lm + 1 >= m00.size()) resizeAll(lm + 2);
-        int l0 = MulAdd2(m00, m10, mag(sa), mag(sb), mag(sc), mag(sd), lm, s0, s1);
-        std::swap(m00, s0);
-        std::swap(m10, s1);
-        int l1 = MulAdd2(m01, m11, mag(sa), mag(sb), mag(sc), mag(sd), lm, s0, s1);
-        std::swap(m01, s0);
-        std::swap(m11, s1);
+        int l0 = 0, l1 = 0;
+        if (columns & 1)
+        {
+            l0 = MulAdd2(m00, m10, mag(sa), mag(sb), mag(sc), mag(sd), lm, s0, s1);
+            std::swap(m00, s0);
+            std::swap(m10, s1);
+        }
+        if (columns & 2)
+        {
+            l1 = MulAdd2(m01, m11, mag(sa), mag(sb), mag(sc), mag(sd), lm, s0, s1);
+            std::swap(m01, s0);
+            std::swap(m11, s1);
+        }
         lm = std::max(l0, l1);
         if (sb > 0) odd = !odd;   // an odd number of steps (the second cofactor of u's row is + then)
     }
@@ -625,10 +679,11 @@ GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop)
     b = FromLsf(v, nv);
     auto e = [&](const Words& w, bool negative) { FullInt x = FromLsf(w, lm); return negative ? -x : x; };
     GcdMatrix m;
-    m.M00 = e(m00, odd);
-    m.M01 = e(m01, !odd);
-    m.M10 = e(m10, !odd);
-    m.M11 = e(m11, odd);
+    bool c0 = (columns & 1) != 0, c1 = (columns & 2) != 0;
+    m.M00 = c0 ? e(m00, odd) : FullInt();
+    m.M01 = c1 ? e(m01, !odd) : FullInt();
+    m.M10 = c0 ? e(m10, !odd) : FullInt();
+    m.M11 = c1 ? e(m11, odd) : FullInt();
     return m;
 }
 
@@ -636,6 +691,8 @@ GcdMatrix Leaf(FullInt& a, FullInt& b, int64_t stop)
 
 namespace detail
 {
+
+GcdMatrix GcdLeaf(FullInt& a, FullInt& b, int64_t stop, int columns) { return Leaf(a, b, stop, columns); }
 
 // the reduction above; a >= b >= 0
 GcdMatrix GcdReduce(FullInt& a, FullInt& b)

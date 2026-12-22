@@ -24,6 +24,10 @@ struct GcdMatrix
 
 // a >= b >= 0 of n bits: (a, b) = M·(a, b) with b of about n/2 bits, M returned
 GcdMatrix GcdReduce(FullInt& a, FullInt& b);
+
+// Lehmer's passes with the matrix until b has at most stop bits (0: to the gcd, which a then holds);
+// columns: which of the matrix's columns are kept (1, 2 or 3; the others left 0)
+GcdMatrix GcdLeaf(FullInt& a, FullInt& b, int64_t stop, int columns = 3);
 }  // namespace detail
 
 }  // namespace fullnumerics
