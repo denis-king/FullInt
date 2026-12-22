@@ -14,8 +14,10 @@ namespace FullNumerics
 
         // from this many words the Montgomery product is built from whole products (the native
         // multiplication: x·y, the low half by -m^-1, the product by m) instead of the one-pass loop;
-        // x64 .NET 8 against BigInteger, loop / products: 4 words 4.1x / 2.3x, 8 7.0x / 7.8x, 16 4.7x / 8.6x
-        internal static int RedcFrom = 8;   // tests set it to run either way
+        // x64 .NET 8 against BigInteger, loop / products: 4 words 4.1x / 2.3x, 8 7.0x / 7.8x, 16 4.7x / 8.6x;
+        // the x64 native core with the loop in asm (MontMul.asm), its time / the products': 8 words 0.44,
+        // 12 0.65, 16 0.84, 20 0.87, 24 0.96, 32 1.11
+        internal static int RedcFrom = FullIntEngine.Core is FullIntCoreNative64 ? 24 : 8;   // tests set it to run either way
 
         public static FullInt Of(FullInt value, FullInt exponent, FullInt modulus)
         {
@@ -269,6 +271,9 @@ namespace FullNumerics
             return w;
         }
 
+        // the x64 native core: the Montgomery product is MontMul.asm (the running sum in r, no scratch)
+        private static readonly bool NativeMontMul = FullIntEngine.Core is FullIntCoreNative64;
+
         // -m^-1 mod 2^64 for odd m: Newton's iteration doubles the correct bits (3, 6, ... 96)
         internal static ulong NegInverse(ulong m)
         {
@@ -282,6 +287,7 @@ namespace FullNumerics
         // moves down a word. t: n + 2 words of scratch.
         internal static void MontMul(ulong[] r, ulong[] x, ulong[] y, ulong[] m, ulong inv, ulong[] t)
         {
+            if (NativeMontMul) { FullIntCoreNative64.MontMul(r, x, y, m, inv); return; }   // x64/MontMul.asm
             int n = m.Length;
             Array.Clear(t, 0, n + 2);
             for (int i = 0; i < n; i++)

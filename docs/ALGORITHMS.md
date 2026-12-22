@@ -14,6 +14,7 @@ The same algorithms run in the .NET library (C#, `FullInt.Core`) and the C++ one
 | Compare, AND / OR / XOR, shifts | scalar | AVX2 (`CompareAvx2`, `LogicAvx2`, `ShiftAvx2`) | scalar | scalar | scalar |
 | Multiply basecase | product scanning (`Mult`) | `mulx` + `adcx` / `adox` (`MultAdx`) | 32-bit port | `mul` / `umulh` | `umaal`, two rows a pass |
 | Square, low half of a product | `Sqr` | `SqrAdx`, `MulLoAdx` | ✓ | ✓ | ✓ |
+| Montgomery product (ModPow, the Lucas test; low word first) | `mul` / `adc`, one pass a word, two words in registers (`MontMul`) | `mulx` + `adcx` / `adox`, two rows a word (`MontMul`) | C# / C++ | C# / C++ | C# / C++ |
 | Divide by one word | `div` | precomputed reciprocal (`DivRecip`, Möller–Granlund) | `div` | reciprocal (no 128/64 `udiv`) | reciprocal (its first guess on VFP: no `udiv` on every ARMv7) |
 | Long division, approximate quotient | estimate + correction (`Div`) | reciprocal of the top words | ✓ | reciprocal | reciprocal; the multiply-subtract on the complement (one `umaal` a digit) |
 | Decimal text, both ways | base 10¹⁹ (`ToDecString`, `FromDecString`), the fraction method for short numbers | | ✓ | ✓ | ✓ |

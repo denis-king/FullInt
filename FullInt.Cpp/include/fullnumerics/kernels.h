@@ -260,6 +260,10 @@ uint64_t Fullint64KaraMidSubWIN_adx(uint64_t* p, const uint64_t* zmEnd, int64_t 
 // q = a / d, d an odd divisor of 2^64 - 1, m = (2^64 - 1) / d (x64/ToomLsh.asm, BMI2 + ADX; a a multiple of d,
 // q may be a); returns 0 when a was a multiple
 uint64_t Fullint64DivExactMWIN_adx(const uint64_t* a, uint64_t* q, int64_t len, uint64_t m);
+// the Montgomery product r = x·y·2^(-64n) mod m (x64/MontMul.asm): n words each, LOW word first (unlike
+// the other kernels); x, y < m, m odd, inv = -m^-1 mod 2^64; r must not alias x or y
+void Fullint64MontMulWIN(uint64_t* r, const uint64_t* x, const uint64_t* y, const uint64_t* m, int n, uint64_t inv);
+void Fullint64MontMulWIN_adx(uint64_t* r, const uint64_t* x, const uint64_t* y, const uint64_t* m, int n, uint64_t inv);   // BMI2 + ADX
 int  Fullint64AndWIN_avx2(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR, int signs);   // AVX2
 int  Fullint64OrWIN_avx2(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR, int signs);
 int  Fullint64XorWIN_avx2(const uint64_t* a, const uint64_t* b, uint64_t* r, int lenA, int lenB, int lenR, int signs);

@@ -63,3 +63,5 @@ Fullint64SubNWIN
 Fullint64SubCmpNWIN
 Fullint64AddNHdrWIN
 Fullint64SubCmpNHdrWIN
+Fullint64MontMulWIN
+Fullint64MontMulWIN_adx

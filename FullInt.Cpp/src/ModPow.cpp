@@ -5,6 +5,8 @@
 #include <fullnumerics/FullInt.h>
 #include <fullnumerics/FullHelper.h>
 #include <fullnumerics/Karatsuba.h>
+#include <fullnumerics/Cpu.h>
+#include <fullnumerics/kernels.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -19,8 +21,9 @@ namespace fullnumerics
 int ModPowMontgomeryUpTo = 1 << 30;
 // from this many words the Montgomery product is built from whole products (the multiplication
 // kernels: x·y, the low half by -m^-1, the product by m) instead of the one-pass loop; x64 MSVC
-// against GMP, loop / products: 8 words 2.0x / 2.3x, 16 2.0x / 1.4x, 64 2.1x / 0.94x
-int ModPowRedcFrom = 12;
+// against GMP, loop / products: 8 words 2.0x / 2.3x, 16 2.0x / 1.4x, 64 2.1x / 0.94x; x64 with the
+// loop in asm (MontMul.asm), its time / the products': 12 words 0.76, 16 0.91, 20 0.89, 24 1.09, 32 1.34
+int ModPowRedcFrom = FULLINT_X64 ? 22 : 12;
 
 namespace
 {
@@ -122,6 +125,11 @@ uint64_t NegInverse(uint64_t m)
 // t: n + 2 words of scratch.
 void MontMul(uint64_t* r, const uint64_t* x, const uint64_t* y, const uint64_t* m, size_t n, uint64_t inv, uint64_t* t)
 {
+#if FULLINT_X64
+    (void)t;   // x64/MontMul.asm keeps the running sum in r
+    if (KernelChoice::MulAdx()) Fullint64MontMulWIN_adx(r, x, y, m, (int)n, inv);
+    else Fullint64MontMulWIN(r, x, y, m, (int)n, inv);
+#else
     std::fill(t, t + n + 2, 0);
     for (size_t i = 0; i < n; i++)
     {
@@ -181,6 +189,7 @@ void MontMul(uint64_t* r, const uint64_t* x, const uint64_t* y, const uint64_t* 
     {
         std::copy(t, t + n, r);
     }
+#endif
 }
 
 Words ToLength(const FullInt& v, size_t n)

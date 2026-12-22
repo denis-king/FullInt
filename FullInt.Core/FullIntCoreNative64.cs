@@ -94,6 +94,40 @@ namespace FullNumerics
             || (RuntimeInformation.ProcessArchitecture == Architecture.Arm64 && CpuFeatures != 0);
         internal bool HasNttKernels => NttKernels;
 
+        // ---- the Montgomery product (MontMul.asm), for ModPow and the Lucas test on short odd moduli ----
+        // r = x·y·β^-n mod m, n words each, LOW word first; r must not alias x or y. Short calls
+        // (n below ModPower.RedcFrom): without the GC transition where the runtime has it.
+#if NET5_0_OR_GREATER
+        [DllImport(dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "Fullint64MontMulWIN"), SuppressGCTransition]
+        private static extern void Fullint64MontMulWIN_Fast(IntPtr r, IntPtr x, IntPtr y, IntPtr m, int n, ulong inv);
+        [DllImport(dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "Fullint64MontMulWIN_adx"), SuppressGCTransition]
+        private static extern void Fullint64MontMulWIN_adx_Fast(IntPtr r, IntPtr x, IntPtr y, IntPtr m, int n, ulong inv);
+#else
+        [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void Fullint64MontMulWIN(IntPtr r, IntPtr x, IntPtr y, IntPtr m, int n, ulong inv);
+        [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
+        private static extern void Fullint64MontMulWIN_adx(IntPtr r, IntPtr x, IntPtr y, IntPtr m, int n, ulong inv);
+#endif
+
+        // not inlined: a SuppressGCTransition call is bound when its caller is compiled
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static unsafe void MontMul(ulong[] r, ulong[] x, ulong[] y, ulong[] m, ulong inv)
+        {
+            fixed (ulong* pr = r)
+            fixed (ulong* px = x)
+            fixed (ulong* py = y)
+            fixed (ulong* pm = m)
+            {
+#if NET5_0_OR_GREATER
+                if (MultAdx) Fullint64MontMulWIN_adx_Fast((IntPtr)pr, (IntPtr)px, (IntPtr)py, (IntPtr)pm, m.Length, inv);
+                else Fullint64MontMulWIN_Fast((IntPtr)pr, (IntPtr)px, (IntPtr)py, (IntPtr)pm, m.Length, inv);
+#else
+                if (MultAdx) Fullint64MontMulWIN_adx((IntPtr)pr, (IntPtr)px, (IntPtr)py, (IntPtr)pm, m.Length, inv);
+                else Fullint64MontMulWIN((IntPtr)pr, (IntPtr)px, (IntPtr)py, (IntPtr)pm, m.Length, inv);
+#endif
+            }
+        }
+
 
         [DllImport(dll, CallingConvention = CallingConvention.Cdecl)]
         private static extern void Fullint64MultWIN_adx(IntPtr a, IntPtr b, IntPtr r, int lenA, int lenB, int lenR);
