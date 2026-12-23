@@ -22,7 +22,8 @@ namespace FullNumerics
         {
             CheckMode(mode);
             if (digits < 1) throw new ArgumentOutOfRangeException(nameof(digits), "digits must be at least 1.");
-            if (digits > MaxFunctionDigits) ThrowDigits(digits);
+            if (digits > MaxFunctionDigits)
+                throw new OverflowException($"FullDecimal: {digits} digits asked of a function, above the functions' limit of {MaxFunctionDigits}.");
         }
 
         private static long StartBits(int digits) => 10L * digits / 3 + 24;

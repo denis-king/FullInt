@@ -192,6 +192,16 @@ public class AuditScenarioTests
     }
 
     [TestMethod]
+    public void StepC_Api()
+    {
+        Assert.AreEqual(19, FullDecimal.DefaultDigits);
+        Assert.AreEqual((1 << 30) - 64, FullDecimal.MaxScale);
+        var e = Assert.ThrowsException<OverflowException>(() => FullDecimal.Exp(1, 600_000_000));
+        StringAssert.Contains(e.Message, "functions' limit of 500000000");
+        Assert.ThrowsException<OverflowException>(() => FullDecimal.Sin(1, 500_000_001, RoundingMode.HalfEven));
+    }
+
+    [TestMethod]
     public void I6_ConstantsAreTheRoundedValues()
     {
 #if NET8_0_OR_GREATER

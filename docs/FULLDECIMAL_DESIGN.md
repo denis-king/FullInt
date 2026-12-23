@@ -540,9 +540,11 @@ Round; `gmpy2`; `allcr`).
 | Q13b | The function interfaces of generic math (`IRootFunctions`, `IPowerFunctions`, `IExponentialFunctions`, `ILogarithmicFunctions`, `ITrigonometricFunctions`, `IHyperbolicFunctions`): they also need `Hypot`, `ExpM1`, `Exp2`, `Exp10`, `LogP1`, `SinPi`, `SinCos`, … | later (extend-only) |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
 | Q17 | JSON on the netstandard2.0 build (net48, .NET 6/7): today `JsonSerializer` writes the public properties and reads back 0 (audit I8). Proposed: document for 0.1 and decide together with FullInt, which has the same gap | 10.1 (doc), with FullInt 1.0 |
-| Q18 | `DefaultDigits`, `MaxScale` are `public const` (audit M3): the value is baked into callers. Proposed: static read-only properties, keeps Q10 open | 10.1 |
 | Q19 | Functions, formats and generic math in 0.1-preview (audit question 11). Proposed: yes, once 10.1 step A is done | 10.1 |
 | Q20 | Remove `FullDecimal.Prototype`. Proposed: at stage 11, when `FullDecimal.Benchmarks` takes over its libmpdec / ExtendedNumerics benchmarks; history keeps it | 11 |
+
+Closed by 10.1 step C (§29.7): **Q18** (`DefaultDigits`, `MaxScale` are static properties in C#; C++
+keeps `static constexpr`).
 
 Closed by 10.1 step B (§29.6): **Q16** (`(FullDecimal)double`: the shortest round trip, the closest of
 the shortest, with the scale of .NET's round-trip text, on every platform and in C++).
@@ -1476,7 +1478,7 @@ Order A → B → C → E; D runs alongside. C# first, the C++ mirror in the sam
   shortest round-trip search; the 19-digit constants as literals; `constexpr Inv10`; C++ `x / 1` as
   C#; `Pow(const FullDecimal&, double) = delete` in C++; `(Half)` through one rounding; `x == null`
   decided (an `[Obsolete(error)]` overload or documented).
-- **C. API before the preview (Q18, M9, M10).** `DefaultDigits` / `MaxScale` as properties; the
+- **C. API before the preview (Q18, M9, M10).** ✅ done (§29.7) `DefaultDigits` / `MaxScale` as properties; the
   limit message fixed and 5·10^8 documented; the `0` literal ambiguity documented.
 - **D. The release path (B3, I14, M15).** No `-p:Version` (the `check` job already compares the
   version); CI: C++ Debug, clang and MSVC, .NET in 32 bits; the release checks FullInt in the tree
@@ -1582,4 +1584,16 @@ Tests: C# 83 on net8, 76 on net48; C++ 671,112 checks under MSVC and GCC 13; the
 - `(Int128)` / `(UInt128)` decide 40+ integer digits before building, as the other integer types.
 
 Tests: C# 86 on net8, 78 on net48; C++ 673,959 checks under MSVC and GCC 13; all pass.
+
+### 29.7 Step C results (2026-12-23)
+
+- **Q18 / M3:** `DefaultDigits` and `MaxScale` are static properties over private constants (the JIT
+  inlines them; no use needed a constant expression). C++ keeps `static constexpr`: a header's value
+  comes with every build.
+- **M9:** a function's `digits` above 500,000,000 throws `OverflowException` with its own message
+  ("… digits asked of a function, above the functions' limit of 500000000"), C# and C++ alike, instead
+  of the resource rule's message, which contradicted itself (6·10^8 digits "above the limit of
+  10^9"); the limit is in FULLDECIMAL_OPERATIONS.md.
+- **M10:** documented: a literal `0` fits both `RoundingMode` and `MidpointRounding`, so the mode is
+  named (`RoundingMode.HalfEven`) or left out where it defaults. No API change.
 

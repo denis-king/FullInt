@@ -33,7 +33,7 @@ What stays the same: `FullDecimal` is an immutable struct with value semantics; 
 | `FullDecimal.FromDoubleExact(d)` | `FromDoubleExact(0.1)` | The exact value: `0.1000000000000000055511151231257827021181583404541015625` |
 | Text | `FullDecimal.Parse("19.99")`, `TryParse(s, out x)` | See [Text](#text) |
 | Constants | `FullDecimal.Zero`, `One`, `MinusOne` | Scale 0 |
-| `FullDecimal.MaxScale` | | 2^30 − 64, the largest scale and the negated smallest |
+| `FullDecimal.MaxScale`, `FullDecimal.DefaultDigits` | | 2^30 − 64, the largest scale and the negated smallest; 19, the default precision. Static properties, not constants: a program built against this version does not keep the values |
 
 ## Properties
 
@@ -104,7 +104,7 @@ Exact only at the trivial points, at scale 0: `Sin(0)` is `0`, `Cos(0)` is `1`, 
 | `Truncate(x)`, `Floor(x)`, `Ceiling(x)` | Toward zero, toward −∞, toward +∞; scale 0, as `decimal` (`Truncate(2.50)` is `2`, `Floor(-2.5)` is `-3`) |
 | `RoundToPrecision(x, digits)`, `RoundToPrecision(x, digits, mode)` | To at most `digits` significant digits: a value with no more digits is returned unchanged (`1.50` to 5 digits stays `1.50`); otherwise the mantissa has exactly `digits` digits and the scale is lowered, also below zero (`123456` to 2 digits is `1.2E+5`) |
 
-Every `mode` parameter takes a `RoundingMode` or a `MidpointRounding` (`ToEven` → `HalfEven`, `AwayFromZero` → `HalfUp`, `ToZero` → `Down`, `ToNegativeInfinity` → `Floor`, `ToPositiveInfinity` → `Ceiling`; the directed values work from a `netstandard2.0` build running on .NET Core too).
+Every `mode` parameter takes a `RoundingMode` or a `MidpointRounding` (`ToEven` → `HalfEven`, `AwayFromZero` → `HalfUp`, `ToZero` → `Down`, `ToNegativeInfinity` → `Floor`, `ToPositiveInfinity` → `Ceiling`; the directed values work from a `netstandard2.0` build running on .NET Core too). Name the mode: a literal `0` fits both enums, so `Sin(x, 5, 0)` does not compile (write `RoundingMode.HalfEven`, or leave the mode out where it defaults).
 
 `RoundingMode` lives in the FullInt assembly (namespace `FullNumerics`), shared with FullInt's rounded division:
 
@@ -175,7 +175,7 @@ The length of a result is estimated from the exponents and the operands' lengths
 
 The rule guards the alignment of `+ −`, `×`, `Round` to more decimals, the integer part of a negative scale, `%` / `DivRem`, both divisions, and the plain digits of the formats `"F"`, `"N"`, `"C"`, `"P"` and custom formats (`1E+1073741760` with `"F0"` throws instead of building a billion digits). Comparison, the hash, `ToString()`, `Parse` and the binary conversions are bounded by the operands already.
 
-The functions (roots, `Exp`, the logarithms, `Pow`, trigonometry) work in binary fixed point at a precision that grows until the rounding is decided (design §26). That precision is bounded: at most 4× the start precision plus 8192 bits, and never above 1.9·10^9 bits. A rounding not decided within it means an exact case the library does not recognize; it throws `OverflowException` rather than running on (a true hard case needs that many extra digits with a probability of about 10^−2500). Huge and tiny arguments are decided from their exponents, not by building the powers of ten.
+The functions (`Exp`, the logarithms, `Pow` with a `FullDecimal` exponent, trigonometry, `Pi`, `E`) take at most 500,000,000 `digits` (more throws `OverflowException` at once); the roots and the division are bounded by the resource rule itself. The functions work in binary fixed point at a precision that grows until the rounding is decided (design §26). That precision is bounded: at most 4× the start precision plus 8192 bits, and never above 1.9·10^9 bits. A rounding not decided within it means an exact case the library does not recognize; it throws `OverflowException` rather than running on (a true hard case needs that many extra digits with a probability of about 10^−2500). Huge and tiny arguments are decided from their exponents, not by building the powers of ten.
 
 ## Errors
 
@@ -192,7 +192,7 @@ The functions (roots, `Exp`, the logarithms, `Pow`, trigonometry) work in binary
 
 `<fullnumerics/FullDecimal.h>`, target `FullDecimal::FullDecimal`. The same values, results and rules with C++ conventions: a value type `{ FullInt mantissa; int32_t scale; }` (copies are deep, moves cheap), no expression templates.
 
-- **Members:** `FullDecimal()` (0), from every integer type and `FullInt` (implicit, scale 0), `FullDecimal(FullInt mantissa, int32_t scale)`; `Mantissa()` (a `const FullInt&`), `Scale()`, `Sign()`, `IsZero()`, `IsNegative()`, `Precision()`, `StripTrailingZeros()`; `FullDecimal::Compare(a, b)`; `MaxScale`, `DefaultDigits` (19), `ResourceDigits` (the resource limit, public here).
+- **Members:** `FullDecimal()` (0), from every integer type and `FullInt` (implicit, scale 0), `FullDecimal(FullInt mantissa, int32_t scale)`; `Mantissa()` (a `const FullInt&`), `Scale()`, `Sign()`, `IsZero()`, `IsNegative()`, `Precision()`, `StripTrailingZeros()`; `FullDecimal::Compare(a, b)`; `MaxScale`, `DefaultDigits` (19), `ResourceDigits` (the resource limit, public here): `static constexpr` (a header's value comes with every build, unlike C#'s constants, which are properties there).
 - **Conversions:** `explicit operator double` / `float` (correctly rounded); `FromDouble`, `FromFloat` (the shortest form), `FromDoubleExact`; `explicit operator FullInt` and the integer types (truncated toward zero), `TruncatedInteger()`. No `decimal`.
 - **Free functions:** `+ - *` (exact), `/` and `Divide(a, b)`, `Divide(a, b, digits, mode)`, the rounded `Add` / `Subtract` / `Multiply(a, b, digits, mode)`, `Round(value, decimals = 0, mode)`, `Round(value, mode)`, `Truncate`, `Floor`, `Ceiling`, `RoundToPrecision`, `DivRem(a, b, remainder)` (returns the quotient, writes the remainder, as FullInt), `Remainder`, `%`, `Sqrt`, `Cbrt`, `RootN`, `Pow(value, exponent)` (int or FullDecimal exponent), `Exp`, `Log`, `Log(value, newBase)`, `Log10`, `Log2`, `Sin` … `Atanh`, `Atan2`, `Pi(digits)`, `E(digits)` and their `(…, digits, mode)` forms, `Abs`, `Max`, `Min`, `==` and `<=>` by value, `std::hash`. `mode` is `RoundingMode` from `<fullnumerics/RoundingMode.h>` (no `MidpointRounding`).
 - **In place for hot loops:** `Add(result, a, b)`, `Subtract`, `Multiply`; `+=`, `-=`, `*=`, `/=`, `++`, `--`. `result` may be an operand.

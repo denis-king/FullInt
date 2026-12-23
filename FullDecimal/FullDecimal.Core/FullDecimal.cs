@@ -13,7 +13,11 @@ namespace FullNumerics
     public readonly partial struct FullDecimal
     {
         /// <summary>The largest scale (and the negated smallest): 2^30 − 64.</summary>
-        public const int MaxScale = (1 << 30) - 64;
+        /// <remarks>A property, not a constant, so that a caller compiled against this version does not
+        /// keep the value if a later one changes it (audit M3).</remarks>
+        public static int MaxScale => MaxScaleValue;
+
+        private const int MaxScaleValue = (1 << 30) - 64;
 
         // Layout (design §2.2, variant B, 24 bytes on 64-bit):
         //   _big == null: the compact form, |mantissa| = _hi·2^64 + _lo < 2^96, the sign in _ss bit 0

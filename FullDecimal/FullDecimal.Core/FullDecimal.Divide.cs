@@ -13,8 +13,11 @@ namespace FullNumerics
     //   (scale(a) − scale(b)) that the precision allows (D2, D3).
     public readonly partial struct FullDecimal
     {
-        /// <summary>The default precision of the division: one word, 19 significant digits (design O2).</summary>
-        public const int DefaultDigits = 19;
+        /// <summary>The default precision of the division and the functions: one word, 19 significant digits (design O2).</summary>
+        /// <remarks>A property, not a constant: a caller does not keep the value (audit M3, Q10 stays open).</remarks>
+        public static int DefaultDigits => DefaultDigitsValue;
+
+        private const int DefaultDigitsValue = 19;
 
         /// <inheritdoc cref="Divide(FullDecimal, FullDecimal)"/>
         public static FullDecimal operator /(FullDecimal left, FullDecimal right) => Divide(left, right);

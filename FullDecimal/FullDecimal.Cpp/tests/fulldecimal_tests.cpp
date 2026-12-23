@@ -653,6 +653,9 @@ static void AuditScenarios()
     Expect("long / 1", Timed("I10a", [&] { return P("1.23456789012345678901234567890E+1000000000") / one; }), "1.23456789012345678901234567890E+1000000000", "I10");
     Expect("1E+1e9 / 1", Timed("I10b", [&] { return P("1E+1000000000") / one; }), "1E+1000000000", "I10");
     Expect("1E+1e9 / 3", Timed("I10c", [&] { return P("1E+1000000000") / three; }), "!Overflow", "I10");
+    // M9: a function's digits above its limit, its own message
+    try { (void)fullnumerics::Exp(one, 600000000); Check(false, "M9 no throw"); }
+    catch (const std::overflow_error& ex) { Check(std::string(ex.what()).find("functions' limit of 500000000") != std::string::npos, "M9 message"); }
     // I9: equal values, equal hashes across scales (10 · Inv10 = 1 mod p)
     Check(std::hash<FullDecimal>{}(P("1.5")) == std::hash<FullDecimal>{}(P("1.5000000000")), "I9 hash");
     // M2

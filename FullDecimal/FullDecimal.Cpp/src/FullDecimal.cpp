@@ -952,7 +952,8 @@ void CheckFunctionArguments(int32_t digits, RoundingMode mode)
 {
     CheckMode(mode);
     if (digits < 1) throw std::out_of_range("FullDecimal: digits must be at least 1.");
-    if (digits > MaxFunctionDigits) FullDecimal::CheckDigits(FullDecimal::ResourceDigits + 1);
+    if (digits > MaxFunctionDigits)
+        throw std::overflow_error("FullDecimal: " + std::to_string(digits) + " digits asked of a function, above the functions' limit of " + std::to_string(MaxFunctionDigits) + ".");
 }
 
 int64_t StartBits(int32_t digits) { return 10LL * digits / 3 + 24; }
