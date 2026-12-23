@@ -170,6 +170,22 @@ The same semantics with C++ conventions: value type (copies are deep, moves are 
 | `x.GetDecimalDigitCount()` | The decimal digits of the magnitude, exact (1 for 0; the sign not counted). In integers only: an estimate from the bit length, then the bit length of 10^d, the top 64 bits of 5^d with an error bound, and an exact comparison only when \|x\| is that close to a power of 10. A few nanoseconds; about 25 ns where the top bits leave it open; at a power of 10 itself (or next to it) the exact comparison, linear in the length (about 0.1 ms at 500 000 digits, 5^d of the last long d kept) |
 | `ModPow(value, exponent, modulus)` | As `BigInteger.ModPow`: the result has the sign of `value` (`ModPow(-2, 3, 5)` is −3), the sign of `modulus` does not matter, a negative exponent throws `ArgumentOutOfRangeException`, modulus 0 `DivideByZeroException`. A sliding window over the exponent; an odd modulus in Montgomery form (one word: on plain words; a one-pass loop up to 23 words (C++: 21) where the x64 kernel `MontMul.asm` runs, up to 7 (C++: 11) elsewhere; longer: from the multiplication kernels), an even one by multiplication and division |
 
+### GMP's other integer functions
+
+| Member | Meaning (the mpz function it answers) |
+|---|---|
+| `DivExact(a, b)` | The quotient of an exact division (`mpz_divexact`): b must divide a, else the result is unspecified. The common factors of 2 shifted out; a one-word odd divisor by Hensel's division (one product a word from the low end, no quotient estimate); longer divisors through the quotient-only division |
+| `KroneckerSymbol(a, n)` | −1, 0 or 1 for every n (`mpz_kronecker`): the Jacobi symbol extended through (a/2) and (a/−1); (a/0) = 1 for a = ±1 |
+| `PrevProbablePrime(x)` | The largest probable prime below x (`mpz_prevprime`), by `IsProbablePrime`'s test; `ArgumentOutOfRangeException` for x ≤ 2 |
+| `Fibonacci(n)`, `Lucas(n)` | F(n), L(n) (`mpz_fib_ui`, `mpz_lucnum_ui`) by doubling |
+| `Primorial(n)` | The product of the primes up to n (`mpz_primorial_ui`): a sieve, the primes packed into words, a product tree |
+| `RemoveFactor(x, f)` | `(Value, Count)`: x / f^Count, Count the largest (`mpz_remove`); powers f^(2^i) up and down, a power of two by a shift. f = 0, ±1 throws. C++: `RemoveFactor(x, f, count)` returns the value |
+| `Remainder(a, b, mode)`, `DivRem(a, b, mode)` | The remainder, and the quotient with it, of the division rounded by the mode: `Floor` is `mpz_fdiv_r` / `fdiv_qr`, `Ceiling` `cdiv`, `Down` `tdiv`. C++: `DivRem(a, b, mode, remainder)` returns the quotient |
+| `IsDivisible(x, d)` | Whether d divides x (`mpz_divisible_p`); only 0 is divisible by 0. The factors of 2 first, a one-word odd part by the word remainder |
+| `HammingDistance(a, b)` | The differing bits in two's complement (`mpz_hamdist`): `long.MaxValue` (C++ `INT64_MAX`) when the signs differ |
+
+Not taken (later, if asked): `powm_sec` (constant time, a promise for cryptography), random numbers, `mfac`, `scan0` / `scan1` from a position.
+
 ## Planned
 
 The number theory of 1.0 is complete (the table above). The fractional versions (`Sqrt`, `RootN`, `Exp`, ...) belong to the planned FullDecimal.

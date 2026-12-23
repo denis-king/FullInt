@@ -398,6 +398,40 @@ namespace FullNumerics
             return true;
         }
 
+        // the Kronecker symbol: (a/n) for n = ±2^e·m, m odd: (a/-1)·(a/2)^e·(a/m)
+        internal static int Kronecker(FullInt a, FullInt n)
+        {
+            if (n.IsZero) return FullInt.Abs(a).IsOne ? 1 : 0;
+            int s = 1;
+            if (n.IsNegative)
+            {
+                if (a.IsNegative) s = -1;   // (a/-1) = sign of a
+                n = -n;
+            }
+            long e = (long)FullInt.TrailingZeroCount(n);
+            if (e > 0)
+            {
+                if (a.IsEven) return 0;
+                // (a/2) = 1 for a = ±1 mod 8, -1 for a = ±3 mod 8
+                ulong a8 = (ulong)(a & 7);
+                if ((e & 1) != 0 && (a8 == 3 || a8 == 5)) s = -s;
+                n >>= (int)e;
+            }
+            if (n.IsOne) return s;
+            var am = a % n;   // the sign of a: (a mod m / m) with a non-negative representative
+            if (am.IsNegative) am += n;
+            return s * Jacobi(am, n);
+        }
+
+        internal static FullInt Prev(FullInt value)   // value > 2
+        {
+            if (value == 3) return new FullInt(2);
+            var c = value - 1;
+            if (c.IsEven) c -= 1;
+            while (!IsProbablePrime(c, 0)) c -= 2;
+            return c;
+        }
+
         internal static FullInt Next(FullInt value)
         {
             if (value < 2) return new FullInt(2);

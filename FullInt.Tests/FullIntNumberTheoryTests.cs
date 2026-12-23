@@ -732,5 +732,118 @@ namespace FullNumerics.Tests
             Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.SetBit(5, -1));
             Assert.ThrowsException<OverflowException>(() => FullInt.SetBit(5, int.MaxValue));
         }
+
+        [TestMethod]
+        public void GmpFunctions_AsReference()
+        {
+            var rnd = new Random(2305);
+            // DivExact: (a·b) / b, signs, factors of 2, one word and long divisors
+            for (int i = 0; i < 400; i++)
+            {
+                var a = RandomBig(rnd, 1 + i % 40);
+                var b = RandomBig(rnd, 1 + i % 7) << (i % 3 == 0 ? rnd.Next(130) : 0);
+                if (b.IsZero) b = 3;
+                Assert.AreEqual(a, (BigInteger)FullInt.DivExact((FullInt)(a * b), (FullInt)b), $"DivExact {i}");
+            }
+            Assert.ThrowsException<DivideByZeroException>(() => FullInt.DivExact(4, 0));
+            // Kronecker: the Jacobi symbol for odd positive n; (a/2) by a mod 8; (a/-1) the sign; (a/0)
+            for (int i = 0; i < 300; i++)
+            {
+                var a = RandomBig(rnd, 1 + i % 3);
+                var n = BigInteger.Abs(RandomBig(rnd, 1 + i % 3)) | 1;
+                Assert.AreEqual(JacobiBinary(((a % n) + n) % n, n), FullInt.KroneckerSymbol((FullInt)a, (FullInt)n), "Kronecker odd n");
+                int two = a.IsEven ? 0 : (((int)(((a % 8) + 8) % 8)) is 1 or 7 ? 1 : -1);
+                Assert.AreEqual(two * FullInt.KroneckerSymbol((FullInt)a, (FullInt)n), FullInt.KroneckerSymbol((FullInt)a, (FullInt)(2 * n)), "Kronecker 2n");
+                int minus = a.Sign < 0 ? -1 : 1;
+                Assert.AreEqual(minus * FullInt.KroneckerSymbol((FullInt)a, (FullInt)n), FullInt.KroneckerSymbol((FullInt)a, (FullInt)(-n)), "Kronecker -n");
+            }
+            Assert.AreEqual(1, FullInt.KroneckerSymbol(-1, 0));
+            Assert.AreEqual(0, FullInt.KroneckerSymbol(2, 0));
+            Assert.AreEqual(0, FullInt.KroneckerSymbol(0, 0));
+            Assert.AreEqual(-1, FullInt.KroneckerSymbol(3, 2));   // 3 = 3 mod 8
+            // PrevProbablePrime against a sieve below 20 000, and from long values
+            var isPrime = new bool[20001];
+            for (int i = 2; i <= 20000; i++) isPrime[i] = true;
+            for (int i = 2; i * i <= 20000; i++) if (isPrime[i]) for (int j = i * i; j <= 20000; j += i) isPrime[j] = false;
+            for (int x = 3; x <= 20000; x++)
+            {
+                int want = x - 1;
+                while (!isPrime[want]) want--;
+                Assert.AreEqual(want, (int)FullInt.PrevProbablePrime(x), $"Prev({x})");
+            }
+            for (int i = 0; i < 6; i++)
+            {
+                var x = (FullInt)BigInteger.Abs(RandomBig(rnd, 2 + i)) + 10;
+                var p = FullInt.PrevProbablePrime(x);
+                Assert.IsTrue(p < x && FullInt.IsProbablePrime(p) && FullInt.NextProbablePrime(p) >= x, "Prev long");
+            }
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.PrevProbablePrime(2));
+            // Fibonacci and Lucas against the recurrences; F(2n) = F(n)·L(n) far out
+            BigInteger f0 = 0, f1 = 1, l0 = 2, l1 = 1;
+            for (int n = 0; n <= 600; n++)
+            {
+                Assert.AreEqual(f0, (BigInteger)FullInt.Fibonacci(n), $"F({n})");
+                Assert.AreEqual(l0, (BigInteger)FullInt.Lucas(n), $"L({n})");
+                (f0, f1) = (f1, f0 + f1);
+                (l0, l1) = (l1, l0 + l1);
+            }
+            foreach (int n in new[] { 10_000, 77_777, 1 << 20 })
+                Assert.AreEqual(FullInt.Fibonacci(2 * n), FullInt.Fibonacci(n) * FullInt.Lucas(n), $"F(2·{n})");
+            // Primorial against the sieve
+            BigInteger prim = 1;
+            for (int n = 0; n <= 3000; n++)
+            {
+                if (n <= 20000 && n >= 2 && isPrime[n]) prim *= n;
+                if (n % 37 == 0 || n < 40) Assert.AreEqual(prim, (BigInteger)FullInt.Primorial(n), $"Primorial({n})");
+            }
+            // RemoveFactor: m·f^k with f not dividing m
+            for (int i = 0; i < 200; i++)
+            {
+                var f = RandomBig(rnd, 1 + i % 2);
+                if (BigInteger.Abs(f) <= 1) f = 6;
+                if (i % 10 == 0) f = BigInteger.One << (1 + i % 7);   // powers of two: the shift
+                var m = RandomBig(rnd, 1 + i % 4);
+                if (m.IsZero) m = 7;
+                while ((m % f).IsZero) m += 1;
+                int k = rnd.Next(0, i % 5 == 0 ? 70 : 6);
+                var (v, c) = FullInt.RemoveFactor((FullInt)(m * BigInteger.Pow(f, k)), (FullInt)f);
+                Assert.AreEqual(k, c, $"RemoveFactor count {i}");
+                Assert.AreEqual(m, (BigInteger)v, $"RemoveFactor value {i}");
+            }
+            Assert.AreEqual((new FullInt(0), 0L), FullInt.RemoveFactor(0, 5));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.RemoveFactor(8, 1));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.RemoveFactor(8, -1));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.RemoveFactor(8, 0));
+            // the rounded remainders, divisibility, the Hamming distance
+            foreach (var mode in new[] { RoundingMode.Floor, RoundingMode.Ceiling, RoundingMode.Down, RoundingMode.HalfEven, RoundingMode.Up })
+                for (int i = 0; i < 100; i++)
+                {
+                    var a = RandomBig(rnd, 1 + i % 5);
+                    var b = RandomBig(rnd, 1 + i % 3);
+                    if (b.IsZero) b = -5;
+                    var (q, r) = FullInt.DivRem((FullInt)a, (FullInt)b, mode);
+                    Assert.AreEqual((BigInteger)FullInt.Divide((FullInt)a, (FullInt)b, mode), (BigInteger)q, "DivRem(mode) quotient");
+                    Assert.AreEqual(a, (BigInteger)q * b + (BigInteger)r, "DivRem(mode) identity");
+                    Assert.AreEqual((BigInteger)r, (BigInteger)FullInt.Remainder((FullInt)a, (FullInt)b, mode), "Remainder(mode)");
+                }
+            for (int i = 0; i < 300; i++)
+            {
+                var b = RandomBig(rnd, 1 + i % 3) << (i % 4 == 0 ? 70 : 0);
+                if (b.IsZero) b = 3;
+                var a = i % 2 == 0 ? b * RandomBig(rnd, 1 + i % 4) : RandomBig(rnd, 1 + i % 6);
+                Assert.AreEqual((a % b).IsZero, FullInt.IsDivisible((FullInt)a, (FullInt)b), $"IsDivisible {i}");
+                var c = RandomBig(rnd, 1 + i % 4);
+                if (a.Sign < 0 == c.Sign < 0 || (a.IsZero && c.Sign >= 0))
+                {
+                    var x = a ^ c;
+                    long bits = 0;
+                    foreach (var by in x.ToByteArray()) for (int t = by; t != 0; t &= t - 1) bits++;
+                    if (x.Sign < 0) continue;
+                    Assert.AreEqual(bits, FullInt.HammingDistance((FullInt)a, (FullInt)c), $"HammingDistance {i}");
+                }
+            }
+            Assert.IsTrue(FullInt.IsDivisible(0, 0) && !FullInt.IsDivisible(5, 0) && FullInt.IsDivisible(0, 7));
+            Assert.AreEqual(long.MaxValue, FullInt.HammingDistance(5, -5));
+        }
     }
 }

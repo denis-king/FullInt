@@ -2330,6 +2330,93 @@ void BitsAgainstGmp()
     CHECK(threw, "SetBit too far");
 }
 
+// GMP's other integer functions against GMP itself
+void GmpFunctionsAgainstGmp()
+{
+    using namespace fullnumerics;
+    for (int i = 0; i < 400; i++)
+    {
+        FullInt a = RandomValue(1 + i % 40), b = RandomValue(1 + i % 7);
+        if (i % 3 == 0) b = b << (int)(rng() % 130);
+        if (b.IsZero()) b = FullInt(3);
+        FullInt p = a * b;
+        CHECK(DivExact(p, b) == a, "DivExact");
+        Mpz mp, mb, e;
+        ToMpz(p, mp.v);
+        ToMpz(b, mb.v);
+        mpz_divexact(e.v, mp.v, mb.v);
+        CHECK(Same(DivExact(p, b), e.v), "DivExact against GMP");
+    }
+    for (int i = 0; i < 600; i++)
+    {
+        FullInt a = RandomValue(1 + i % 3), n = RandomValue(1 + i % 3);
+        if (i % 5 == 0) n = n << (int)(rng() % 70);
+        if (i % 50 == 0) n = FullInt(0);
+        Mpz ma, mn;
+        ToMpz(a, ma.v);
+        ToMpz(n, mn.v);
+        CHECK(KroneckerSymbol(a, n) == mpz_kronecker(ma.v, mn.v), "Kronecker");
+    }
+    for (int i = 0; i < 40; i++)
+    {
+        FullInt x = Abs(RandomValue(1 + i % 4)) + FullInt(3 + i);
+        if (i < 20) x = FullInt(3 + i * 97);
+        Mpz mx, e;
+        ToMpz(x, mx.v);
+        mpz_prevprime(e.v, mx.v);
+        CHECK(Same(PrevProbablePrime(x), e.v), "PrevProbablePrime");
+    }
+    for (int n : {0, 1, 2, 3, 10, 63, 64, 93, 94, 100, 1000, 12345, 100000})
+    {
+        Mpz e;
+        mpz_fib_ui(e.v, (unsigned long)n);
+        CHECK(Same(Fibonacci(n), e.v), "Fibonacci");
+        mpz_lucnum_ui(e.v, (unsigned long)n);
+        CHECK(Same(Lucas(n), e.v), "Lucas");
+        mpz_primorial_ui(e.v, (unsigned long)n);
+        CHECK(Same(Primorial(n), e.v), "Primorial");
+    }
+    for (int i = 0; i < 200; i++)
+    {
+        FullInt f = RandomValue(1 + i % 2);
+        if (Abs(f) <= FullInt(1)) f = FullInt(6);
+        if (i % 10 == 0) f = FullInt(1) << (1 + i % 7);
+        FullInt v = RandomValue(1 + i % 4) * Pow(f, (int)(rng() % (i % 5 == 0 ? 70 : 6)));
+        Mpz mv, mf, e;
+        ToMpz(v, mv.v);
+        ToMpz(f, mf.v);
+        int64_t count;
+        FullInt r = RemoveFactor(v, f, count);
+        mp_bitcnt_t want = mpz_remove(e.v, mv.v, mf.v);
+        CHECK(Same(r, e.v) && count == (int64_t)want, "RemoveFactor");
+    }
+    for (int i = 0; i < 300; i++)
+    {
+        FullInt a = RandomValue(1 + i % 5), b = RandomValue(1 + i % 3);
+        if (b.IsZero()) b = FullInt(-5);
+        Mpz ma, mb, q, r;
+        ToMpz(a, ma.v);
+        ToMpz(b, mb.v);
+        FullInt fr, fq = DivRem(a, b, RoundingMode::Floor, fr);
+        mpz_fdiv_qr(q.v, r.v, ma.v, mb.v);
+        CHECK(Same(fq, q.v) && Same(fr, r.v) && Same(Remainder(a, b, RoundingMode::Floor), r.v), "fdiv_qr");
+        fq = DivRem(a, b, RoundingMode::Ceiling, fr);
+        mpz_cdiv_qr(q.v, r.v, ma.v, mb.v);
+        CHECK(Same(fq, q.v) && Same(fr, r.v), "cdiv_qr");
+        FullInt c = i % 2 == 0 ? b * RandomValue(1 + i % 4) : a;
+        Mpz mc;
+        ToMpz(c, mc.v);
+        CHECK(IsDivisible(c, b) == (mpz_divisible_p(mc.v, mb.v) != 0), "IsDivisible");
+        FullInt d = RandomValue(1 + i % 4);
+        Mpz md;
+        ToMpz(d, md.v);
+        mp_bitcnt_t h = mpz_hamdist(ma.v, md.v);
+        int64_t fh = HammingDistance(a, d);
+        CHECK(a.IsNegative() != d.IsNegative() ? fh == INT64_MAX : fh == (int64_t)h, "HammingDistance");
+    }
+    CHECK(IsDivisible(FullInt(0), FullInt(0)) && !IsDivisible(FullInt(5), FullInt(0)), "IsDivisible by 0");
+}
+
 void KernelVersionsCheck()
 {
     using fullnumerics::Tuning;
@@ -2551,6 +2638,7 @@ int main()
     AliasedOutputs();
     ShippedPathsAndThreads();
     BitsAgainstGmp();
+    GmpFunctionsAgainstGmp();
     RootAgainstGmp();
     PrimesAgainstGmp();
     SubCmpNKernel();

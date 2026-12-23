@@ -141,6 +141,7 @@ add_library(fullint STATIC
     src/Tuning.cpp
     src/TuningRun.cpp
     src/NumberTheory.cpp
+    src/Gmp.cpp
     src/DecimalDigits.cpp
     src/Rounding.cpp
     src/Sqrt.cpp

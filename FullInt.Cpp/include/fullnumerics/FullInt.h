@@ -815,8 +815,7 @@ FullInt FlipBit(const FullInt& value, int64_t index);
 int64_t PopCount(const FullInt& value);
 int64_t TrailingZeroCount(const FullInt& value);
 
-// ---- number theory, exact integer roots (the API of 1.0; the bodies come in preview.3 - until
-// then std::logic_error; the arguments are checked already) ----
+// ---- number theory, exact integer roots ----
 // floor(sqrt(value)); std::out_of_range for a negative value
 FullInt IntegerSqrt(const FullInt& value);
 FullInt IntegerSqrtRem(const FullInt& value, FullInt& remainder);   // value = root^2 + remainder
@@ -841,6 +840,25 @@ FullInt Factorial(int n);                               // std::out_of_range for
 FullInt Binomial(const FullInt& n, int k);              // 0 for k < 0 or k > n; std::out_of_range for n < 0
 bool IsProbablePrime(const FullInt& value, int rounds = 0);
 FullInt NextProbablePrime(const FullInt& value);
+
+// ---- GMP's other integer functions, as C# (src/Gmp.cpp) ----
+// the exact quotient (mpz_divexact): divisor must divide dividend, else the result is unspecified;
+// std::domain_error for divisor 0
+FullInt DivExact(const FullInt& dividend, const FullInt& divisor);
+int KroneckerSymbol(const FullInt& a, const FullInt& n);   // mpz_kronecker: every n
+FullInt PrevProbablePrime(const FullInt& value);           // mpz_prevprime; std::out_of_range for value <= 2
+FullInt Fibonacci(int n);                                  // mpz_fib_ui; std::out_of_range for n < 0
+FullInt Lucas(int n);                                      // mpz_lucnum_ui; std::out_of_range for n < 0
+FullInt Primorial(int n);                                  // mpz_primorial_ui; std::out_of_range for n < 0
+// value / factor^count, count the largest such (mpz_remove); 0 gives 0 and count 0;
+// std::out_of_range for factor 0 or ±1
+FullInt RemoveFactor(const FullInt& value, const FullInt& factor, int64_t& count);
+// the remainder / the quotient and remainder of the division rounded by the mode (mpz_fdiv_r,
+// mpz_cdiv_r, mpz_tdiv_r for Floor, Ceiling, Down): dividend = quotient·divisor + remainder
+FullInt Remainder(const FullInt& dividend, const FullInt& divisor, RoundingMode mode);
+FullInt DivRem(const FullInt& dividend, const FullInt& divisor, RoundingMode mode, FullInt& remainder);
+bool IsDivisible(const FullInt& value, const FullInt& divisor);   // mpz_divisible_p: only 0 by 0
+int64_t HammingDistance(const FullInt& a, const FullInt& b);       // mpz_hamdist; INT64_MAX when the signs differ
 
 std::ostream& operator<<(std::ostream& os, const FullInt& value);
 
