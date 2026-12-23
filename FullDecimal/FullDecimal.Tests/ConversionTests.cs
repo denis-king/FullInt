@@ -109,6 +109,30 @@ public class ConversionTests
 
     private static float BitConverterSingle(int bits) => BitConverter.ToSingle(BitConverter.GetBytes(bits), 0);
 
+#if NET
+    // the platform's "R" (the operator on .NET 8) and our own search (netstandard2.0, net48) agree in
+    // digits and scale
+    [TestMethod]
+    public void ShortestRoundTripMatchesR()
+    {
+        var rnd = new Random(1225);
+        var buf = new byte[8];
+        for (int i = 0; i < 100_000; i++)
+        {
+            rnd.NextBytes(buf);
+            double d = BitConverter.ToDouble(buf, 0);
+            if (i % 4 == 0) d = Math.Round(rnd.NextDouble() * Math.Pow(10, rnd.Next(-8, 25)), rnd.Next(0, 6));
+            if (double.IsNaN(d) || double.IsInfinity(d)) continue;
+            FullDecimal r = (FullDecimal)d, own = FullDecimal.ShortestRoundTrip(d, single: false);
+            Assert.AreEqual(r.ToString(CultureInfo.InvariantCulture), own.ToString(CultureInfo.InvariantCulture), $"double {d:R}");
+            float f = BitConverter.ToSingle(buf, 0);
+            if (i % 4 == 1) f = (float)Math.Round(rnd.NextDouble() * Math.Pow(10, rnd.Next(-8, 12)), rnd.Next(0, 4));
+            if (float.IsNaN(f) || float.IsInfinity(f)) continue;
+            Assert.AreEqual(((FullDecimal)f).ToString(CultureInfo.InvariantCulture), FullDecimal.ShortestRoundTrip(f, single: true).ToString(CultureInfo.InvariantCulture), $"float {f:R}");
+        }
+    }
+#endif
+
     [TestMethod]
     public void FromDouble()
     {
@@ -129,9 +153,15 @@ public class ConversionTests
         Assert.AreEqual("1E+20", ((FullDecimal)1e20).ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual("100", ((FullDecimal)100.0).ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual("0", ((FullDecimal)(-0.0)).ToString(CultureInfo.InvariantCulture));
-#if NET
         Assert.AreEqual("5E-324", ((FullDecimal)double.Epsilon).ToString(CultureInfo.InvariantCulture));
-#endif
+        // one rule on every platform (audit I5): the shortest digits, the scale of .NET's round-trip text
+        Assert.AreEqual("0.3333333333333333", ((FullDecimal)(1.0 / 3)).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("1.1805916207174113E+21", ((FullDecimal)Math.Pow(2, 70)).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("10000000000000000", ((FullDecimal)1e16).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("1E+17", ((FullDecimal)1e17).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("123456790", ((FullDecimal)123456789f).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("1E+9", ((FullDecimal)1e9f).ToString(CultureInfo.InvariantCulture));
+        Assert.AreEqual("0.33333334", ((FullDecimal)(1f / 3)).ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual("9007199254740992", FullDecimal.FromDoubleExact(9007199254740992.0).ToString(CultureInfo.InvariantCulture));
         Assert.AreEqual(1074, FullDecimal.FromDoubleExact(double.Epsilon).Scale);
         Assert.ThrowsException<OverflowException>(() => (FullDecimal)double.NaN);

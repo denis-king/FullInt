@@ -28,6 +28,9 @@ The first preview: the arithmetic of the type, C# and C++.
   apart (`Atan2(1E+1000000000, 1)`), exact powers and logarithms of powers of ten, operands at the
   scale limits, conversions far out of an integer type's range; a function's working precision is
   bounded (an unrecognized exact case throws instead of running on).
+- `(FullDecimal)double` / `float`: the same digits and scale on .NET 8, .NET Framework and in C++;
+  `(Half)x` rounded once; `x == fullInt` by value (`x == null` false); C++ `Pow(x, double)` does not
+  compile (it used to truncate the exponent to an int).
 - Generic math on .NET 8: `INumber`, `ISignedNumber`, `IFloatingPoint` (constants at 19 digits),
   `CreateChecked` / `CreateSaturating` / `CreateTruncating`; `++` / `--`.
 - System.Text.Json on .NET 8: written as a string of the invariant text, read from a string or a

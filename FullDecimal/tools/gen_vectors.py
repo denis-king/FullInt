@@ -1939,6 +1939,48 @@ def gen_func(name):
     return out
 
 
+def gen_double():
+    rnd = random.Random(f"{SEED}:double")
+    rule = ["(FullDecimal)double: the shortest decimal that converts back (the closest of the shortest); the scale",
+            "of .NET's round-trip text: below 10^17 an integer keeps its zeros (scale 0), from 10^17 the digits keep",
+            "their own scale; the same on every platform and in C++ (audit I5)"]
+    out = Out("double", rule, "double <IEEE 754 bits, 16 hex digits> result",
+              "Python repr (the shortest round trip, the closest of the shortest) with the scale rule", "stage 10.1")
+    import struct
+
+    def case(d):
+        if d != d or d in (float("inf"), float("-inf")):
+            return
+        bits = struct.unpack("<Q", struct.pack("<d", d))[0]
+        if d == 0:
+            out.add(f"double {bits:016x} 0e0")
+            return
+        t = decimal.Decimal(repr(d)).as_tuple()
+        digits = "".join(map(str, t.digits)).rstrip("0") or "0"
+        zeros = len("".join(map(str, t.digits))) - len(digits)
+        n = len(digits)
+        e = t.exponent + zeros + n - 1                 # the leading digit at 10^e
+        scale = n - 1 - e
+        m = int(digits)
+        if 0 <= e < 17 and scale < 0:
+            m *= 10**(-scale)
+            scale = 0
+        out.add(f"double {bits:016x} {fmt((-m if t.sign else m, scale))}")
+
+    out.section("hand-picked")
+    for d in [0.1, 1.0 / 3, 2.0**70, 1e16, 1e17, 100.0, 1e20, -0.0, 5e-324, 1.7976931348623157e308, 2.2250738585072014e-308,
+              123456789012345680.0, 9007199254740993.0, 0.3, 1e-5, 1e-4, 12345.678, -2.5]:
+        case(d)
+    out.section("random bit patterns and rounded decimals")
+    for i in range(3000):
+        if i % 3 == 0:
+            d = round(rnd.random() * 10**rnd.randint(-8, 25), rnd.randint(0, 6))
+        else:
+            d = struct.unpack("<d", rnd.getrandbits(64).to_bytes(8, "little"))[0]
+        case(d)
+    return out
+
+
 GENERATORS = [
     ("add", lambda: gen_exact("add")),
     ("sub", lambda: gen_exact("sub")),
@@ -1960,6 +2002,7 @@ GENERATORS = [
     ("logb", gen_logb),
     ("powf", gen_powf),
     ("trig", gen_trig),
+    ("double", gen_double),
 ]
 
 

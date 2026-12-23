@@ -72,6 +72,13 @@ namespace FullNumerics
             long ea = pa - 1 - a.Scale, eb = pb - 1 - b.Scale;
             long eq = ea - eb - (CompareLeading(ma, pa, mb, pb) < 0 ? 1 : 0);
             long w = digits > 0 ? digits : Math.Max(DefaultDigits, eq + 1);
+            if (digits == 0 && w > pa + pb + 64)
+            {
+                // the default precision raised by the integer digits: an exact quotient of the mantissas
+                // is the answer at the ideal scale, unbuilt powers of ten (1E+1000000000 / 1, as C++)
+                var (q0, r0) = FullInt.DivRem(ma, mb);
+                if (r0.IsZero && q0.GetDecimalDigitCount() <= w) return FromMantissa(negative ? -q0 : q0, CheckScale(ideal), copy: false);
+            }
             CheckDigits(w);
             // q = |a| / |b| · 10^k with exactly w digits: the result scale w − 1 − eq
             long scale = w - 1 - eq;

@@ -124,7 +124,9 @@ uint64_t PowMod(uint64_t b, uint64_t e) noexcept
     return r;
 }
 
-const uint64_t Inv10 = PowMod(10, HashP - 2);
+// 10^-1 mod p, a constant (a dynamic initializer would run after other translation units' static
+// containers used it, audit I9): p ≡ 1 (mod 10), so (9p + 1) / 10; the tests check 10 · Inv10 ≡ 1
+constexpr uint64_t Inv10 = 2075258708292324556ull;
 
 uint64_t Pow10Word(int k) noexcept
 {
@@ -464,6 +466,14 @@ FullDecimal DivideCore(const FullDecimal& a, const FullDecimal& b, int32_t digit
     int64_t ea = pa - 1 - a.Scale(), eb = pb - 1 - b.Scale();
     int64_t eq = ea - eb - (CompareLeading(ma, pa, mb, pb) < 0 ? 1 : 0);
     int64_t w = digits > 0 ? digits : std::max<int64_t>(FullDecimal::DefaultDigits, eq + 1);
+    if (digits == 0 && w > pa + pb + 64)
+    {
+        // the default precision raised by the integer digits: an exact quotient of the mantissas at the
+        // ideal scale (C# DivideCore)
+        FullInt r0;
+        FullInt q0 = DivRem(ma, mb, r0);
+        if (r0.IsZero() && q0.GetDecimalDigitCount() <= w) return FullDecimal(negative ? -q0 : q0, FullDecimal::CheckScale(ideal));
+    }
     FullDecimal::CheckDigits(w);
     int64_t scale = w - 1 - eq;
     int64_t k = scale - ideal;
@@ -670,20 +680,52 @@ FullDecimal::operator float() const
     return std::bit_cast<float>(bits);
 }
 
+namespace {
+
+// the shortest round-trip digits (std::to_chars in scientific form: the closest of the shortest) with
+// C#'s scale rule: below 10^17 (10^9 for a float) an integer keeps its zeros, otherwise the digits keep
+// their own scale (C# ScaleOfShortest)
+FullDecimal FromShortestScientific(std::string_view sci, bool single)
+{
+    size_t e = sci.find('e');
+    std::string digits;
+    bool negative = false;
+    for (size_t i = 0; i < e; i++)
+    {
+        if (sci[i] == '-') negative = true;
+        else if (sci[i] != '.') digits += sci[i];
+    }
+    int exponent = std::stoi(std::string(sci.substr(e + 1)));
+    while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
+    int64_t n = (int64_t)digits.size();
+    int64_t scale = n - 1 - exponent;
+    FullInt m = FullInt::Parse(digits);
+    if (m.IsZero()) return FullDecimal();
+    int limit = single ? 9 : 17;
+    if (exponent >= 0 && exponent < limit && scale < 0)
+    {
+        m = MultiplyByPow10(m, (int)-scale);
+        scale = 0;
+    }
+    return FullDecimal(negative ? -m : m, (int32_t)scale);
+}
+
+}  // namespace
+
 FullDecimal FullDecimal::FromDouble(double value)
 {
     if (!std::isfinite(value)) throw std::overflow_error("FullDecimal: NaN and the infinities have no decimal value.");
     char buf[64];
-    auto res = std::to_chars(buf, buf + sizeof buf, value);   // the shortest round trip
-    return Parse(std::string_view(buf, (size_t)(res.ptr - buf)));
+    auto res = std::to_chars(buf, buf + sizeof buf, value, std::chars_format::scientific);   // the shortest round trip
+    return FromShortestScientific(std::string_view(buf, (size_t)(res.ptr - buf)), false);
 }
 
 FullDecimal FullDecimal::FromFloat(float value)
 {
     if (!std::isfinite(value)) throw std::overflow_error("FullDecimal: NaN and the infinities have no decimal value.");
     char buf[64];
-    auto res = std::to_chars(buf, buf + sizeof buf, value);
-    return Parse(std::string_view(buf, (size_t)(res.ptr - buf)));
+    auto res = std::to_chars(buf, buf + sizeof buf, value, std::chars_format::scientific);
+    return FromShortestScientific(std::string_view(buf, (size_t)(res.ptr - buf)), true);
 }
 
 FullDecimal FullDecimal::FromDoubleExact(double value)

@@ -156,6 +156,42 @@ public class AuditScenarioTests
     }
 
     [TestMethod]
+    public void StepB_Parity()
+    {
+        // I10: the default division with a quotient of many integer digits, exact: unbuilt powers of ten
+        Assert.AreEqual("1E+1000000000", S(Fast(() => D("1E+1000000000") / 1)));
+        Assert.AreEqual("1.23456789012345678901234567890E+1000000000", S(Fast(() => D("1.23456789012345678901234567890E+1000000000") / 1)));
+        Assert.AreEqual("6.1728394506172839450617283945E+999999999", S(Fast(() => D("1.23456789012345678901234567890E+1000000000") / 2)));
+        FastOverflow(() => D("1E+1000000000") / 3);                 // inexact: a billion integer digits
+        // M4: a null FullInt equals no FullDecimal
+        FullInt? none = null;
+        Assert.IsFalse(D("1.5") == none);
+        Assert.IsTrue(D("1.5") != none);
+        Assert.IsFalse(none == FullDecimal.Zero);
+        Assert.IsTrue(D("3.0") == new FullInt(3));
+        Assert.IsTrue(new FullInt(3) != D("3.5"));
+#if NET8_0_OR_GREATER
+        // M1: Half rounded once: 1 + 2^-11 + 2^-60 lies above the midpoint of 1 and 1 + 2^-10 (through
+        // double it would round to that midpoint, then to even: 1)
+        FullDecimal v = FullDecimal.FromDoubleExact(1 + Math.Pow(2, -11)) + FullDecimal.FromDoubleExact(Math.Pow(2, -60));
+        Assert.AreEqual(BitConverter.UInt16BitsToHalf(0x3C01), (Half)v);
+        Assert.AreEqual((Half)1, (Half)FullDecimal.FromDoubleExact(1 + Math.Pow(2, -11)));   // the midpoint: to even
+        Assert.AreEqual(Half.PositiveInfinity, (Half)D("65520"));
+        Assert.AreEqual(Half.MaxValue, (Half)D("65519.99"));
+        Assert.AreEqual(Half.Epsilon, (Half)D("5.97E-8"));
+        Assert.AreEqual((Half)0, (Half)D("2.98E-8"));
+        Assert.AreEqual(-Half.Epsilon, (Half)D("-2.99E-8"));
+        var rnd = new Random(1223);
+        for (int i = 0; i < 20000; i++)
+        {
+            double d = (rnd.NextDouble() - 0.5) * Math.Pow(2, rnd.Next(-30, 18));
+            Assert.AreEqual((Half)d, (Half)FullDecimal.FromDoubleExact(d), $"{d:R}");   // .NET rounds double to Half once
+        }
+        FastOverflow(() => (object)(Int128)D("1E+1000000000"));
+#endif
+    }
+
+    [TestMethod]
     public void I6_ConstantsAreTheRoundedValues()
     {
 #if NET8_0_OR_GREATER

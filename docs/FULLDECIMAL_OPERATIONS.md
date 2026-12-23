@@ -29,7 +29,7 @@ What stays the same: `FullDecimal` is an immutable struct with value semantics; 
 | `FullInt` (implicit) | `FullDecimal x = big;` | Scale 0, the value copied; `ArgumentNullException` for `null` |
 | `decimal` (implicit) | `FullDecimal x = 1.50m;` | The same value and scale (`1.50`); `-0.00m` gives `0.00` |
 | Mantissa and scale | `new FullDecimal(150, 2)`, `new FullDecimal(fullInt, -3)` | mantissa × 10^(−scale) (`long` or `FullInt`, copied); `OverflowException` when \|scale\| > `MaxScale` |
-| `double`, `float` (explicit) | `(FullDecimal)0.1` | The shortest decimal that converts back: `0.1`; `1e20` gives `1E+20` (scale −20); −0 gives 0. NaN and the infinities throw `OverflowException` |
+| `double`, `float` (explicit) | `(FullDecimal)0.1` | The shortest decimal that converts back (the closest of the shortest): `0.1`, `1.0 / 3` gives `0.3333333333333333`. The scale is that of .NET's round-trip text: below 10^17 (10^9 for `float`) an integer keeps its zeros (`100.0` gives `100`, `1e16` gives `10000000000000000`), from there the digits keep their own scale (`1e20` gives `1E+20`, scale −20; 2^70 gives `1.1805916207174113E+21`). The same on .NET 8, .NET Framework and in C++. −0 gives 0. NaN and the infinities throw `OverflowException` |
 | `FullDecimal.FromDoubleExact(d)` | `FromDoubleExact(0.1)` | The exact value: `0.1000000000000000055511151231257827021181583404541015625` |
 | Text | `FullDecimal.Parse("19.99")`, `TryParse(s, out x)` | See [Text](#text) |
 | Constants | `FullDecimal.Zero`, `One`, `MinusOne` | Scale 0 |
@@ -59,7 +59,7 @@ What stays the same: `FullDecimal` is an immutable struct with value semantics; 
 
 | Operator / method | Semantics |
 |---|---|
-| `a / b`, `FullDecimal.Divide(a, b)` | The default precision: max(19, the integer digits of the quotient) significant digits (`FullDecimal.DefaultDigits` = 19), half to even. **Never rounds left of the point**, decided by the value only: `x / 1 == x` and `x / 1.0 == x` for integers of any length |
+| `a / b`, `FullDecimal.Divide(a, b)` | The default precision: max(19, the integer digits of the quotient) significant digits (`FullDecimal.DefaultDigits` = 19), half to even. **Never rounds left of the point**, decided by the value only: `x / 1 == x` and `x / 1.0 == x` for integers of any length (`1E+1000000000 / 1` too: an exact quotient of the mantissas is not widened to its integer digits) |
 | `Divide(a, b, digits)`, `Divide(a, b, digits, mode)` (`RoundingMode` or `MidpointRounding`) | Exactly `digits` significant digits by the mode, also left of the point: `Divide(1000, 3, 2)` is `3.3E+2` |
 | `FullDecimal.DivRem(a, b)` | A `(Quotient, Remainder)` tuple: the quotient truncated toward zero with scale 0, the remainder a − b·q: `DivRem(7.5, 2)` is `(3, 1.5)` |
 | `a % b`, `FullDecimal.Remainder(a, b)` | The remainder of `DivRem`: the sign of the dividend, the larger of the two scales (`-7.5 % 2` is `-1.5`, `7.50 % 2` is `1.50`). Exact, independent of any precision |
@@ -122,7 +122,7 @@ Every `mode` parameter takes a `RoundingMode` or a `MidpointRounding` (`ToEven` 
 
 | Member | Semantics |
 |---|---|
-| `==`, `!=`, `<`, `<=`, `>`, `>=`, `Compare(a, b)`, `CompareTo` | By value: `1.5 == 1.50`, zeros of any scale are equal. With integers, `FullInt` and `decimal` through the implicit conversions. `IComparable<FullDecimal>`, `IComparable` (`null` is below every value; another type throws `ArgumentException`), `IEquatable<FullDecimal>` |
+| `==`, `!=`, `<`, `<=`, `>`, `>=`, `Compare(a, b)`, `CompareTo` | By value: `1.5 == 1.50`, zeros of any scale are equal. With integers, `FullInt` and `decimal` through the implicit conversions; `x == fullInt` compares by value, and a `null` FullInt equals no FullDecimal (`x == null` is false, `x != null` true). `IComparable<FullDecimal>`, `IComparable` (`null` is below every value; another type throws `ArgumentException`), `IEquatable<FullDecimal>` |
 | `Equals(object)` | True only for a `FullDecimal` of the same value |
 | `GetHashCode()` | Equal values, equal hashes (`1.5` and `1.50`), whatever the scale and the length; not stable across versions |
 
@@ -201,7 +201,7 @@ The functions (roots, `Exp`, the logarithms, `Pow`, trigonometry) work in binary
 
 ## Generic math and JSON (.NET 8 build)
 
-- **Generic math:** `INumber<FullDecimal>`, `ISignedNumber<FullDecimal>`, `IFloatingPoint<FullDecimal>`, as `decimal`. `Radix` is 10; `IsInteger(1.00)` and `IsInteger(1E+3)` are true; the constants `E`, `Pi`, `Tau` of `IFloatingPointConstants` are the 19-digit values (other precisions: `FullDecimal.Pi(digits)`, `E(digits)`). `CreateChecked` / `CreateSaturating` / `CreateTruncating`: from integers, `Int128`, FullInt, BigInteger and `decimal` exactly, from `double` / `float` / `Half` the shortest decimal (NaN and infinities throw); to integers the fraction is dropped first, then checked throws, saturating clamps, truncating wraps. The exponent of `IFloatingPoint` is −Scale, the significand \|Mantissa\|. The function interfaces (`IExponentialFunctions` and the like) are not implemented yet.
+- **Generic math:** `INumber<FullDecimal>`, `ISignedNumber<FullDecimal>`, `IFloatingPoint<FullDecimal>`, as `decimal`. `Radix` is 10; `IsInteger(1.00)` and `IsInteger(1E+3)` are true; the constants `E`, `Pi`, `Tau` of `IFloatingPointConstants` are the 19-digit values (other precisions: `FullDecimal.Pi(digits)`, `E(digits)`). `CreateChecked` / `CreateSaturating` / `CreateTruncating`: from integers, `Int128`, FullInt, BigInteger and `decimal` exactly, from `double` / `float` / `Half` the shortest decimal (NaN and infinities throw); to `Half` correctly rounded once (not through `double`); to integers the fraction is dropped first, then checked throws, saturating clamps, truncating wraps. The exponent of `IFloatingPoint` is −Scale, the significand \|Mantissa\|. The function interfaces (`IExponentialFunctions` and the like) are not implemented yet.
 - **`++` / `--`** (every target, C++ too) add or subtract 1 keeping the scale: `1.50` becomes `2.50`.
 - **JSON (`System.Text.Json`):** `FullDecimalJsonConverter` is on the type. A value is written as a JSON string of its invariant text (`"19.90"`, `"1E+3"`, the `+` escaped by the default encoder), as FullInt is, so JavaScript readers keep every digit; a string or a number is read with the scale as written. Dictionary keys work.
 

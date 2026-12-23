@@ -86,6 +86,13 @@ namespace FullNumerics
 
         public static bool operator ==(FullDecimal left, FullDecimal right) => left.Equals(right);
         public static bool operator !=(FullDecimal left, FullDecimal right) => !left.Equals(right);
+
+        // against a FullInt (a class): by value, a null FullInt equal to no FullDecimal, so `x == null`
+        // is false instead of a conversion throwing ArgumentNullException (audit M4)
+        public static bool operator ==(FullDecimal left, FullInt? right) => right is not null && Compare(left, FromMantissa(right, 0, copy: false)) == 0;
+        public static bool operator !=(FullDecimal left, FullInt? right) => !(left == right);
+        public static bool operator ==(FullInt? left, FullDecimal right) => right == left;
+        public static bool operator !=(FullInt? left, FullDecimal right) => !(right == left);
         public static bool operator <(FullDecimal left, FullDecimal right) => Compare(left, right) < 0;
         public static bool operator >(FullDecimal left, FullDecimal right) => Compare(left, right) > 0;
         public static bool operator <=(FullDecimal left, FullDecimal right) => Compare(left, right) <= 0;

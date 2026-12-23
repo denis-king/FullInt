@@ -185,6 +185,12 @@ FullDecimal RootN(const FullDecimal& value, int32_t degree, int32_t digits, Roun
 // or Divide(1, value^|exponent|, digits, mode). std::domain_error for 0 to a negative power.
 FullDecimal Pow(const FullDecimal& value, int32_t exponent);
 FullDecimal Pow(const FullDecimal& value, int32_t exponent, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+// a floating-point exponent would silently become an int (Pow(x, 0.5) == Pow(x, 0)): pass a
+// FullDecimal (Pow(x, FullDecimal::FromDouble(0.5)) or Pow(x, FullDecimal::Parse("0.5")))
+template <std::floating_point T>
+FullDecimal Pow(const FullDecimal& value, T exponent) = delete;
+template <std::floating_point T>
+FullDecimal Pow(const FullDecimal& value, T exponent, int32_t digits, RoundingMode mode = RoundingMode::HalfEven) = delete;
 
 // The exponential, the logarithms and the fractional power (C# FullDecimal.Functions.cs, stage 9b):
 // correctly rounded to exactly `digits` significant digits in every mode (the default 19, strict).

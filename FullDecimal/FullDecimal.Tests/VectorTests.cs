@@ -57,6 +57,14 @@ public class VectorTests
         private static string Short(string s) => s.Length <= 160 ? s : s.Substring(0, 160) + "...";
     }
 
+    [TestMethod]
+    public void Double() => RunFile("double", (p, line, r) =>
+    {
+        double d = BitConverter.Int64BitsToDouble(unchecked((long)ulong.Parse(p[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
+        r.Expect("double", Show((FullDecimal)d), p[2], line);
+        r.Expect("double/own", Show(FullDecimal.ShortestRoundTrip(d, single: false)), p[2], line);
+    }, numbers: 0);
+
     private static void RunFile(string op, Action<string[], string, Report> check, int numbers = 2)
     {
         var report = new Report();

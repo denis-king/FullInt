@@ -132,50 +132,70 @@ namespace FullNumerics
         }
 
         /// <summary>
-        /// The shortest decimal that converts back to the same double (0.1 gives 0.1, 1E+20 gives
-        /// 1E+20 with scale −20); −0 gives 0. OverflowException for NaN and the infinities.
+        /// The shortest decimal that converts back to the same double (the closest of the shortest):
+        /// 0.1 gives 0.1. The scale is that of .NET's round-trip text: below 10^17 an integer keeps its
+        /// zeros (100.0 gives 100), from 10^17 the digits keep their own scale (1E+20 has scale −20).
+        /// The same on every platform and in C++. −0 gives 0; OverflowException for NaN and the
+        /// infinities.
         /// </summary>
         public static explicit operator FullDecimal(double value)
         {
             if (double.IsNaN(value) || double.IsInfinity(value)) throw new OverflowException("FullDecimal: NaN and the infinities have no decimal value.");
-            FullDecimal r = Parse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
-#if !NETCOREAPP3_0_OR_GREATER
-            // .NET Framework: "R" is checked by its own parser, which does not always round
-            // correctly; checked here by the correctly rounded conversion instead
-            if ((double)r != value) r = ShortestFromExact(FromDoubleExact(value), value);
+#if NETCOREAPP3_0_OR_GREATER
+            // "R" is the shortest round trip here and its text form is the scale rule; a test checks
+            // it against ShortestRoundTrip
+            return Parse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+#else
+            return ShortestRoundTrip(value, single: false);
 #endif
-            return r;
         }
 
-        /// <summary>The shortest decimal that converts back to the same float; OverflowException for NaN and the infinities.</summary>
+        /// <summary>
+        /// The shortest decimal that converts back to the same float; integers below 10^9 keep their
+        /// zeros. OverflowException for NaN and the infinities.
+        /// </summary>
         public static explicit operator FullDecimal(float value)
         {
             if (float.IsNaN(value) || float.IsInfinity(value)) throw new OverflowException("FullDecimal: NaN and the infinities have no decimal value.");
-            FullDecimal r = Parse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
-#if !NETCOREAPP3_0_OR_GREATER
-            if ((float)r != value) r = ShortestFromExact(FromDoubleExact(value), value, single: true);
+#if NETCOREAPP3_0_OR_GREATER
+            return Parse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture);
+#else
+            return ShortestRoundTrip(value, single: true);
 #endif
-            return r;
         }
 
-#if !NETCOREAPP3_0_OR_GREATER
-        // the fewest significant digits that convert back (17 always do for a double, 9 for a float):
-        // the exact value rounded to n digits, both neighbours of that tried
-        private static FullDecimal ShortestFromExact(FullDecimal exact, double value, bool single = false)
+        // The fewest significant digits that convert back (17 always do for a double, 9 for a float),
+        // the closest of them: the exact value rounded to n digits is the closest n-digit decimal; when
+        // it does not convert back, one neighbour still may (both cannot without it). Then the scale
+        // rule (ScaleOfShortest). Independent of the platform's formatting (.NET Framework's "R" is not
+        // always the shortest).
+        internal static FullDecimal ShortestRoundTrip(double value, bool single)
         {
+            if (value == 0) return default;
+            FullDecimal exact = FromDoubleExact(value);
             for (int n = 1; n <= 17; n++)
             {
                 FullDecimal c = RoundToPrecision(exact, n, RoundingMode.HalfEven);
-                if (Back(c)) return c;
+                if (Back(c)) return ScaleOfShortest(c, single);
                 FullDecimal step = new FullDecimal(1, c.Scale);
-                if (Back(c + step)) return (c + step);
-                if (Back(c - step)) return (c - step);
+                if (Back(c + step)) return ScaleOfShortest(c + step, single);
+                if (Back(c - step)) return ScaleOfShortest(c - step, single);
             }
             return exact;
 
             bool Back(FullDecimal x) => single ? (float)x == (float)value : (double)x == value;
         }
-#endif
+
+        // the shortest digits d (no trailing zeros) with the leading digit at 10^e: below 10^17 (10^9 for
+        // a float) an integer is written out (scale 0), otherwise the digits keep their scale n − 1 − e
+        internal static FullDecimal ScaleOfShortest(FullDecimal c, bool single)
+        {
+            FullDecimal d = c.StripTrailingZeros();
+            long n = d.Precision, e = n - 1 - d.Scale;
+            int limit = single ? 9 : 17;
+            if (e >= 0 && e < limit && d.Scale < 0) return FromMantissa(FullInt.MultiplyByPow10(d.MantissaRef(), -d.Scale), 0, copy: false);
+            return d;
+        }
 
         /// <summary>
         /// The exact value of the double (every double is a finite decimal): 0.1 gives

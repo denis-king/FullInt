@@ -118,9 +118,27 @@ namespace FullNumerics
 
         public static implicit operator FullDecimal(Int128 value) => new FullDecimal((FullInt)value, 0);
         public static implicit operator FullDecimal(UInt128 value) => new FullDecimal((FullInt)value, 0);
-        public static explicit operator Int128(FullDecimal value) => (Int128)value.TruncatedInteger();
-        public static explicit operator UInt128(FullDecimal value) => (UInt128)value.TruncatedInteger();
-        public static explicit operator Half(FullDecimal value) => (Half)(double)value;   // ±65504 at most: one more rounding is exact
+        public static explicit operator Int128(FullDecimal value) => (Int128)value.TruncatedSmall();
+        public static explicit operator UInt128(FullDecimal value) => (UInt128)value.TruncatedSmall();
+
+        /// <summary>Correctly rounded (half to even, once: not through double); ±infinity beyond ±65504.</summary>
+        public static explicit operator Half(FullDecimal value)
+        {
+            if (value.IsZero) return (Half)0;
+            ToBinary(in value, 11, -14, out ulong mantissa, out int exponent, out bool infinite);
+            ushort bits;
+            if (infinite) bits = 0x7C00;
+            else if (mantissa == 0) bits = 0;
+            else
+            {
+                int len = 64 - FullHelper.LeadingZeroCount(mantissa);
+                int lead = len - 1 + exponent;
+                if (lead >= -14) bits = (ushort)(((lead + 15) << 10) | (int)((mantissa << (11 - len)) & 0x3FF));
+                else bits = (ushort)(mantissa << (exponent + 24));     // subnormal: exponent ≥ −24
+            }
+            if (value.IsNegative) bits |= 0x8000;
+            return BitConverter.UInt16BitsToHalf(bits);
+        }
         public static explicit operator FullDecimal(Half value) => (FullDecimal)(double)value;
 
         // ---- the conversions of generic math (CreateChecked / CreateSaturating / CreateTruncating) ----

@@ -539,11 +539,13 @@ Round; `gmpy2`; `allcr`).
 | Q12 | A convenience precision form in words | later |
 | Q13b | The function interfaces of generic math (`IRootFunctions`, `IPowerFunctions`, `IExponentialFunctions`, `ILogarithmicFunctions`, `ITrigonometricFunctions`, `IHyperbolicFunctions`): they also need `Hypot`, `ExpM1`, `Exp2`, `Exp10`, `LogP1`, `SinPi`, `SinCos`, … | later (extend-only) |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
-| Q16 | `(FullDecimal)double`: one rule on net8, net48 and C++ (audit I5). Proposed: the shortest round-trip text by our own algorithm on every platform, never the platform's `"R"` | 10.1 |
 | Q17 | JSON on the netstandard2.0 build (net48, .NET 6/7): today `JsonSerializer` writes the public properties and reads back 0 (audit I8). Proposed: document for 0.1 and decide together with FullInt, which has the same gap | 10.1 (doc), with FullInt 1.0 |
 | Q18 | `DefaultDigits`, `MaxScale` are `public const` (audit M3): the value is baked into callers. Proposed: static read-only properties, keeps Q10 open | 10.1 |
 | Q19 | Functions, formats and generic math in 0.1-preview (audit question 11). Proposed: yes, once 10.1 step A is done | 10.1 |
 | Q20 | Remove `FullDecimal.Prototype`. Proposed: at stage 11, when `FullDecimal.Benchmarks` takes over its libmpdec / ExtendedNumerics benchmarks; history keeps it | 11 |
+
+Closed by 10.1 step B (§29.6): **Q16** (`(FullDecimal)double`: the shortest round trip, the closest of
+the shortest, with the scale of .NET's round-trip text, on every platform and in C++).
 
 Closed by 10 (§28): **Q6** (JSON: a string of the invariant text, as FullInt; a string or a number
 read), **Q13** first part (`IFloatingPoint` with the 19-digit constants as explicit members).
@@ -1470,7 +1472,7 @@ Order A → B → C → E; D runs alongside. C# first, the C++ mirror in the sam
   - Tests: each scenario of §29.2 under a per-case timeout; new vector classes (I15): base 1, powers
     of ten with large exponents, exact logarithms with q > 1000, `Atan2` with exponent gaps up to
     10^9, operands near ±`MaxScale`.
-- **B. Parity and platforms (I5, I6, I9, I10, I11, M1, M4).** One `double` rule (Q16) with our own
+- **B. Parity and platforms (I5, I6, I9, I10, I11, M1, M4).** ✅ done (§29.6) One `double` rule (Q16) with our own
   shortest round-trip search; the 19-digit constants as literals; `constexpr Inv10`; C++ `x / 1` as
   C#; `Pow(const FullDecimal&, double) = delete` in C++; `(Half)` through one rounding; `x == null`
   decided (an `[Obsolete(error)]` overload or documented).
@@ -1553,3 +1555,31 @@ limit).
 
 Tests: C# 83 on net8, 76 on net48; C++ 671,112 checks under MSVC and GCC 13; the libmpdec harness
 45,773 checks; all pass.
+
+### 29.6 Step B results (2026-12-23)
+
+- **I5, Q16 closed: one `double` rule.** The digits are the shortest round trip, the closest of the
+  shortest; the scale is that of .NET's `"R"` text (the rule the .NET 8 operator already followed):
+  for a leading digit at 10^e with 0 ≤ e < 17 (9 for `float`) an integer keeps its zeros, scale 0;
+  otherwise the digits keep their own scale. .NET 8 keeps `"R"` (correct there, and a test checks it
+  against our own search on 100,000 random doubles and floats, digits and scale); netstandard2.0
+  (net48, .NET 6/7) always takes our own search, `ShortestRoundTrip` (the exact value rounded to n
+  digits for n = 1.., a neighbour tried, the correctly rounded conversion back), so .NET Framework's
+  17-digit `"R"` no longer leaks (`1.0 / 3` gives 16 digits there too); C++ takes `std::to_chars` in
+  scientific form (the shortest, closest) and the same scale rule, so 2^70 is no longer 22 exact
+  digits. A new vector file `double.txt` (2,834 doubles: bit patterns, rounded decimals, edges) from
+  Python's `repr` with the scale rule checks all three.
+- **I9:** C++ `Inv10` is a `constexpr` literal ((9p + 1) / 10), no dynamic initializer.
+- **I10:** the default division whose precision is raised by the integer digits first tries the
+  exact quotient of the mantissas, at the ideal scale (`1E+1000000000 / 1`, also a long mantissa,
+  in C# and C++; C# had only the one-word case); an inexact one still meets the resource rule.
+- **I11:** C++ `Pow(x, double)` (and with digits) is deleted by a floating-point template, so
+  `Pow(x, 0.5)` no longer compiles to `Pow(x, 0)`; `Pow(x, int64_t)` still compiles (concepts in the
+  tests check both).
+- **M1:** `(Half)x` is correctly rounded once (`ToBinary` with 11 bits), not through `double`.
+- **M4:** `==` / `!=` with a `FullInt` compare by value, and a `null` FullInt equals no FullDecimal:
+  `x == null` is false instead of a conversion throwing.
+- `(Int128)` / `(UInt128)` decide 40+ integer digits before building, as the other integer types.
+
+Tests: C# 86 on net8, 78 on net48; C++ 673,959 checks under MSVC and GCC 13; all pass.
+

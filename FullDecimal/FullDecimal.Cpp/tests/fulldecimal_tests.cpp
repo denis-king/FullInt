@@ -288,6 +288,12 @@ static void Conversions()
     Expect("0.1f", FullDecimal::FromFloat(0.1f).ToString(), "0.1", "FromFloat");
     Expect("exact 0.1", FullDecimal::FromDoubleExact(0.1).ToString(), "0.1000000000000000055511151231257827021181583404541015625", "FromDoubleExact");
     Expect("1e20", FullDecimal::FromDouble(1e20).ToString(), "1E+20", "FromDouble 1e20");
+    Expect("2^70", FullDecimal::FromDouble(std::ldexp(1.0, 70)).ToString(), "1.1805916207174113E+21", "FromDouble 2^70");
+    Expect("1e16", FullDecimal::FromDouble(1e16).ToString(), "10000000000000000", "FromDouble 1e16");
+    Expect("100", FullDecimal::FromDouble(100.0).ToString(), "100", "FromDouble 100");
+    Expect("123456789f", FullDecimal::FromFloat(123456789.0f).ToString(), "123456790", "FromFloat");
+    Expect("1e9f", FullDecimal::FromFloat(1e9f).ToString(), "1E+9", "FromFloat 1e9");
+    Expect("1/3f", FullDecimal::FromFloat(1.0f / 3).ToString(), "0.33333334", "FromFloat 1/3");
     Check((double)FullDecimal::Parse("1e400") == HUGE_VAL && (double)FullDecimal::Parse("1e-400") == 0.0, "range ends");
     Throws<std::overflow_error>([] { FullDecimal::FromDouble(NAN); }, "NaN");
     // to the integers, truncated
@@ -594,6 +600,12 @@ static std::string Timed(const char* what, F f)
     return r;
 }
 
+// I11: a floating-point exponent does not compile (it used to become an int); an int64_t one still does
+template <class T> concept PowWithDouble = requires(T x) { fullnumerics::Pow(x, 0.5); };
+template <class T> concept PowWithDoubleDigits = requires(T x) { fullnumerics::Pow(x, 0.5f, 5); };
+template <class T> concept PowWithInt64 = requires(T x) { fullnumerics::Pow(x, int64_t{2}); };
+static_assert(!PowWithDouble<FullDecimal> && !PowWithDoubleDigits<FullDecimal> && PowWithInt64<FullDecimal>);
+
 static void AuditScenarios()
 {
     using fullnumerics::RoundingMode;
@@ -638,6 +650,11 @@ static void AuditScenarios()
     Check(static_cast<int>(P("5.9")) == 5, "I7 5.9");
     // I12
     Expect("1E+1000000 / 1", Timed("I12", [&] { return P("1E+1000000") / one; }), "1E+1000000", "I12");
+    Expect("long / 1", Timed("I10a", [&] { return P("1.23456789012345678901234567890E+1000000000") / one; }), "1.23456789012345678901234567890E+1000000000", "I10");
+    Expect("1E+1e9 / 1", Timed("I10b", [&] { return P("1E+1000000000") / one; }), "1E+1000000000", "I10");
+    Expect("1E+1e9 / 3", Timed("I10c", [&] { return P("1E+1000000000") / three; }), "!Overflow", "I10");
+    // I9: equal values, equal hashes across scales (10 · Inv10 = 1 mod p)
+    Check(std::hash<FullDecimal>{}(P("1.5")) == std::hash<FullDecimal>{}(P("1.5000000000")), "I9 hash");
     // M2
     Expect("Add far zero", Timed("M2", [&] { return fullnumerics::Add(P("1E+600000000"), P("0E-600000000"), 10, RoundingMode::HalfEven); }), "1.000000000E+600000000", "M2");
     Expect("Add 1.5 0.00", fullnumerics::Add(P("1.5"), P("0.00"), 10, RoundingMode::HalfEven).ToString(), "1.50", "M2");
@@ -660,6 +677,10 @@ int main()
     Functions();
     Vectors9c();
     AuditScenarios();
+    RunFile("double", [](auto& f, auto& line) {
+        double d = std::bit_cast<double>(std::stoull(f[1], nullptr, 16));
+        Expect("double", Show(FullDecimal::FromDouble(d)), f[2], line);
+    }, 0);
     std::printf("fulldecimal_tests: %ld checks, %ld failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
