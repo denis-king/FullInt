@@ -141,6 +141,11 @@ void Multiply(FullDecimal& result, const FullDecimal& a, const FullDecimal& b);
 inline FullDecimal& operator+=(FullDecimal& a, const FullDecimal& b) { Add(a, a, b); return a; }
 inline FullDecimal& operator-=(FullDecimal& a, const FullDecimal& b) { Subtract(a, a, b); return a; }
 inline FullDecimal& operator*=(FullDecimal& a, const FullDecimal& b) { Multiply(a, a, b); return a; }
+// +1 / -1, the scale kept (C# ++ / --)
+inline FullDecimal& operator++(FullDecimal& a) { Add(a, a, FullDecimal(1)); return a; }
+inline FullDecimal& operator--(FullDecimal& a) { Subtract(a, a, FullDecimal(1)); return a; }
+inline FullDecimal operator++(FullDecimal& a, int) { FullDecimal old = a; ++a; return old; }
+inline FullDecimal operator--(FullDecimal& a, int) { FullDecimal old = a; --a; return old; }
 
 // Rounding (C# FullDecimal.Rounding.cs). Round: to `decimals` digits after the point, the scale of
 // the result is `decimals` (fewer digits rounded, more zeros appended; negative decimals round left

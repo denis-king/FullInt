@@ -531,6 +531,12 @@ static void Functions()
     Throws<std::out_of_range>([] { fullnumerics::Atanh(FullDecimal(1)); }, "Atanh(1)");
     Throws<std::out_of_range>([] { fullnumerics::Acosh(FullDecimal::Parse("0.5")); }, "Acosh < 1");
     Throws<std::overflow_error>([] { fullnumerics::Sinh(FullDecimal(FullInt(1), -10)); }, "Sinh(1e10)");
+    // stage 10: ++ / -- keep the scale
+    FullDecimal inc = FullDecimal::Parse("1.50");
+    ++inc;
+    FullDecimal was = inc--;
+    Expect("++", was.ToString(), "2.50", "++");
+    Expect("--", (--inc).ToString(), "0.50", "--");
 }
 
 static void Vectors9c()

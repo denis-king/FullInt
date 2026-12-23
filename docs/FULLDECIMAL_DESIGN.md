@@ -1,8 +1,8 @@
 # FullDecimal: design
 
-Status: **stages 1a, 1b, 2, 4-8 and 9 (9a-9d) done (§18-§27), stage 3 on FullInt's master
-(release pending); next: 10 (generic math, JSON) while 7.1 (0.1-preview) waits for FullInt
-1.0.0-preview.3 on nuget.org.** The arithmetic, the text (formats, NumberStyles, cultures), roots,
+Status: **stages 1a, 1b, 2, 4-10 done (§18-§28), stage 3 on FullInt's master (release
+pending); next: 11 (benchmarks, speed) while 7.1 (0.1-preview) waits for FullInt
+1.0.0-preview.3 on nuget.org.** Generic math and JSON exist too. The arithmetic, the text (formats, NumberStyles, cultures), roots,
 powers, Exp, the logarithms, trigonometry and the constants, the reference ([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)) and
 the release tooling exist.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
@@ -35,6 +35,8 @@ History:
   mode; Q8b closed ([§26](#26-stage-9b-results-2026-12-22)).
 - 2026-12-23: stages 9c and 9d, trigonometry, the inverse and hyperbolic functions, π and e; Q7
   closed ([§27](#27-stages-9c-and-9d-results-2026-12-23)).
+- 2026-12-23: stage 10, generic math and JSON; Q6 and Q13 (first part) closed
+  ([§28](#28-stage-10-results-2026-12-23)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
@@ -529,11 +531,13 @@ Round; `gmpy2`; `allcr`).
 
 | # | Question | Close by |
 |---|---|---|
-| Q6 | JSON (number or string) (the binary part closed at stage 5, §23) | 10 |
 | Q10 | A global precision setting (not in 0.1-preview): needed at all? | after 0.1-preview |
 | Q12 | A convenience precision form in words | later |
-| Q13 | `IFloatingPoint` with constants; the function interfaces | 10 / later |
+| Q13b | The function interfaces of generic math (`IRootFunctions`, `IPowerFunctions`, `IExponentialFunctions`, `ILogarithmicFunctions`, `ITrigonometricFunctions`, `IHyperbolicFunctions`): they also need `Hypot`, `ExpM1`, `Exp2`, `Exp10`, `LogP1`, `SinPi`, `SinCos`, … | later (extend-only) |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
+
+Closed by 10 (§28): **Q6** (JSON: a string of the invariant text, as FullInt; a string or a number
+read), **Q13** first part (`IFloatingPoint` with the 19-digit constants as explicit members).
 
 Closed by 9c / 9d (§27): **Q7** (the resource limit stays 10^9 digits; functions up to 5·10^8 digits).
 
@@ -575,6 +579,7 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | **9** | Functions, each sub-stage done when it matches the gmpy2 / libmpdec vectors in all modes: **9a** roots (Q8 decided first); **9b** Exp, Log family, Pow; **9c** trig, inverse, hyperbolic; **9d** constants. The resource limit's final value (Q7) | 7; `IntegerRoot`, `IsPerfectPower` | per sub-stage | 10 |
 | | **Status 2026-12-23: done** (§25-§27): roots and powers, Exp / Log family / fractional Pow, trigonometry, inverse and hyperbolic functions, π and e, all correctly rounded in every mode, C# and C++ | | | |
 | **10** | Generic math (net8): `INumber` + `ISignedNumber`; `IFloatingPoint` with constants decided (Q13); JSON (Q6) | 7 | the FullInt generic-math test approach passes | 9 |
+| | **Status 2026-12-23: done** (§28) | | | |
 | **11** | Benchmarks and speed: .NET vs `decimal` and NuGet BigDecimal packages; C++ vs libmpdec and MPFR; speed work in FullInt first | 1b harness, 9 | published tables in docs/benchmarks | — |
 | **12** | Stable FullDecimal after stable FullInt 1.0 | FullInt 1.0, 8-11 | released | — |
 | **13** | Later: Q10-Q14, fused kernels (×10^k + add), multithreading per the FullInt 1.x plans, FullFloat | — | — | — |
@@ -1325,3 +1330,39 @@ threads. C#: 66 tests on net8.0, 65 on net48; C++: 669,125 checks under MSVC and
   `sin(3E+1000)` whose condition is near 2^3326), and an error bound clamped to at least 2^(−1)
   accepted an undecided low-precision value. Both fixed: the condition stays in MPFR, and a
   condition that eats the bits means another doubling, never a decision.
+
+## 28. Stage 10 results (2026-12-23)
+
+**What exists:**
+- **Generic math (net8.0 build; as FullInt's, nothing on netstandard2.0):** FullDecimal is an
+  `INumber<FullDecimal>`, `ISignedNumber<FullDecimal>` and `IFloatingPoint<FullDecimal>`, as
+  `decimal`, so code written for `T : INumber<T>` or `T : IFloatingPoint<T>` takes it. `Radix` is
+  10; `IsInteger` / `IsEvenInteger` / `IsOddInteger` by value (`1.00` and `1E+3` are integers);
+  `MaxMagnitude` / `MinMagnitude` with `decimal`'s tie rule; `IsCanonical` true (trailing zeros are
+  part of the value's form, as `decimal`'s). `IFloatingPoint`'s parts: the exponent is −Scale (4
+  bytes), the significand |Mantissa| (unsigned bytes). `CreateChecked` / `CreateSaturating` /
+  `CreateTruncating` public (as FullInt's and BigInteger's): from every integer type, `Int128`,
+  `UInt128`, FullInt, BigInteger and `decimal` exactly, from `double` / `float` / `Half` as the
+  explicit conversions (the shortest decimal; NaN and infinities throw in every mode); to integers
+  the fraction dropped, then FullInt's conversion by the mode (checked throws, saturating clamps,
+  truncating wraps), to `decimal` checked as the explicit conversion, saturating and truncating
+  clamped to ±`decimal.MaxValue`. New on every target: `++` / `--` (C++ too), conversions with
+  `Int128` / `UInt128` / `Half` on net8.0.
+- **Q13:** `IFloatingPointConstants` (`E`, `Pi`, `Tau`) are explicit interface members giving the
+  19-digit values, so they do not clash with the methods `Pi(digits)` / `E(digits)`. The function
+  interfaces wait (Q13b): adding interfaces later is extend-only.
+- **JSON (Q6, net8.0):** `FullDecimalJsonConverter` on the type, as FullInt's: written as a JSON
+  string of the stable invariant text (`"19.90"`, `"1E\u002B3"` with the default encoder) so that
+  readers with double numbers keep every digit and the scale survives; a string or a number is read
+  (sign, point, exponent; the scale as written: `1.50` gives scale 2); dictionary keys work.
+
+**Checked (0 differences):** the same generic code on `decimal` and FullDecimal for 4,000 random
+pairs (arithmetic, `%`, comparisons, `Abs`, `Max` / `Min`, magnitudes, `Clamp`, `CopySign`, `Sign`, the
+integer tests, `Floor` / `Ceiling` / `Truncate`, `Round` in four forms, `CreateChecked` from int, long,
+double, decimal, `Parse` with styles, conversions to long, int (saturating) and decimal, `++` / `--`);
+generic code beyond `decimal` (a 160-digit product, exact); the floating-point parts; the
+conversions by mode; JSON round trips of 2,000 random values with scales ±2000. C#: 72 tests on
+net8.0, 65 on net48; C++: 669,127 checks under MSVC and GCC 13.
+
+**Found on the way:** C# 14 binds `array.Reverse()` to `MemoryExtensions.Reverse(Span)` (void): a
+test now calls `Enumerable.Reverse`.

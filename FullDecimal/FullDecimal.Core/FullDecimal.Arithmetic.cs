@@ -26,6 +26,12 @@ namespace FullNumerics
         /// <summary>−value.</summary>
         public static FullDecimal Negate(FullDecimal value) => -value;
 
+        /// <summary>value + 1 (the scale kept: 1.50 becomes 2.50).</summary>
+        public static FullDecimal operator ++(FullDecimal value) => value + One;
+
+        /// <summary>value − 1 (the scale kept).</summary>
+        public static FullDecimal operator --(FullDecimal value) => value - One;
+
         /// <summary>|value| (the scale kept).</summary>
         public static FullDecimal Abs(FullDecimal value) => value.IsNegative ? -value : value;
 

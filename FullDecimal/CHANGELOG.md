@@ -24,6 +24,10 @@ The first preview: the arithmetic of the type, C# and C++.
   `Log(8, 4) = 1.5`, `Pow(4, 0.5) = 2`).
 - `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Sinh`, `Cosh`, `Tanh`, `Asinh`, `Acosh`,
   `Atanh`, and the constants `Pi(digits)`, `E(digits)`: correctly rounded in every mode.
+- Generic math on .NET 8: `INumber`, `ISignedNumber`, `IFloatingPoint` (constants at 19 digits),
+  `CreateChecked` / `CreateSaturating` / `CreateTruncating`; `++` / `--`.
+- System.Text.Json on .NET 8: written as a string of the invariant text, read from a string or a
+  number, the scale kept.
 - Conversions: implicit from the integer types, FullInt and `decimal`; explicit to them; to
   `double` / `float` correctly rounded; from them the shortest round-trip decimal, and
   `FromDoubleExact`.
