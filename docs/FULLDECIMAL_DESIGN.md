@@ -1,8 +1,9 @@
 # FullDecimal: design
 
 Status: **stages 1a, 1b, 2, 4-10 done (§18-§28), stage 3 on FullInt's master (release
-pending); next: 11 (benchmarks, speed) while 7.1 (0.1-preview) waits for FullInt
-1.0.0-preview.3 on nuget.org.** Generic math and JSON exist too. The arithmetic, the text (formats, NumberStyles, cultures), roots,
+pending). The audit of 2026-12-23 (§29) found hangs and resource-rule gaps on exact cases and at
+the scale limits, and a broken release pack: next is stage 10.1 (the audit fixes, §29.3); then 7.1
+(0.1-preview) once FullInt 1.0.0-preview.3 is on nuget.org; stage 11 after.** Generic math and JSON exist too. The arithmetic, the text (formats, NumberStyles, cultures), roots,
 powers, Exp, the logarithms, trigonometry and the constants, the reference ([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)) and
 the release tooling exist.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
@@ -37,6 +38,9 @@ History:
   closed ([§27](#27-stages-9c-and-9d-results-2026-12-23)).
 - 2026-12-23: stage 10, generic math and JSON; Q6 and Q13 (first part) closed
   ([§28](#28-stage-10-results-2026-12-23)).
+- 2026-12-23: the audit of FullInt preview.3 and FullDecimal 0.1-preview: no wrongly rounded
+  result; hangs and resource-rule gaps at exact cases and scale limits, a broken release pack;
+  stage 10.1 added before 7.1; Q16-Q20 opened ([§29](#29-audit-of-2026-12-23-and-the-revised-plan)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
@@ -535,6 +539,11 @@ Round; `gmpy2`; `allcr`).
 | Q12 | A convenience precision form in words | later |
 | Q13b | The function interfaces of generic math (`IRootFunctions`, `IPowerFunctions`, `IExponentialFunctions`, `ILogarithmicFunctions`, `ITrigonometricFunctions`, `IHyperbolicFunctions`): they also need `Hypot`, `ExpM1`, `Exp2`, `Exp10`, `LogP1`, `SinPi`, `SinCos`, … | later (extend-only) |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
+| Q16 | `(FullDecimal)double`: one rule on net8, net48 and C++ (audit I5). Proposed: the shortest round-trip text by our own algorithm on every platform, never the platform's `"R"` | 10.1 |
+| Q17 | JSON on the netstandard2.0 build (net48, .NET 6/7): today `JsonSerializer` writes the public properties and reads back 0 (audit I8). Proposed: document for 0.1 and decide together with FullInt, which has the same gap | 10.1 (doc), with FullInt 1.0 |
+| Q18 | `DefaultDigits`, `MaxScale` are `public const` (audit M3): the value is baked into callers. Proposed: static read-only properties, keeps Q10 open | 10.1 |
+| Q19 | Functions, formats and generic math in 0.1-preview (audit question 11). Proposed: yes, once 10.1 step A is done | 10.1 |
+| Q20 | Remove `FullDecimal.Prototype`. Proposed: at stage 11, when `FullDecimal.Benchmarks` takes over its libmpdec / ExtendedNumerics benchmarks; history keeps it | 11 |
 
 Closed by 10 (§28): **Q6** (JSON: a string of the invariant text, as FullInt; a string or a number
 read), **Q13** first part (`IFloatingPoint` with the 19-digit constants as explicit members).
@@ -574,13 +583,14 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | **5** ✅ done (§23) | Release tooling for two packages: NuGet id, `pack`, `publish.yml` / `pipeline.yml` per package, vcpkg port `fulldecimal`, `update-registry.sh` for two ports, prefixed tags, the `FULLINT_VERSION` check; binary serialization decided (Q6) | 4 | a dry-run release of both packages from CI (artifacts, no upload) | 6 |
 | **6** ✅ done (§21) | Skeleton rest: Round / Truncate / Floor / Ceiling with `RoundingMode`, round-to-significant-digits, `%`, DivRem, conversions with `decimal` and `double` (D11, D12), mixed operators | 4 | references pass, all modes | 5 |
 | **7** ✅ done (§22) | Division and rounded arithmetic: the default path (A1), the explicit path (strict `digits`), D3, the ideal exponent; `Add` / `Subtract` / `Multiply(a, b, digits, mode)`; the resource rule's mechanism with a provisional limit | 6, FullInt preview.3 | references pass for both paths at precisions 1..10^4 in all modes; `x / 1 == x`, `x / 1.0 == x` properties | — |
-| **7.1** | **0.1-preview** on FullInt 1.0.0-preview.3: NuGet + C++ archive + port in our registry; "Coming from decimal" page, OPERATIONS-style reference, CHANGELOG | 5, 7 | published | 8 |
+| **10.1** | **Audit fixes (§29.3)**: A termination and resources; B parity and platforms; C API before the preview; D the release path; E docs | the audit, 10 | every scenario of §29.2 answers in milliseconds or throws `OverflowException` before allocating, with tests and vectors for each class; a green dry-run release from GitHub CI | — |
+| **7.1** | **0.1-preview** on FullInt 1.0.0-preview.3: NuGet + C++ archive + port in our registry; "Coming from decimal" page, OPERATIONS-style reference, CHANGELOG | 5, 7, **10.1**, FullInt preview.3 on nuget.org | published | 11 |
 | **8** ✅ done (§24) | Formats: `decimal`'s format strings and NumberStyles, cultures | 6 | every format in every culture against `decimal` within its range (the FullInt text-test approach) | 7.1 |
 | **9** | Functions, each sub-stage done when it matches the gmpy2 / libmpdec vectors in all modes: **9a** roots (Q8 decided first); **9b** Exp, Log family, Pow; **9c** trig, inverse, hyperbolic; **9d** constants. The resource limit's final value (Q7) | 7; `IntegerRoot`, `IsPerfectPower` | per sub-stage | 10 |
 | | **Status 2026-12-23: done** (§25-§27): roots and powers, Exp / Log family / fractional Pow, trigonometry, inverse and hyperbolic functions, π and e, all correctly rounded in every mode, C# and C++ | | | |
 | **10** | Generic math (net8): `INumber` + `ISignedNumber`; `IFloatingPoint` with constants decided (Q13); JSON (Q6) | 7 | the FullInt generic-math test approach passes | 9 |
 | | **Status 2026-12-23: done** (§28) | | | |
-| **11** | Benchmarks and speed: .NET vs `decimal` and NuGet BigDecimal packages; C++ vs libmpdec and MPFR; speed work in FullInt first | 1b harness, 9 | published tables in docs/benchmarks | — |
+| **11** | Benchmarks and speed: .NET vs `decimal` and NuGet BigDecimal packages; C++ vs libmpdec and MPFR; speed work in FullInt first. From the audit: π by binary splitting (M6), the `"N2"` format cache (M7), `Acosh` / `RootN` of huge arguments (M8), the speed of the functions at 19 digits; `FullDecimal.Benchmarks` replaces the prototype (Q20) | 1b harness, 9, 10.1 | published tables in docs/benchmarks | 7.1 |
 | **12** | Stable FullDecimal after stable FullInt 1.0 | FullInt 1.0, 8-11 | released | — |
 | **13** | Later: Q10-Q14, fused kernels (×10^k + add), multithreading per the FullInt 1.x plans, FullFloat | — | — | — |
 
@@ -1366,3 +1376,127 @@ net8.0, 65 on net48; C++: 669,127 checks under MSVC and GCC 13.
 
 **Found on the way:** C# 14 binds `array.Reverse()` to `MemoryExtensions.Reverse(Span)` (void): a
 test now calls `Enumerable.Reverse`.
+
+---
+
+## 29. Audit of 2026-12-23 and the revised plan
+
+A second model audited FullInt 1.0.0-preview.3 and FullDecimal 0.1-preview (nine reviewers, the
+report in the owner's hands). The key FullDecimal findings were re-read against the code here:
+B1 (`PowCore` has no `x == 1` case), B2 (`Atan2Core` multiplies by 10^ds without `CheckDigits`) and
+B3 (`-p:Version` in the release pack) hold.
+
+### 29.1 What held
+
+- **No wrongly rounded result:** about 200,000 own inputs of three reviewers against MPFR and Python
+  `decimal`; every error bound E of §26-§27 was walked through by derivation (M11: the `Tanh` bound
+  is low in the second order, covered by the margin; tighten it anyway).
+- The vectors were confirmed by an independent procedure (~18,000 lines; `mpfr_correct` sound).
+- All tests green; CI green on HEAD.
+
+### 29.2 Findings for FullDecimal
+
+**Blockers:**
+- **B1** `Pow(1, One / 3)` never returns; `Pow(1, 0.333333333333333333)` throws `OverflowException`
+  (should be 1). C# and C++.
+- **B2** `Atan2` with a large scale difference: `Atan2(1E+1000000000, 1)` runs out of memory,
+  `Atan2(1E-30000000, 1)` hangs, `Atan2(1, 1E+1000000)` takes 2.2 s. C# and C++.
+- **B3** `fulldecimal-release.yml`: `-p:Version` leaks into FullInt.Core through the project
+  reference, the nuspec gets `FullInt 0.1.0-preview.1`, the workflow always fails.
+
+**Important:**
+- **I1** `Pow(100, 500000.5, 19)` hangs: the length bound of `TryExactPow` is taken before the
+  trailing zeros are stripped.
+- **I2** `Log(1E+400000, 100)` hangs: `TryExactLog` skips candidates beyond 200,000 digits; there is
+  no general guard in Ziv's loop.
+- **I3** `Pow`: the length estimate overflows `long` (`Pow(10000, 1600000000000000000.5)`);
+  `Pow(2, 1E+1000000, 5)` hangs; `Pow(2, 1E+700000000, 5)` throws an undocumented
+  `DivideByZeroException`; `Pow(2, 1E-100000)` takes 13.5 s; `Pow(1, 1E+1000000000)` builds 10^scale
+  for the parity of the exponent.
+- **I4** trigonometry at the extremes: `Sin(123E-1073741760, 2)` (`TryTinyOdd` refuses near
+  `MaxScale`), `Atan(1E+1000000000)`, `Sin(1E+650000000)` (`(int)` overflow in `PiFixed`): out of
+  memory.
+- **I5** `(FullDecimal)double` differs by platform (net48 17 digits for 1/3, net8 16; C++ exact 22
+  digits for 2^70, C# 17) → Q16.
+- **I6** the type initializer computes `E(19)` and `Pi(19)`: the first `GetHashCode()` on net8 costs
+  77-198 ms. Write the constants as literals.
+- **I7** `(int)Parse("1E+10000000")` builds the whole integer before `OverflowException`;
+  `int.CreateSaturating(1E+1000000000)` throws instead of saturating.
+- **I8** no JSON converter on the netstandard2.0 build → Q17.
+- **I9** C++: `Inv10` is initialized dynamically; a global `unordered_set<FullDecimal>` in another
+  translation unit misses its elements. Make it `constexpr`.
+- **I10** `1E+1000000000 / 1`: a value in C#, `overflow_error` in C++ (breaks `x / 1 == x` there).
+- **I11** C++: `Pow(FullDecimal(4), 0.5)` compiles and returns 1 (`double` → `int`).
+- **I12** `StripZeros` removes 19 zeros per full division: `1E+1000000 / 1` 21.5 s in C++,
+  `Pow(1E+1000000, 0.5)` 10.6 s in C#.
+- **I13** OPERATIONS says the quotient's scale is "as `decimal`": wrong (`100 / 2.5` = `4E+1`,
+  `decimal` `40`; `5 % 7.00` = `5.00`, `decimal` `5`). The code follows the decisions: fix the doc.
+- **I14** CI: C++ only GCC 13 Release; .NET without 32-bit and ARM; the stage 5 exit criterion (a
+  dry-run release from CI) not met; the release does not check FullInt in the tree against the
+  released tag.
+- **I15** the vectors do not reach the classes where B1-I4 live (base 1, powers of ten with large
+  exponents, exact logarithms with q > 1000, `Atan2` with an exponent gap above ~35, the scale
+  limits); the default root path and exact fractional powers / logarithms have no second reference.
+
+**Minor:** M1 `(Half)x` rounds twice; M2 `Add(1E+600000000, 0E-600000000, 10)` throws; M3 → Q18;
+M4 `x == null` compiles and throws; M5 the `double` prefilter of `TryLog2Exact` is wrong at
+s = 51132157; M6 π is quadratic (`Pi(100000)` 6.9 s); M7 `"N2"` allocates ~7 times; M8
+`Acosh(1E+100000000)` 19.8 s, `RootN(2, 50000000)` out of memory; M9 the limit message contradicts
+itself, 5·10^8 undocumented; M10 `Sin(x, 5, 0)` is ambiguous (both enums take the literal 0); M11
+above; M12 stale places in this document and `tools/README.md`; M13 → Q20; M14 `FULLINT_VERSION`
+cannot tell previews apart (FullInt's `Version.h`); M15 the macOS archive has no deployment target.
+
+### 29.3 Stage 10.1: the audit fixes
+
+Order A → B → C → E; D runs alongside. C# first, the C++ mirror in the same commit.
+
+- **A. Termination and resources (B1, B2, I1-I4, I7, I12, M2, M5, M8 memory part).**
+  - `Pow`: `x == 1` → 1 (exact, scale by the ideal-exponent rule) before `TryExactPow`; the length
+    bound after stripping zeros; estimates in `long` with overflow checks; parity of a huge integral
+    exponent from its last digit, not from 10^scale; tiny `y` through the `Exp` tiny path.
+  - `Atan2`: a huge or tiny ratio decided as an interval from the adjusted exponents (as `Atan` of a
+    huge / tiny argument) without materializing 10^ds; `CheckDigits` before the remaining multiply.
+  - Trigonometry: `TryTinyOdd` valid up to `MaxScale`; `Atan` of a huge argument as π/2 − 1/x by
+    interval; `PiFixed` precision in `long` with `CheckDigits`.
+  - **Ziv's guard:** every loop throws `OverflowException` once the working precision passes a
+    fixed bound derived from `MaxFunctionDigits` (constant, the same in C# and C++), instead of
+    growing forever.
+  - Conversions: `(int)` and the saturating / truncating creates decide out-of-range from the
+    adjusted exponent before building the integer.
+  - `StripZeros` by halving chunks of `DivRemByPow10` (or the trailing-zero count of the binary part
+    first): `1E+1000000 / 1` in milliseconds.
+  - `Add(…, digits, mode)` with a zero operand of an extreme scale.
+  - `TryLog2Exact` prefilter in integers.
+  - Tests: each scenario of §29.2 under a per-case timeout; new vector classes (I15): base 1, powers
+    of ten with large exponents, exact logarithms with q > 1000, `Atan2` with exponent gaps up to
+    10^9, operands near ±`MaxScale`.
+- **B. Parity and platforms (I5, I6, I9, I10, I11, M1, M4).** One `double` rule (Q16) with our own
+  shortest round-trip search; the 19-digit constants as literals; `constexpr Inv10`; C++ `x / 1` as
+  C#; `Pow(const FullDecimal&, double) = delete` in C++; `(Half)` through one rounding; `x == null`
+  decided (an `[Obsolete(error)]` overload or documented).
+- **C. API before the preview (Q18, M9, M10).** `DefaultDigits` / `MaxScale` as properties; the
+  limit message fixed and 5·10^8 documented; the `0` literal ambiguity documented.
+- **D. The release path (B3, I14, M15).** No `-p:Version` (the `check` job already compares the
+  version); CI: C++ Debug, clang and MSVC, .NET in 32 bits; the release checks FullInt in the tree
+  against its tag; macOS deployment target. Then a dry run (`publish: false`) on GitHub and Trusted
+  Publishing on nuget.org: both need the owner.
+- **E. Docs (I13, M9, M12, I15).** The scale rules of the quotient and `%` stated as they are (not
+  "as `decimal`"); "Coming from decimal" gains the netstandard2.0 JSON note (Q17) and the double
+  rule (Q16); this document and `tools/README.md` refreshed; the second-reference gap of I15 noted.
+
+Exit: every scenario of §29.2 answers in milliseconds or throws `OverflowException` before
+allocating; tests and vectors cover each class; C# and C++ agree on all of them; a green dry run of
+`fulldecimal-release.yml` on GitHub.
+
+### 29.4 What FullDecimal needs from FullInt (for the FullInt session)
+
+- **B4:** version 1.0.0-preview.3 in `FullInt.Core.csproj` and `CMakeLists.txt`, the CHANGELOG
+  section named; otherwise FullDecimal's nuspec would depend on preview.2, which lacks the primitives.
+- **I20 (recommended into preview.3):** `DivideByPow10` O(1) for zero and a surely-zero quotient
+  (`DivideByPow10(1, 30_000_000)` costs 0.5 s and 537 MB today), a fast path for a short quotient
+  (the top 128 bits), no recomputed 5^k; `GetDecimalDigitCount` near powers of ten (3.5-4 ms on
+  500,000 digits). Without it `Round(x, 2)` of a long value stays thousands of times slower.
+- **M14:** a way for C++ to tell previews apart in `Version.h`, or the FullDecimal check relaxed.
+- **B5 (owner):** preview.3 visible on nuget.org; the cause of the last `Publish` failure.
+
+Moved to stage 11: M6, M7, M8 (speed part). Later: Q10, Q12, Q13b, Q14.
