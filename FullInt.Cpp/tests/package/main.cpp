@@ -28,7 +28,7 @@ int main()
 {
     Check("2^128", fullnumerics::Pow(FullInt(2), 128).ToString() == "340282366920938463463374607431768211456");
     Check("Parse", FullInt::Parse("-123456789012345678901234567890").ToString() == "-123456789012345678901234567890");
-    Check("hex", FullInt::Parse("0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF") + FullInt(1) == fullnumerics::Pow(FullInt(2), 128));
+    Check("hex", FullInt::Parse("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", 16) + FullInt(1) == fullnumerics::Pow(FullInt(2), 128));
 
     FullInt f(1);
     for (int i = 2; i <= 1000; i++) f = f * FullInt(i);
