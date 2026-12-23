@@ -5,9 +5,11 @@
 # find_package against both prefixes, in both configurations, and run; then the prefix packed as
 # <name>.tar.gz.
 #   bash FullDecimal/FullDecimal.Cpp/tests/package/archive.sh <name> <out dir> [extra cmake arguments...]
+# FULLINT_ROOT: the tree whose FullInt.Cpp is built (the release: a worktree of FullInt's tag, so the
+# archive is built against the FullInt it depends on); this repository by default.
 set -euo pipefail
 FD="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-FI="$(cd "$FD/../../FullInt.Cpp" && pwd)"
+FI="$(cd "${FULLINT_ROOT:-$FD/../..}/FullInt.Cpp" && pwd)"
 NAME=$1; OUT=$2; shift 2
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 WORK="$(mktemp -d)"

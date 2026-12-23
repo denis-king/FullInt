@@ -4,8 +4,10 @@
 #   with the committed files (the generator's independent integer reference runs again); the C++
 #   library's tests (fulldecimal_tests: the vectors and the core cases, GCC) and the vectors
 #   recomputed with libmpdec from C++ (FullDecimal.Cpp/tests/vectors_mpdec.cpp);
+# - cpp: the C++ library's tests in more configurations (audit I14): GCC Debug, clang Debug and
+#   Release (Linux), MSVC x64 and x86 Release (Windows);
 # - dotnet: FullDecimal.Tests (the vectors, the decimal differential tests, the invariants) on
-#   Linux net8.0 and Windows net8.0 + net48.
+#   Linux net8.0 and Windows net8.0 + net48, and on Windows in a 32-bit process (net48, net8.0).
 # libmpdec and MPFR are test dependencies only.
 name: FullDecimal
 
@@ -53,6 +55,45 @@ jobs:
           cmake --build build --target fulldecimal_tests fulldecimal_vectors_mpdec
           ctest --test-dir build --output-on-failure
 
+  cpp:
+    name: C++ ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: GCC Debug, runner: ubuntu-24.04, config: Debug, cxx: g++ }
+          - { name: clang Debug, runner: ubuntu-24.04, config: Debug, cxx: clang++ }
+          - { name: clang Release, runner: ubuntu-24.04, config: Release, cxx: clang++ }
+          - { name: MSVC x64, runner: windows-2025, config: Release, arch: amd64 }
+          - { name: MSVC x86, runner: windows-2025, config: Release, arch: x86 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm ninja-build clang
+      - name: Build and test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S FullDecimal/FullDecimal.Cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} \
+            -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} > /dev/null
+          cmake --build build --target fulldecimal_tests
+          cd build && ./fulldecimal_tests | tail -3
+      - name: Build and test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=${{ matrix.arch }} -host_arch=amd64"
+          cmake -S FullDecimal/FullDecimal.Cpp -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} | Out-Null
+          if ($LASTEXITCODE) { throw "configure failed" }
+          cmake --build build --target fulldecimal_tests
+          if ($LASTEXITCODE) { throw "build failed" }
+          Push-Location build; ./fulldecimal_tests.exe | Select-Object -Last 3; $code = $LASTEXITCODE; Pop-Location
+          if ($code) { throw "tests failed ($code)" }
+
   dotnet:
     name: .NET ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -75,3 +116,15 @@ jobs:
       - name: FullDecimal.Tests (net48)
         if: runner.os == 'Windows'
         run: dotnet test FullDecimal/FullDecimal.Tests -c Release -f net48
+      - name: FullDecimal.Tests (net48) in a 32-bit process
+        if: runner.os == 'Windows'
+        run: dotnet test FullDecimal/FullDecimal.Tests -c Release -f net48 -p:Platform=x86
+      - name: The x86 .NET 8 runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP/dotnet-install.ps1"
+          & "$env:RUNNER_TEMP/dotnet-install.ps1" -Channel 8.0 -Runtime dotnet -Architecture x86 -InstallDir "${env:ProgramFiles(x86)}\dotnet"
+      - name: FullDecimal.Tests (net8.0) in a 32-bit process
+        if: runner.os == 'Windows'
+        run: dotnet test FullDecimal/FullDecimal.Tests -c Release -f net8.0 --arch x86

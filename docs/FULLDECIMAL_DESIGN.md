@@ -1480,7 +1480,7 @@ Order A → B → C → E; D runs alongside. C# first, the C++ mirror in the sam
   decided (an `[Obsolete(error)]` overload or documented).
 - **C. API before the preview (Q18, M9, M10).** ✅ done (§29.7) `DefaultDigits` / `MaxScale` as properties; the
   limit message fixed and 5·10^8 documented; the `0` literal ambiguity documented.
-- **D. The release path (B3, I14, M15).** No `-p:Version` (the `check` job already compares the
+- **D. The release path (B3, I14, M15).** ✅ my part done (§29.8); the dry run on GitHub and Trusted Publishing wait for the owner No `-p:Version` (the `check` job already compares the
   version); CI: C++ Debug, clang and MSVC, .NET in 32 bits; the release checks FullInt in the tree
   against its tag; macOS deployment target. Then a dry run (`publish: false`) on GitHub and Trusted
   Publishing on nuget.org: both need the owner.
@@ -1596,4 +1596,25 @@ Tests: C# 86 on net8, 78 on net48; C++ 673,959 checks under MSVC and GCC 13; all
   10^9"); the limit is in FULLDECIMAL_OPERATIONS.md.
 - **M10:** documented: a literal `0` fits both `RoundingMode` and `MidpointRounding`, so the mode is
   named (`RoundingMode.HalfEven`) or left out where it defaults. No API change.
+
+### 29.8 Step D results (2026-12-23)
+
+- **B3:** the release packs without `-p:Version` (the version comes from FullDecimal.Core.csproj, which
+  the check job compares with the input): FullDecimal 0.1.0-preview.1 now depends on
+  FullInt 1.0.0-preview.3, checked by a local pack.
+- **I14, FullInt at its tag:** FullDecimal.Core.csproj takes the FullInt tree from `FullIntRoot`
+  (this repository by default); `archive.sh` from `FULLINT_ROOT`. The release's check job reports
+  whether the tag `v<FullInt version>` exists; the pack and the C++ archive jobs then run
+  `.github/scripts/fullint-at-tag.sh`, which makes a worktree of that tag and builds against it, so a
+  FullDecimal that uses more than the FullInt it depends on fails in CI, not at a user's. Before the
+  tag exists (a dry run now) they build against the tree with a warning; publishing already required
+  the tag. Checked locally: against a worktree of `v1.0.0-preview.2` the build fails
+  (`RoundingMode` missing), against one of HEAD it packs.
+- **I14, the CI matrix:** a `cpp` job: GCC Debug, clang Debug and Release (Linux), MSVC x64 and x86
+  Release (Windows); the Windows .NET job also runs net48 and net8.0 in a 32-bit process. All checked
+  locally first (C++ 673,960 checks in each configuration; .NET x86: 79 on net48, 87 on net8).
+- **M15:** the macOS archive is built with `-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0`, as FullInt's.
+- **Waiting for the owner:** the dry run of `fulldecimal-release.yml` (`publish: false`) on GitHub,
+  and the Trusted Publishing policy for it on nuget.org (needed only to publish, which waits for
+  FullInt 1.0.0-preview.3 on nuget.org anyway).
 

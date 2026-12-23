@@ -49,8 +49,15 @@
     <PackageReference Include="System.Memory" Version="4.5.5" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <!-- the tree holding the FullInt.Core this builds against: this repository by default; the release
+         passes a worktree of FullInt's tag, so the package compiles against the FullInt it depends on
+         (audit I14) -->
+    <FullIntRoot Condition="'$(FullIntRoot)' == ''">$(MSBuildThisFileDirectory)..\..\</FullIntRoot>
+  </PropertyGroup>
+
   <ItemGroup>
-    <ProjectReference Include="..\..\FullInt.Core\FullInt.Core.csproj" />
+    <ProjectReference Include="$(FullIntRoot)FullInt.Core\FullInt.Core.csproj" />
     <!-- the 128-bit helpers (BigMul, Div128, LeadingZeroCount) with their netstandard2.0 fallbacks:
          shared source, not a shared assembly (design A14) -->
     <Compile Include="..\..\FullInt.Core\FullHelper.cs" Link="Linked\FullHelper.cs" />

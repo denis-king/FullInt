@@ -14,6 +14,9 @@
 #      FullInt version is not on nuget.org yet;
 #   4. the C++ archives: FullDecimal built against an installed FullInt, installed, a consumer built
 #      with find_package (Debug and Release) and run, then archived;
+#   the package and the archives are built against FullInt at its tag v<FullInt version> (a worktree),
+#   so a FullDecimal using more than that FullInt has fails here, not at a user's; a dry run before
+#   the tag exists builds against the tree, with a warning;
 #   5. publish (when asked).
 name: FullDecimal release
 
@@ -51,6 +54,7 @@ jobs:
     outputs:
       fullint: ${{ steps.c.outputs.fullint }}
       fullint_on_nuget: ${{ steps.c.outputs.fullint_on_nuget }}
+      fullint_tag: ${{ steps.c.outputs.fullint_tag }}
     steps:
       - uses: actions/checkout@v4
       - id: c
@@ -72,7 +76,11 @@ jobs:
           on=false
           curl -fsS https://api.nuget.org/v3-flatcontainer/fullint/index.json | grep -q "\"$lfi\"" && on=true
           echo "fullint_on_nuget=$on" >> "$GITHUB_OUTPUT"
-          echo "FullDecimal $V depends on FullInt $fi (on nuget.org: $on)"
+          tag=false
+          gh api "repos/${{ github.repository }}/git/refs/tags/v$fi" > /dev/null 2>&1 && tag=true
+          echo "fullint_tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "FullDecimal $V depends on FullInt $fi (on nuget.org: $on, tagged: $tag)"
+          [ "$tag" = true ] || echo "::warning::the tag v$fi does not exist yet: the package and the archives build against FullInt in the tree"
           if [ "$PUBLISH" = true ]; then
             [ "$on" = true ] || { echo "::error::FullInt $fi is not on nuget.org: publish it first (the package would not restore)"; exit 1; }
             gh api "repos/${{ github.repository }}/git/refs/tags/v$fi" > /dev/null 2>&1 \
@@ -109,10 +117,14 @@ jobs:
           awk -v h="## $V" '$0 == h {f=1; next} /^## /{f=0} f' FullDecimal/CHANGELOG.md | sed -e '/./,$!d' > notes.md
           printf '\nAll changes: https://github.com/denis-king/FullInt/blob/master/FullDecimal/CHANGELOG.md\n' >> notes.md
           cat notes.md
+      - name: FullInt at its tag
+        run: bash .github/scripts/fullint-at-tag.sh "${{ needs.check.outputs.fullint }}" "${{ needs.check.outputs.fullint_tag }}"
       - name: dotnet pack
+        # the version comes from FullDecimal.Core.csproj (the check job compared it with the input): a
+        # -p:Version would reach FullInt.Core through the project reference as well
         run: >
           dotnet pack FullDecimal/FullDecimal.Core -c Release -o out/nuget-fulldecimal
-          -p:Version=${{ inputs.version }} -p:FullDecimalReleaseNotesFile="$PWD/notes.md"
+          -p:FullIntRoot="$FULLINT_ROOT/" -p:FullDecimalReleaseNotesFile="$PWD/notes.md"
       - name: The package's contents and its dependency
         run: |
           v=${{ inputs.version }}; fi=${{ needs.check.outputs.fullint }}
@@ -177,9 +189,11 @@ jobs:
         include:
           - { platform: linux-x64, runner: ubuntu-22.04 }
           - { platform: linux-arm64, runner: ubuntu-22.04-arm }
-          - { platform: macos-arm64, runner: macos-15 }
+          - { platform: macos-arm64, runner: macos-15, args: -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 }
     steps:
       - uses: actions/checkout@v4
+      - name: FullInt at its tag
+        run: bash .github/scripts/fullint-at-tag.sh "${{ needs.check.outputs.fullint }}" "${{ needs.check.outputs.fullint_tag }}"
       - name: Tools
         run: |
           case "$RUNNER_OS" in
@@ -187,7 +201,7 @@ jobs:
             macOS) brew install ninja ;;
           esac
       - name: Build, install, check, pack
-        run: bash FullDecimal/FullDecimal.Cpp/tests/package/archive.sh "FullDecimal-cpp-${{ inputs.version }}-${{ matrix.platform }}" out
+        run: bash FullDecimal/FullDecimal.Cpp/tests/package/archive.sh "FullDecimal-cpp-${{ inputs.version }}-${{ matrix.platform }}" out ${{ matrix.args }}
       - uses: actions/upload-artifact@v4
         with:
           name: fulldecimal-cpp-${{ matrix.platform }}
@@ -204,6 +218,8 @@ jobs:
         arch: [ x64, x86 ]
     steps:
       - uses: actions/checkout@v4
+      - name: FullInt at its tag
+        run: bash .github/scripts/fullint-at-tag.sh "${{ needs.check.outputs.fullint }}" "${{ needs.check.outputs.fullint_tag }}"
       - name: Build, install, check, pack
         shell: pwsh
         run: |
@@ -217,7 +233,7 @@ jobs:
           $w = "$env:RUNNER_TEMP/w".Replace('\', '/')
           $fi = "$w/fullint"; $p = "$w/$name"
           $gen = @('-G', 'Ninja Multi-Config')
-          Invoke-Checked { cmake -S FullInt.Cpp -B "$w/fi" @gen -DFULLINT_BUILD_TOOLS=OFF }
+          Invoke-Checked { cmake -S "$env:FULLINT_ROOT/FullInt.Cpp" -B "$w/fi" @gen -DFULLINT_BUILD_TOOLS=OFF }
           foreach ($c in 'Debug', 'Release') {
             Invoke-Checked { cmake --build "$w/fi" --config $c --target fullint }
             Invoke-Checked { cmake --install "$w/fi" --config $c --prefix $fi }
