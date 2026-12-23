@@ -24,8 +24,13 @@ namespace fullnumerics
 {
 
 bool IsPerfectSquare(const FullInt& value);   // Sqrt.cpp
+namespace detail
+{
 extern int ModPowRedcFrom;                     // ModPow.cpp
 extern int JacobiHalfFrom;                     // Gcd.cpp
+}  // namespace detail
+using detail::ModPowRedcFrom;
+using detail::JacobiHalfFrom;
 
 namespace detail   // ModPow.cpp
 {

@@ -6,10 +6,17 @@
 namespace fullnumerics
 {
 
+namespace detail
+{
 extern int GcdHalfFrom;           // words: the gcd goes through the half gcd from here
 extern int GcdLeafBits;           // the recursion's base
 extern int ExtendedGcdHalfFrom;   // words: the extended gcd likewise
 extern int JacobiHalfFrom;        // words: the Jacobi symbol likewise
+}  // namespace detail
+using detail::GcdHalfFrom;
+using detail::GcdLeafBits;
+using detail::ExtendedGcdHalfFrom;
+using detail::JacobiHalfFrom;
 
 namespace detail
 {

@@ -59,7 +59,8 @@ Measured there (2026-11-27, [the report](benchmarks/2026-11-27-arm32.md)). C++ a
 
 ## x86 (32-bit Windows)
 
-`Sources/x86` ports every x64 kernel to 32-bit registers, cdecl, keeping the algorithms: the same three runs
+`Sources/x86` ports the x64 kernels to 32-bit registers, cdecl, keeping the algorithms (the newest
+x64-only ones - `FftAdx`, `ToomLsh`, `MontMul` - run as C# / C++ code in a 32-bit process): the same three runs
 in Add/Sub, the same columns and column bounds in Mult, the same window, digit estimate (q_min / q_max +
 interpolation) and corrections in Div, base 10^19 in the decimal conversions. What is 64-bit on x64 is built
 from 32-bit operations: a 64-bit word is two dwords (low first); `mul r64` is four `mul r32`; `div r64` is

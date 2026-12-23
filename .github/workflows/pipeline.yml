@@ -47,9 +47,21 @@ jobs:
       - name: .NET tests (net8.0, net48)
         if: matrix.arch == 'x64'
         run: dotnet test FullInt.Tests -c Release
+      - name: .NET tests on the baseline kernels (FULLINT_CPU=baseline)
+        if: matrix.arch == 'x64'
+        run: FULLINT_CPU=baseline dotnet test FullInt.Tests -c Release -f net8.0
       - name: .NET Framework tests in a 32-bit process (the x86 kernels)
         if: matrix.arch == 'x86'
         run: dotnet test FullInt.Tests -c Release -f net48 -p:Platform=x86
+      - name: The x86 .NET 8 runtime
+        if: matrix.arch == 'x86'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://dot.net/v1/dotnet-install.ps1 -OutFile "$env:RUNNER_TEMP/dotnet-install.ps1"
+          & "$env:RUNNER_TEMP/dotnet-install.ps1" -Channel 8.0 -Runtime dotnet -Architecture x86 -InstallDir "${env:ProgramFiles(x86)}\dotnet"
+      - name: .NET 8 tests in a 32-bit process (the x86 kernels)
+        if: matrix.arch == 'x86'
+        run: dotnet test FullInt.Tests -c Release -f net8.0 --arch x86
       - name: The native libraries for the package (win-x64, win-x86)
         if: matrix.arch == 'x64'
         run: dotnet build FullInt.AsmForNet -c Release -p:FullIntNativeRid=win-x64

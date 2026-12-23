@@ -48,7 +48,7 @@ Console.WriteLine(p.ToString("X"));          // BigInteger's formats: D, X, B, N
 ## What is in it
 
 - **Operators.** `+ - * / % & | ^ ~ << >>` and the comparisons. `/` truncates toward zero and `^` is XOR, as for `int` and `BigInteger`. The power is `FullInt.Pow`.
-- **Text.** `Parse` / `TryParse` for decimal, and for hexadecimal after `0x`. `ToString` with the `D`, `X` and `B` formats.
+- **Text.** `Parse` / `TryParse` with `NumberStyles` (decimal, `AllowHexSpecifier`, `AllowBinarySpecifier`), as `BigInteger`. `ToString` with the `D`, `X`, `B`, `N`, `E` ... formats (hexadecimal in two's complement, as `BigInteger`).
 - **Conversions.**
   - Bytes, as `BigInteger`: `ToByteArray`, `TryWriteBytes`, the span constructor.
   - 64-bit words in either order: `FromWords`, `ToWords`.
@@ -56,6 +56,8 @@ Console.WriteLine(p.ToString("X"));          // BigInteger's formats: D, X, B, N
   - `double` and `float`, correctly rounded; `decimal`.
   - System.Text.Json.
 - **Generic math (.NET 7+).** `IBinaryInteger<FullInt>` and `ISignedNumber<FullInt>`.
+- **Number theory.** `GreatestCommonDivisor`, `LeastCommonMultiple`, `ExtendedGcd`, `ModPow`, `ModInverse` / `TryModInverse`, `IntegerSqrt` / `IntegerSqrtRem`, `IntegerRoot`, `IsPerfectSquare`, `IsPerfectPower`, `JacobiSymbol`, `IsProbablePrime` (Baillie–PSW), `NextProbablePrime`, `Factorial`, `Binomial`.
+- **Decimal scaling.** `RoundingMode`, `Divide(a, b, mode)`, `MultiplyByPow10`, `DivideByPow10`, `DivRemByPow10`, `GetDecimalDigitCount`, and the one-word `Multiply` / `DivRem` (the primitives of FullDecimal).
 - **In-place arithmetic.** `FullInt.Add(result, a, b)` and its siblings reuse the result's storage, so a loop does not allocate.
 
 ## Platforms

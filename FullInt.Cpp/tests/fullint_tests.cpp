@@ -9,8 +9,13 @@
 #include <fullnumerics/Tuning.h>
 #include <gmp.h>
 
-namespace fullnumerics { extern int GcdDoubleFrom, JacobiEuclidFrom, JacobiDoubleFrom, GcdHalfFrom, GcdLeafBits, ExtendedGcdHalfFrom, JacobiHalfFrom; }   // Gcd.cpp: the thresholds, moved by tests
-namespace fullnumerics { extern int ModPowMontgomeryUpTo, ModPowRedcFrom; }   // ModPow.cpp: Montgomery or plain, moved by a test
+namespace fullnumerics::detail { extern int GcdDoubleFrom, JacobiEuclidFrom, JacobiDoubleFrom, GcdHalfFrom, GcdLeafBits, ExtendedGcdHalfFrom, JacobiHalfFrom; }   // Gcd.cpp: the thresholds, moved by tests
+namespace fullnumerics::detail { extern int ModPowMontgomeryUpTo, ModPowRedcFrom; }   // ModPow.cpp: Montgomery or plain, moved by a test
+namespace fullnumerics
+{
+using detail::GcdDoubleFrom, detail::JacobiEuclidFrom, detail::JacobiDoubleFrom, detail::GcdHalfFrom, detail::GcdLeafBits,
+    detail::ExtendedGcdHalfFrom, detail::JacobiHalfFrom, detail::ModPowMontgomeryUpTo, detail::ModPowRedcFrom;
+}
 
 #include <algorithm>
 #include <cctype>
@@ -2170,6 +2175,85 @@ void AliasedOutputs()
     }
 }
 
+// The half gcd as it runs for users (no threshold moved), the Montgomery kernels' lengths
+// n = 2 (mod 4) above 2, the Lucas test from 24 words, and the shared / per-thread caches under
+// several threads, against GMP and the single-threaded answers.
+void ShippedPathsAndThreads()
+{
+    using namespace fullnumerics;
+    auto positive = [](int words) { return Abs(RandomValue(words)) + FullInt(1); };
+    for (int words : {400, 700, 1500})
+    {
+        FullInt a = positive(words), b = positive(words - 5), c = positive(words / 3);
+        std::pair<FullInt, FullInt> pairs[] = {{a, b}, {a * c, b * c}, {a, a - positive(3)}};
+        for (auto& [x, y] : pairs)
+        {
+            Mpz mx, my, mg;
+            ToMpz(x, mx.v);
+            ToMpz(y, my.v);
+            mpz_gcd(mg.v, mx.v, my.v);
+            CHECK(Same(GreatestCommonDivisor(x, y), mg.v), "gcd at the shipped thresholds");
+            FullInt fx, fy, g = ExtendedGcd(x, y, fx, fy);
+            CHECK(Same(g, mg.v) && x * fx + y * fy == g, "ExtendedGcd at the shipped thresholds");
+        }
+        FullInt n = b.IsEven() ? b + 1 : b;
+        Mpz ma, mn;
+        ToMpz(a, ma.v);
+        ToMpz(n, mn.v);
+        CHECK(JacobiSymbol(a, n) == mpz_jacobi(ma.v, mn.v), "Jacobi at the shipped thresholds");
+    }
+    for (int words : {6, 10, 14, 18, 22, 26, 30})
+        for (int i = 0; i < 4; i++)
+        {
+            FullInt m = positive(words) | FullInt(1) | (FullInt(1) << (64 * words - 1));
+            FullInt x = positive(words + 1) % m, e = positive(2);
+            Mpz mm, mx, me, want;
+            ToMpz(m, mm.v);
+            ToMpz(x, mx.v);
+            ToMpz(e, me.v);
+            mpz_powm(want.v, mx.v, me.v, mm.v);
+            CHECK(Same(ModPow(x, e, m), want.v), "ModPow at the kernel lengths");
+        }
+    for (int words : {24, 25, 31})
+    {
+        FullInt p = NextProbablePrime(positive(words)), q = NextProbablePrime(positive(13));
+        Mpz mp;
+        ToMpz(p, mp.v);
+        CHECK(mpz_probab_prime_p(mp.v, 25) != 0, "NextProbablePrime from 24 words");
+        CHECK(!IsProbablePrime(p * q) && IsProbablePrime(p, 8), "IsProbablePrime from 24 words");
+    }
+    FullInt m2203 = (FullInt(1) << 2203) - 1;
+    CHECK(IsProbablePrime(m2203) && !IsProbablePrime(m2203 + 2), "Mersenne 2^2203 - 1");
+
+    std::vector<FullInt> inputs;
+    for (int i = 0; i < 24; i++) inputs.push_back(positive(40 + 120 * (i % 6)));
+    const int ks[] = {25, 1100, 1300, 2500, 9000};
+    auto work = [&](size_t i) {
+        const FullInt& x = inputs[i];
+        std::string s = x.ToString() + " " + std::to_string(x.GetDecimalDigitCount());
+        for (int k : ks)
+            s += " " + DivideByPow10(x, k, RoundingMode::HalfEven).ToString().substr(0, 12) + " " +
+                 std::to_string(MultiplyByPow10(x, k % 2000).GetBitLength());
+        s += " " + GreatestCommonDivisor(x, inputs[(i + 1) % inputs.size()]).ToString();
+        if (i % 6 == 0) s += IsProbablePrime(x | FullInt(1)) ? " p" : " c";
+        return s;
+    };
+    std::vector<std::string> expected;
+    for (size_t i = 0; i < inputs.size(); i++) expected.push_back(work(i));
+    std::vector<std::future<bool>> runs;
+    for (int t = 0; t < 8; t++)
+        runs.push_back(std::async(std::launch::async, [&, t] {
+            bool ok = true;
+            for (size_t j = 0; j < inputs.size() * 4; j++)
+            {
+                size_t i = (j + 3 * t) % inputs.size();
+                ok = ok && work(i) == expected[i];
+            }
+            return ok;
+        }));
+    for (auto& r : runs) CHECK(r.get(), "the same answers from 8 threads");
+}
+
 void KernelVersionsCheck()
 {
     using fullnumerics::Tuning;
@@ -2389,6 +2473,7 @@ int main()
     SqrtAgainstGmp();
     ExtendedGcdAgainstGmp();
     AliasedOutputs();
+    ShippedPathsAndThreads();
     RootAgainstGmp();
     PrimesAgainstGmp();
     SubCmpNKernel();

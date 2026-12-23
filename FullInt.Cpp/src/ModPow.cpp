@@ -17,6 +17,8 @@
 namespace fullnumerics
 {
 
+namespace detail   // the thresholds: not part of the API, tests move them through extern
+{
 // an odd modulus works in Montgomery form at any length (tests move this to take the plain way)
 int ModPowMontgomeryUpTo = 1 << 30;
 // from this many words the Montgomery product is built from whole products (the multiplication
@@ -24,6 +26,9 @@ int ModPowMontgomeryUpTo = 1 << 30;
 // against GMP, loop / products: 8 words 2.0x / 2.3x, 16 2.0x / 1.4x, 64 2.1x / 0.94x; x64 with the
 // loop in asm (MontMul.asm), its time / the products': 12 words 0.76, 16 0.91, 20 0.89, 24 1.09, 32 1.34
 int ModPowRedcFrom = FULLINT_X64 ? 22 : 12;
+}  // namespace detail
+using detail::ModPowMontgomeryUpTo;
+using detail::ModPowRedcFrom;
 
 namespace
 {

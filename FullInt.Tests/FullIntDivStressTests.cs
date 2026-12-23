@@ -170,7 +170,7 @@ namespace FullNumerics.Tests
             });
         }
 
-        // ---------------------------------------------------------------- regressions (FullInt.Tests/Fails.txt)
+        // ---------------------------------------------------------------- regressions (cases 13 and 459 from a 2025 failure log)
 
         [DataTestMethod]
         [DataRow(

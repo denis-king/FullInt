@@ -20,6 +20,9 @@
 namespace fullnumerics
 {
 
+// The thresholds live in detail (not part of the API, tests move them through extern).
+namespace detail
+{
 // from this length a pass gathers 62-bit cofactors in two halves (half the passes over the numbers);
 // below, 31-bit ones from the top 62 bits. Tests move it to run either way.
 int GcdDoubleFrom = 3;
@@ -29,6 +32,10 @@ int GcdDoubleFrom = 3;
 // steps. Tests move them.
 int JacobiEuclidFrom = 2;
 int JacobiDoubleFrom = 3;
+}  // namespace detail
+using detail::GcdDoubleFrom;
+using detail::JacobiEuclidFrom;
+using detail::JacobiDoubleFrom;
 
 
 namespace
@@ -660,11 +667,14 @@ int JacobiHalf(const FullInt& x, const FullInt& y)
 // values are made non-negative and ordered again after every product (rows negated or swapped with
 // them): any matrix of determinant ±1 keeps the gcd and the cofactors' relation.
 
+namespace detail
+{
 int GcdHalfFrom = 384;           // words: the gcd goes through the half gcd from here (below, Lehmer's passes with
                                  // 62-bit cofactors are as fast; tests move it)
 int GcdLeafBits = 64 * 64;       // the recursion's base: Lehmer's passes with the matrix
 int JacobiHalfFrom = 384;        // words: the Jacobi symbol through the half gcd from here (tests move it)
 int ExtendedGcdHalfFrom = 112;   // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
+}  // namespace detail
 
 namespace detail
 {

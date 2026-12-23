@@ -53,6 +53,7 @@ namespace FullNumerics.Tests
         {
             // the half gcd from short lengths, its recursion deep (a small leaf): the gcd and the
             // extended gcd as BigInteger, on random, common-factor, Fibonacci and near-equal operands
+            using var settings = TestSettingsLock.Take();   // the thresholds are global
             int savedFrom = Gcd.HalfFrom, savedLeaf = Gcd.LeafBits, savedExt = Gcd.ExtendedHalfFrom, savedJacobi = Gcd.JacobiHalfFrom;
             try
             {
@@ -98,6 +99,7 @@ namespace FullNumerics.Tests
         {
             // the Lehmer passes with 31-bit and with 62-bit (two-half) cofactors at every length (the
             // threshold moved)
+            using var settings = TestSettingsLock.Take();   // the thresholds are global
             int saved = Gcd.DoubleFrom;
             try
             {
@@ -200,6 +202,7 @@ namespace FullNumerics.Tests
         public void ModPow_Random_AsBigInteger()
         {
             var rnd = new Random(43);
+            using var settings = TestSettingsLock.Take();   // the thresholds are global
             int saved = ModPower.MontgomeryUpTo, savedRedc = ModPower.RedcFrom;
             try
             {
@@ -491,6 +494,7 @@ namespace FullNumerics.Tests
                 if (n.IsEven) n += 1;
                 Assert.AreEqual(JacobiBinary(a, n), FullInt.JacobiSymbol((FullInt)a, (FullInt)n), what);
             }
+            using var settings = TestSettingsLock.Take();   // the thresholds are global
             int savedEuclid = Gcd.JacobiEuclidFrom, savedDouble = Gcd.JacobiDoubleFrom;
             var rnd = new Random(2212);
             try
@@ -616,6 +620,87 @@ namespace FullNumerics.Tests
             Assert.AreEqual((BigInteger)FullInt.Binomial(1000, 400), (BigInteger)FullInt.Binomial(1000, 600));
             Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.Factorial(-1));
             Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.Binomial(-1, 0));
+        }
+
+        [TestMethod]
+        public void HalfGcd_AtTheShippedThresholds()
+        {
+            // the half gcd as it runs for users (from 384 words, no threshold moved): gcd, extended
+            // gcd and Jacobi on 400-1500-word operands
+            var rnd = new Random(2301);
+            foreach (int words in new[] { 400, 700, 1500 })
+            {
+                var a = RandomPositive(rnd, words);
+                var c = RandomPositive(rnd, words / 3);
+                var b = RandomPositive(rnd, words - 5);
+                foreach (var (x, y) in new[] { (a, b), (a * c, b * c), (a, a - RandomPositive(rnd, 3)) })
+                {
+                    var g = BigInteger.GreatestCommonDivisor(x, y);
+                    Assert.AreEqual(g, (BigInteger)FullInt.GreatestCommonDivisor((FullInt)x, (FullInt)y), $"gcd {words}");
+                    var (fg, fx, fy) = FullInt.ExtendedGcd((FullInt)x, (FullInt)y);
+                    Assert.AreEqual(g, (BigInteger)fg, $"ExtendedGcd gcd {words}");
+                    Assert.AreEqual(g, x * (BigInteger)fx + y * (BigInteger)fy, $"Bezout {words}");
+                }
+                var n = b.IsEven ? b + 1 : b;
+                Assert.AreEqual(JacobiBinary(a, n), FullInt.JacobiSymbol((FullInt)a, (FullInt)n), $"Jacobi {words}");
+            }
+        }
+
+        [TestMethod]
+        public void ModPow_AndPrimes_KernelLengths()
+        {
+            // the Montgomery kernels' lengths n = 2 (mod 4) above 2 (the ADX kernel's entry into its
+            // unrolled loop) and the Lucas test on moduli from 24 words
+            var rnd = new Random(2302);
+            foreach (int words in new[] { 6, 10, 14, 18, 22, 26, 30 })
+                for (int i = 0; i < 4; i++)
+                {
+                    var m = RandomPositive(rnd, words) | BigInteger.One | (BigInteger.One << (64 * words - 1));
+                    var x = RandomPositive(rnd, words + 1) % m;
+                    var e = RandomPositive(rnd, 2);
+                    Assert.AreEqual(BigInteger.ModPow(x, e, m), (BigInteger)FullInt.ModPow((FullInt)x, (FullInt)e, (FullInt)m), $"ModPow {words} words");
+                }
+            foreach (int words in new[] { 24, 25, 31 })
+            {
+                var p = (BigInteger)FullInt.NextProbablePrime((FullInt)RandomPositive(rnd, words));
+                Assert.AreEqual(BigInteger.One, BigInteger.ModPow(3, p - 1, p), $"Fermat 3, {words} words");
+                Assert.AreEqual(BigInteger.One, BigInteger.ModPow(7, p - 1, p), $"Fermat 7, {words} words");
+                var q = (BigInteger)FullInt.NextProbablePrime((FullInt)RandomPositive(rnd, 13));
+                Assert.IsFalse(FullInt.IsProbablePrime((FullInt)(p * q)), $"composite {words} words");
+                Assert.IsTrue(FullInt.IsProbablePrime((FullInt)p, 8), $"prime with rounds {words} words");
+            }
+            var m2203 = (BigInteger.One << 2203) - 1;   // a Mersenne prime of 35 words
+            Assert.IsTrue(FullInt.IsProbablePrime((FullInt)m2203));
+            Assert.IsFalse(FullInt.IsProbablePrime((FullInt)(m2203 + 2)));
+        }
+
+        [TestMethod]
+        public void SharedCaches_ManyThreads()
+        {
+            // the caches shared between threads (powers of 10 and 5, the prepared reciprocals, the
+            // sieve) give every thread the single-threaded answers
+            var rnd = new Random(2303);
+            var inputs = new FullInt[24];
+            for (int i = 0; i < inputs.Length; i++) inputs[i] = (FullInt)RandomPositive(rnd, 40 + 120 * (i % 6));   // up to 640 words: ToString by halves
+            int[] ks = { 25, 1100, 1300, 2500, 9000 };
+            string Work(int i)
+            {
+                var x = inputs[i];
+                var sb = new System.Text.StringBuilder();
+                sb.Append(x.ToString().Length).Append(' ').Append(x.GetDecimalDigitCount());
+                foreach (int k in ks)
+                    sb.Append(' ').Append(FullInt.DivideByPow10(x, k, RoundingMode.HalfEven).GetHashCode())
+                      .Append(' ').Append(FullInt.MultiplyByPow10(x, k % 2000).GetHashCode());
+                sb.Append(' ').Append(FullInt.GreatestCommonDivisor(x, inputs[(i + 1) % inputs.Length]).GetHashCode());
+                if (i % 6 == 0) sb.Append(' ').Append(FullInt.IsProbablePrime(x | 1));   // short ones: a test is a long power
+                return sb.ToString();
+            }
+            var expected = new string[inputs.Length];
+            for (int i = 0; i < inputs.Length; i++) expected[i] = Work(i);
+            var got = new string[inputs.Length * 4];
+            System.Threading.Tasks.Parallel.For(0, got.Length, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 8 },
+                j => got[j] = Work(j % inputs.Length));
+            for (int j = 0; j < got.Length; j++) Assert.AreEqual(expected[j % inputs.Length], got[j], $"thread result {j}");
         }
     }
 }

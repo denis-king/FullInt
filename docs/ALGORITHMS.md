@@ -65,17 +65,25 @@ Karatsuba and the Toom levels are written in the upper layer (C# / C++) over the
 | `Pow` | binary exponentiation, squaring through the squaring path |
 | Conversion to `double` / `float` | the top 63 bits plus a sticky bit, one rounding (correctly rounded) |
 
+### Number theory
+
+| Operation | Algorithm |
+|---|---|
+| GCD | **Lehmer's** passes with 62-bit cofactors gathered in two halves; from 384 words the **half gcd** (recursion on the top half of the bits, the matrices applied to the low parts only) |
+| Extended GCD, modular inverse | the same passes with the cofactors followed; from 112 words the half gcd's matrices; the canonical pair (\|x\| <= \|b\| / 2g) |
+| Jacobi symbol | along Euclid's remainder sequence with the sign from the residues mod 8 (a 1024-entry table), the gcd's passes with sure quotients; from 384 words through the half gcd |
+| ModPow | Montgomery form + **sliding window**: up to 22 words (x64) one pass a word in assembly (`MontMul`), beyond from whole products (REDC); even moduli by the plain way |
+| Integer square root | Zimmermann's recursive square root (*Modern Computer Arithmetic*, alg. 1.12) split by words |
+| n-th root, perfect powers | Newton from above with precision doubling; `IsPerfectPower` tries prime exponents restricted by small-prime multiplicities |
+| Primality | trial division, then **Baillie–PSW** (strong test to base 2, the strong Lucas test in Montgomery form), optionally more random bases |
+| Rounded division, powers of 10 | the truncated quotient moved by the mode (2·\|r\| against \|d\|); 10^k = 2^k·5^k, cached below 1024, the last longer one kept; a quotient 0 seen from the bit length |
+
 ## Planned algorithms
 
 | Operation | Algorithm |
 |---|---|
-| GCD | Binary GCD for small sizes, **Lehmer's** algorithm (double digit) for medium, half-GCD for very large |
-| Modular inverse | Extended Lehmer GCD |
-| ModPow | Montgomery form + **sliding-window** exponentiation (window 4–6 bits depending on the exponent's size) |
-| Integer square root, n-th root | Newton iteration with an initial estimate from the top bits |
-| Primality | Trial division by small primes, then **Miller–Rabin** with random bases, optionally Baillie–PSW |
-| Per-CPU thresholds | A table by CPU family plus a one-time tuner that writes a profile keyed by the CPU model |
-| Parallel products | Above about 100k bits, the top-level Toom subproducts or the NTT transforms on several threads |
+| Parallel products (opt-in) | Above about 100k bits, the top-level Toom subproducts or the NTT transforms on several threads |
+| Loop variants per CPU | two or three shapes of the basecase product and the division pass, the tuner choosing |
 
 ## Correctness strategy
 
@@ -98,4 +106,4 @@ Karatsuba and the Toom levels are written in the upper layer (C# / C++) over the
 - N. Möller, T. Granlund, "Improved division by invariant integers", IEEE TC 2011
 - C. Burnikel, J. Ziegler, "Fast Recursive Division", MPI-I-98-1-022
 - M. Bodrato, "Towards Optimal Toom-Cook Multiplication for Univariate and Multivariate Polynomials"
-- GMP manual, chapter "Algorithms", and the `mpn/x86_64` and `mpn/arm64` sources
+- GMP manual, chapter "Algorithms" (the published descriptions only: the library is written clean-room, GMP serves as a timing reference)

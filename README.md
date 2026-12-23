@@ -181,8 +181,9 @@ docs/                documentation
 ## Roadmap
 
 - **Done:** `1.0.0-preview.1` on NuGet, the C++ release archives, a vcpkg registry in this repository; `1.0.0-preview.2`: per-CPU tuning of the thresholds and kernel versions (in the background too), and the speed work of December (division, `Parse`, `ToString`, products; [docs/benchmarks/2026-12-18-preview2.md](docs/benchmarks/2026-12-18-preview2.md)).
+- **`1.0.0-preview.3` (in progress):** the API settled for 1.0 - number theory (`GreatestCommonDivisor`, `ModPow`, `ExtendedGcd`, `ModInverse`, roots, primes, Jacobi, the half gcd), the decimal-scaling primitives for FullDecimal, the fixes of the December audit.
 - **Next previews:**
-  - `ModPow`, `GreatestCommonDivisor`, `Sqrt`;
+  - opt-in multithreading of the long products, `ToString` / `Parse` and Newton (the race against GMP stays single-threaded);
   - kernels in several loop shapes per hot path, the tuner choosing among them on each CPU (what GMP built for one CPU still has over us);
   - closing the ARM64 gaps to GMP;
   - NativeAOT for .NET;
