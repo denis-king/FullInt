@@ -635,7 +635,7 @@ def logb_ref(x, b, digits, mode):
     X, B = to_frac(x), to_frac(b)
     if X == 1:
         return (0, 0)
-    with gmpy2.context(gmpy2.get_context(), precision=400):
+    with gmpy2.context(precision=400, emax=gmpy2.get_emax_max(), emin=gmpy2.get_emin_min()):
         approx = gmpy2.log(to_mpq(x)) / gmpy2.log(to_mpq(b))
     fr = Fraction(*approx.as_integer_ratio()).limit_denominator(1 << 20)
     p, q = fr.numerator, fr.denominator
