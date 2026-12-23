@@ -1,6 +1,6 @@
 // Port of FullDecimal/FullDecimal.Core (C# is master): + − ×, compare, the hash, the text form,
 // rounding, the integer division, the conversions with double / float and the integers, roots and
-// powers, Exp and the logarithms.
+// powers, Exp and the logarithms, trigonometry, the inverse and hyperbolic functions, pi and e.
 #include <fullnumerics/FullDecimal.h>
 
 #include <bit>
@@ -1079,6 +1079,56 @@ int64_t LnExtraBits(const FullDecimal& x)
     return e1 < 0 ? -e1 * 10 / 3 + 4 : 2;
 }
 
+// ln y for y = Y * 2^-W in [0.5, 2), Y within 1 unit (C# LnCore): j square roots (not near 1), then
+// 2^(j+1) atanh((y - 1)/(y + 1)), the series on |z|
+void LnCore(FullInt y, int W, int jdef, FullInt& a, FullInt& e)
+{
+    FullInt one = One() << W;
+    int j = (Abs(y - one) >> (W - 8)).IsZero() ? 0 : jdef;
+    for (int i = 0; i < j; i++) y = IntegerSqrt(y << W);
+    FullInt num = y - one;
+    bool negative = num.IsNegative();
+    FullInt z = (Abs(num) << W) / (y + one);
+    FullInt z2 = (z * z) >> W;
+    FullInt sum = z, term = z, part;
+    int64_t n = 1;
+    for (uint64_t i = 3;; i += 2)
+    {
+        Multiply(term, term, z2);
+        ShiftRight(term, term, W);
+        if (term.IsZero()) break;
+        DivRem(&part, term, i);
+        Add(sum, sum, part);
+        n++;
+    }
+    if (negative) sum = -sum;
+    a = sum << (j + 1);
+    e = FullInt(2 * n + 8) << (j + 1);
+}
+
+// ln y for y = Y * 2^-W > 0 within EY units (C# LnOfFixed)
+void LnOfFixed(const FullInt& y, const FullInt& ey, int64_t w, FullInt& a, FullInt& e)
+{
+    int W = (int)w;
+    FullInt one = One() << W;
+    int64_t k = 0;
+    FullInt yp = y;
+    if (y < (one >> 1) || y >= (one << 1))
+    {
+        k = y.GetBitLength() - 1 - w;
+        yp = k > 0 ? y >> (int)k : y << (int)-k;
+    }
+    LnCore(yp, W, std::max(0, (int)(std::sqrt((double)w) * 0.5)), a, e);
+    e = e + ((ey << W) / (y - ey)) + One();
+    if (k != 0)
+    {
+        FullInt l2;
+        LogConstants(w, &l2, nullptr);
+        a = a + l2 * FullInt(k);
+        e = e + FullInt(2 * (k < 0 ? -k : k));
+    }
+}
+
 // ln x for x > 0 with about `babs` bits of absolute precision (C# LnFixed)
 void LnFixed(const FullDecimal& x, int64_t babs, FullInt& a, FullInt& e, int64_t& w)
 {
@@ -1100,29 +1150,9 @@ void LnFixed(const FullDecimal& x, int64_t babs, FullInt& a, FullInt& e, int64_t
     int kbits = BitLength64(bigK < 0 ? -bigK : bigK);
     w = babs + jdef + BitLength64(babs) + kbits + 12;
     int W = (int)w;
-    FullInt one = One() << W;
     FullInt rem;
     FullInt y = DivRemByPow10(m << (W - k), (int)pow10, rem);
-    int j = (Abs(y - one) >> (W - 8)).IsZero() ? 0 : jdef;
-    for (int i = 0; i < j; i++) y = IntegerSqrt(y << W);
-    FullInt num = y - one;
-    bool negative = num.IsNegative();
-    FullInt z = (Abs(num) << W) / (y + one);
-    FullInt z2 = (z * z) >> W;
-    FullInt sum = z, term = z, part;
-    int64_t n = 1;
-    for (uint64_t i = 3;; i += 2)
-    {
-        Multiply(term, term, z2);
-        ShiftRight(term, term, W);
-        if (term.IsZero()) break;
-        DivRem(&part, term, i);
-        Add(sum, sum, part);
-        n++;
-    }
-    if (negative) sum = -sum;
-    a = sum << (j + 1);
-    e = FullInt(2 * n + 8) << (j + 1);
+    LnCore(y, W, jdef, a, e);
     if (k != 0 || bigK != 0)
     {
         FullInt l2, l10;
@@ -1549,6 +1579,480 @@ FullDecimal Pow(const FullDecimal& value, const FullDecimal& exponent, int32_t d
 {
     CheckFunctionArguments(digits, mode);
     return PowCore(value, exponent, digits, mode);
+}
+
+// ---------------------------------------------------------------- trigonometry, inverse and hyperbolic functions, π and e (C# FullDecimal.Trigonometry.cs)
+
+namespace {
+
+enum class Fn { Sin, Cos, Tan, Asin, Acos, Atan, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh };
+
+std::mutex g_piMutex;
+std::shared_ptr<const std::pair<int64_t, FullInt>> g_pi;
+
+// atan(1/q) * 2^w = sum (-1)^k 2^w / ((2k+1) q^(2k+1)), within 2.1 units per term
+FullInt AtanInverse(uint64_t q, int64_t w)
+{
+    FullInt t;
+    DivRem(&t, One() << (int)w, q);
+    FullInt sum = t, part;
+    uint64_t q2 = q * q;
+    bool minus = true;
+    for (uint64_t k = 3;; k += 2)
+    {
+        DivRem(&t, t, q2);
+        if (t.IsZero()) break;
+        DivRem(&part, t, k);
+        if (minus) Subtract(sum, sum, part); else Add(sum, sum, part);
+        minus = !minus;
+    }
+    return sum;
+}
+
+// pi * 2^bits within 2 units; pi/4 = 12 atan(1/49) + 32 atan(1/57) - 5 atan(1/239) + 12 atan(1/110443)
+FullInt PiFixed(int64_t bits)
+{
+    FullDecimal::CheckDigits(bits / 3);
+    std::shared_ptr<const std::pair<int64_t, FullInt>> c;
+    {
+        std::lock_guard<std::mutex> lock(g_piMutex);
+        c = g_pi;
+    }
+    if (!c || c->first < bits)
+    {
+        int64_t nb = std::max<int64_t>(bits, c ? c->first * 2 : 512);
+        int64_t w = nb + 2LL * BitLength64(nb) + 16;
+        FullInt a = AtanInverse(49, w), b = AtanInverse(57, w), cc = AtanInverse(239, w), d = AtanInverse(110443, w);
+        FullInt v = (a * FullInt(48) + b * FullInt(128) - cc * FullInt(20) + d * FullInt(48)) >> (int)(w - nb);
+        c = std::make_shared<const std::pair<int64_t, FullInt>>(nb, v);
+        std::lock_guard<std::mutex> lock(g_piMutex);
+        if (!g_pi || g_pi->first < nb) g_pi = c;
+    }
+    return c->second >> (int)(c->first - bits);
+}
+
+FullDecimal PiCore(int32_t digits, RoundingMode mode, int halve, bool negative = false)
+{
+    int64_t bits = StartBits(digits);
+    while (true)
+    {
+        FullInt p = PiFixed(bits);
+        FullDecimal r;
+        if (TryRoundInterval(negative ? -p : p, FullInt(2), bits + halve, digits, mode, 0, r)) return r;
+        bits = NextBits(bits);
+    }
+}
+
+FullDecimal HalfPi(int32_t digits, RoundingMode mode, bool negative) { return PiCore(digits, mode, 1, negative); }
+
+int CompareMagnitudeToOne(const FullDecimal& x) { return FullDecimal::Compare(Abs(x), FullDecimal(1)); }
+
+FullDecimal NearOneValue(int32_t digits, bool below)
+{
+    FullInt p = MultiplyByPow10(One(), digits + 5);
+    return FullDecimal(below ? p - One() : p + One(), digits + 5);
+}
+
+// f(x) = x (1 + theta), 0 < |theta| <= x^2 with theta's sign known (C# TryTinyOdd)
+bool TryTinyOdd(const FullDecimal& x, int32_t digits, RoundingMode mode, bool above, FullDecimal& result)
+{
+    int64_t ax = x.Precision() - 1 - x.Scale();
+    int64_t grid = std::max<int64_t>(x.Scale(), digits - ax + 1);
+    if (3 * ax + 3 > -grid - 2 || grid + 4 > FullDecimal::MaxScale) return false;
+    FullDecimal hair(One(), (int32_t)(grid + 4));
+    bool up = above != x.IsNegative();
+    result = RoundToPrecision(up ? x + hair : x - hair, digits, mode);
+    return true;
+}
+
+int64_t TinyBits(const FullDecimal& x)
+{
+    int64_t ax = x.Precision() - 1 - x.Scale();
+    return ax < 0 ? -ax * 10 / 3 + 4 : 0;
+}
+
+// atan(num / den) for num, den >= 0 with errors en, ed (C# AtanRatio)
+bool AtanRatio(const FullInt& num, const FullInt& en, const FullInt& den, const FullInt& ed, int64_t w, FullInt& a, FullInt& e)
+{
+    int W = (int)w;
+    bool swap = num > den;
+    const FullInt& p = swap ? den : num;
+    const FullInt& q = swap ? num : den;
+    const FullInt& ep = swap ? ed : en;
+    const FullInt& eq = swap ? en : ed;
+    FullInt qq = q - eq;
+    if (qq.Sign() <= 0) { a = FullInt(); e = One(); return false; }
+    FullInt t = (p << W) / q;
+    FullInt et = ((ep + ((t >> W) + One()) * eq) << W) / qq + One();
+    FullInt one = One() << W;
+    int j = (t >> (W - 6)).IsZero() ? 0 : std::max(2, (int)(std::sqrt((double)w) * 0.4));
+    for (int i = 0; i < j; i++)
+    {
+        FullInt root = IntegerSqrt((one + ((t * t) >> W)) << W);
+        t = (t << W) / (one + root);
+    }
+    FullInt t2 = (t * t) >> W;
+    FullInt sum = t, term = t, part;
+    int64_t n = 1;
+    bool minus = true;
+    for (uint64_t i = 3;; i += 2)
+    {
+        Multiply(term, term, t2);
+        ShiftRight(term, term, W);
+        if (term.IsZero()) break;
+        DivRem(&part, term, i);
+        if (minus) Subtract(sum, sum, part); else Add(sum, sum, part);
+        minus = !minus;
+        n++;
+    }
+    a = sum << j;
+    e = (FullInt(2 * n + 12) << j) + et;
+    if (swap)
+    {
+        a = (PiFixed(w) >> 1) - a;
+        e = e + FullInt(2);
+    }
+    return true;
+}
+
+// sin, cos, tan (C# SinCosTan)
+bool SinCosTan(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, FullInt& e, int64_t& w)
+{
+    int64_t axe = x.Precision() - 1 - x.Scale();
+    int64_t pk = 64 + (axe > 0 ? axe * 10 / 3 + 8 : 0);
+    FullInt hp64 = PiFixed(pk) >> 1;
+    FullInt ax64 = ToFixed(Abs(x), pk);
+    FullInt kq = (ax64 + (hp64 >> 1)) / hp64;
+    if (x.IsNegative()) kq = -kq;
+    int kb = (int)kq.GetBitLength();
+    int64_t b1 = bits + kb + 16;
+    FullInt r;
+    while (true)
+    {
+        FullInt hp = PiFixed(b1) >> 1;
+        r = ToFixed(x, b1) - kq * hp;
+        int64_t rb = r.GetBitLength();
+        if (rb >= bits + 16) break;
+        b1 += r.IsZero() ? b1 : bits + 24 - rb;
+    }
+    FullInt er = Abs(kq) * FullInt(2) + FullInt(2);
+    int j = std::max(4, (int)(std::sqrt((double)bits) * 0.5));
+    int64_t tiny = std::max<int64_t>(0, b1 - r.GetBitLength());
+    w = bits + 2LL * j + 40 + tiny;
+    int W = (int)w;
+    FullInt one = One() << W;
+    FullInt y = Rescale(r, b1 + j, w);
+    bool neg = y.IsNegative();
+    FullInt ay = Abs(y);
+    FullInt y2 = (ay * ay) >> W;
+    FullInt s = ay, c = one, ts = ay, tc = one;
+    int64_t n = 0;
+    for (uint64_t i = 1;; i++)
+    {
+        Multiply(tc, tc, y2); ShiftRight(tc, tc, W); DivRem(&tc, tc, (2 * i - 1) * (2 * i));
+        Multiply(ts, ts, y2); ShiftRight(ts, ts, W); DivRem(&ts, ts, (2 * i) * (2 * i + 1));
+        if (tc.IsZero() && ts.IsZero()) break;
+        if ((i & 1) == 1) { Subtract(c, c, tc); Subtract(s, s, ts); }
+        else { Add(c, c, tc); Add(s, s, ts); }
+        n++;
+    }
+    if (neg) s = -s;
+    for (int i = 0; i < j; i++)
+    {
+        FullInt s2 = (s * c) >> (W - 1);
+        c = (c * c - s * s) >> W;
+        s = s2;
+    }
+    FullInt comp = (One() << (2 * j)) * FullInt(4 * n + 16);
+    FullInt eSc = comp + RescaleUp(er, b1, w) + One();
+    int q = static_cast<int>(kq & FullInt(3));
+    FullInt sinX = q == 0 ? s : q == 1 ? c : q == 2 ? -s : -c;
+    FullInt cosX = q == 0 ? c : q == 1 ? -s : q == 2 ? -c : s;
+    if (f == Fn::Sin) { a = sinX; e = eSc; return true; }
+    if (f == Fn::Cos) { a = cosX; e = eSc; return true; }
+    FullInt den = Abs(cosX) - eSc;
+    if (den.Sign() <= 0) { a = FullInt(); e = One(); return false; }
+    a = (sinX << W) / cosX;
+    e = ((eSc + ((Abs(a) >> W) + One()) * eSc) << W) / den + FullInt(2);
+    return true;
+}
+
+bool AsinAcos(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, FullInt& e, int64_t& w)
+{
+    FullDecimal ax = Abs(x);
+    FullDecimal d = (FullDecimal(1) - ax) * (FullDecimal(1) + ax);
+    int64_t extra;
+    if (f == Fn::Asin) extra = TinyBits(x);
+    else
+    {
+        FullDecimal om = FullDecimal(1) - x;
+        int64_t e1 = om.Precision() - 1 - om.Scale();
+        extra = e1 < 0 ? -e1 * 10 / 6 + 4 : 0;
+    }
+    w = bits + extra + 16;
+    FullInt s = IntegerSqrt(ToFixed(d, 2 * w));
+    FullInt xf = ToFixed(ax, w);
+    bool ok = f == Fn::Asin ? AtanRatio(xf, One(), s, FullInt(2), w, a, e) : AtanRatio(s, FullInt(2), xf, One(), w, a, e);
+    if (!ok) return false;
+    if (f == Fn::Asin) { if (x.IsNegative()) a = -a; }
+    else if (x.IsNegative()) { a = PiFixed(w) - a; e = e + FullInt(2); }
+    return true;
+}
+
+bool Hyperbolic(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, FullInt& e, int64_t& w, int64_t& k)
+{
+    k = 0;
+    FullDecimal ax = Abs(x);
+    bool small = FullDecimal::Compare(ax, Half()) < 0;
+    if (small && f != Fn::Cosh)
+    {
+        w = bits + TinyBits(x) + 24;
+        int W = (int)w;
+        FullInt xf = ToFixed(ax, w);
+        FullInt x2 = (xf * xf) >> W;
+        FullInt s = xf, term = xf;
+        int64_t n = 0;
+        for (uint64_t i = 1;; i++)
+        {
+            Multiply(term, term, x2);
+            ShiftRight(term, term, W);
+            DivRem(&term, term, (2 * i) * (2 * i + 1));
+            if (term.IsZero()) break;
+            Add(s, s, term);
+            n++;
+        }
+        FullInt es = FullInt(2 * n + 6);
+        if (f == Fn::Sinh) { a = x.IsNegative() ? -s : s; e = es; return true; }
+        FullInt one = One() << W;
+        FullInt c = IntegerSqrt((one + ((s * s) >> W)) << W);
+        FullInt ec = es + FullInt(2);
+        FullInt t = (s << W) / c;
+        e = ((es + ((t >> W) + One()) * ec) << W) / (c - ec) + One();
+        a = x.IsNegative() ? -t : t;
+        return true;
+    }
+    if (f == Fn::Tanh)
+    {
+        int64_t bz = bits + 40, ku;
+        FullInt p, ep;
+        ExpFixed(ToFixed(ax * FullDecimal(2), bz), One(), bz, bits + 8, p, ep, w, ku);
+        FullInt pk = Pow(FullInt(10), (int)ku);
+        FullInt u = p * pk, eu = ep * pk;
+        int W = (int)w;
+        FullInt one = One() << W;
+        FullInt up1 = u + one;
+        FullInt t = ((u - one) << W) / up1;
+        a = x.IsNegative() ? -t : t;
+        e = ((eu << (2 * W + 1)) / (up1 * up1)) + FullInt(2);
+        return true;
+    }
+    int64_t b = bits + 8, bz2 = b + 40, k1, k2, w2;
+    FullInt z = ToFixed(ax, bz2), p1, e1, p2, e2;
+    ExpFixed(z, One(), bz2, b, p1, e1, w, k1);
+    if (FullDecimal::Compare(ax, FullDecimal(FullInt((b + 24) * 347), 3)) > 0)
+    {
+        a = p1;
+        e = e1 + (p1 >> (int)(b + 16)) + One();
+        w += 1;
+        if (f == Fn::Sinh && x.IsNegative()) a = -a;
+        k = k1;
+        return true;
+    }
+    ExpFixed(-z, One(), bz2, b, p2, e2, w2, k2);
+    FullInt pk1 = Pow(FullInt(10), (int)(k1 - k2));
+    a = f == Fn::Sinh ? p1 * pk1 - p2 : p1 * pk1 + p2;
+    e = e1 * pk1 + e2;
+    w += 1;
+    k = k2;
+    if (f == Fn::Sinh && x.IsNegative()) a = -a;
+    return true;
+}
+
+bool InverseHyperbolic(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, FullInt& e, int64_t& w)
+{
+    FullDecimal ax = Abs(x);
+    int64_t extra;
+    if (f == Fn::Acosh)
+    {
+        FullDecimal om = x - FullDecimal(1);
+        int64_t e1 = om.Precision() - 1 - om.Scale();
+        extra = e1 < 0 ? -e1 * 10 / 6 + 4 : 0;
+    }
+    else extra = TinyBits(x);
+    int64_t axe = x.Precision() - 1 - x.Scale();
+    if (f != Fn::Atanh && axe > 0 && 2 * axe * 10 / 3 > bits + 40)
+    {
+        LnFixed(ax * FullDecimal(2), bits + 16, a, e, w);
+        e = e + ((One() << (int)w) >> (int)std::min<int64_t>(INT32_MAX, 6 * axe)) + One();
+        if (f == Fn::Asinh && x.IsNegative()) a = -a;
+        return true;
+    }
+    w = bits + extra + 24;
+    int W = (int)w;
+    FullInt y, ey;
+    if (f == Fn::Atanh)
+    {
+        FullDecimal np = FullDecimal(1) + ax, dm = FullDecimal(1) - ax;
+        int64_t sd = (int64_t)dm.Scale() - np.Scale();
+        FullInt mn = np.Mantissa(), md = dm.Mantissa();
+        if (sd >= 0) mn = MultiplyByPow10(mn, (int)sd); else md = MultiplyByPow10(md, (int)-sd);
+        y = (mn << W) / md;
+        ey = One();
+    }
+    else
+    {
+        FullDecimal under = f == Fn::Asinh ? x * x + FullDecimal(1) : (x - FullDecimal(1)) * (x + FullDecimal(1));
+        y = ToFixed(ax, w) + IntegerSqrt(ToFixed(under, 2 * w));
+        ey = FullInt(3);
+    }
+    LnOfFixed(y, ey, w, a, e);
+    if (f == Fn::Atanh) w += 1;
+    if (x.IsNegative() && f != Fn::Acosh) a = -a;
+    return true;
+}
+
+bool TrigFixed(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, FullInt& e, int64_t& w, int64_t& k)
+{
+    k = 0;
+    switch (f)
+    {
+    case Fn::Sin: case Fn::Cos: case Fn::Tan: return SinCosTan(f, x, bits, a, e, w);
+    case Fn::Atan:
+    {
+        w = bits + TinyBits(x) + 16;
+        bool ok = AtanRatio(ToFixed(Abs(x), w), One(), One() << (int)w, FullInt(), w, a, e);
+        if (x.IsNegative()) a = -a;
+        return ok;
+    }
+    case Fn::Asin: case Fn::Acos: return AsinAcos(f, x, bits, a, e, w);
+    case Fn::Sinh: case Fn::Cosh: case Fn::Tanh: return Hyperbolic(f, x, bits, a, e, w, k);
+    default: return InverseHyperbolic(f, x, bits, a, e, w);
+    }
+}
+
+FullDecimal TrigCore(Fn f, const FullDecimal& x, int32_t digits, RoundingMode mode)
+{
+    switch (f)
+    {
+    case Fn::Asin: case Fn::Acos:
+        if (CompareMagnitudeToOne(x) > 0) throw std::out_of_range("FullDecimal: the argument must be in [-1, 1].");
+        break;
+    case Fn::Acosh:
+        if (FullDecimal::Compare(x, FullDecimal(1)) < 0) throw std::out_of_range("FullDecimal: the argument must be at least 1.");
+        break;
+    case Fn::Atanh:
+        if (CompareMagnitudeToOne(x) >= 0) throw std::out_of_range("FullDecimal: the argument must be in (-1, 1).");
+        break;
+    default: break;
+    }
+    if (x.IsZero())
+    {
+        if (f == Fn::Cos || f == Fn::Cosh) return FullDecimal(1);
+        if (f == Fn::Acos) return HalfPi(digits, mode, false);
+        return FullDecimal();
+    }
+    if ((f == Fn::Acos || f == Fn::Acosh) && x == FullDecimal(1)) return FullDecimal();
+    if (f == Fn::Acos && x == FullDecimal(-1)) return PiCore(digits, mode, 0);
+    if (f == Fn::Asin && CompareMagnitudeToOne(x) == 0) return HalfPi(digits, mode, x.IsNegative());
+    FullDecimal tiny;
+    switch (f)
+    {
+    case Fn::Sin: case Fn::Atan: case Fn::Tanh: case Fn::Asinh:
+        if (TryTinyOdd(x, digits, mode, false, tiny)) return tiny;
+        break;
+    case Fn::Tan: case Fn::Asin: case Fn::Sinh: case Fn::Atanh:
+        if (TryTinyOdd(x, digits, mode, true, tiny)) return tiny;
+        break;
+    case Fn::Cos: case Fn::Cosh:
+    {
+        int64_t ax = x.Precision() - 1 - x.Scale();
+        if (2 * ax + 2 < -(digits + 3LL)) return RoundToPrecision(NearOneValue(digits, f == Fn::Cos), digits, mode);
+        break;
+    }
+    default: break;
+    }
+    if ((f == Fn::Sinh || f == Fn::Cosh) && x.Precision() - 1 - x.Scale() >= 10)
+        throw std::overflow_error("FullDecimal: the result leaves the scale range.");
+    if (f == Fn::Tanh && FullDecimal::Compare(Abs(x), FullDecimal(FullInt((digits + 5LL) * 1152 + 2000), 3)) > 0)
+    {
+        FullDecimal near = NearOneValue(digits, true);
+        return x.IsNegative() ? -RoundToPrecision(near, digits, NegateMode(mode, true)) : RoundToPrecision(near, digits, mode);
+    }
+    int64_t bits = StartBits(digits);
+    while (true)
+    {
+        FullInt a, e;
+        int64_t w, k;
+        FullDecimal r;
+        if (TrigFixed(f, x, bits, a, e, w, k) && TryRoundInterval(a, e, w, digits, mode, k, r)) return r;
+        bits = NextBits(bits);
+    }
+}
+
+FullDecimal Atan2Core(const FullDecimal& y, const FullDecimal& x, int32_t digits, RoundingMode mode)
+{
+    if (y.IsZero()) return x.IsNegative() ? PiCore(digits, mode, 0) : FullDecimal();
+    if (x.IsZero()) return HalfPi(digits, mode, y.IsNegative());
+    int64_t ay = y.Precision() - 1 - y.Scale(), ax = x.Precision() - 1 - x.Scale();
+    int64_t extra = !x.IsNegative() && ay < ax ? (ax - ay) * 10 / 3 + 4 : 0;
+    int64_t bits = StartBits(digits);
+    while (true)
+    {
+        int64_t w = bits + extra + 16;
+        FullInt my = Abs(y.Mantissa()), mx = Abs(x.Mantissa());
+        int64_t ds = (int64_t)x.Scale() - y.Scale();
+        if (ds >= 0) my = MultiplyByPow10(my, (int)ds); else mx = MultiplyByPow10(mx, (int)-ds);
+        FullInt a, e;
+        if (AtanRatio(my, FullInt(), mx, FullInt(), w, a, e))
+        {
+            if (x.IsNegative()) { a = PiFixed(w) - a; e = e + FullInt(2); }
+            if (y.IsNegative()) a = -a;
+            FullDecimal r;
+            if (TryRoundInterval(a, e, w, digits, mode, 0, r)) return r;
+        }
+        bits = NextBits(bits);
+    }
+}
+
+FullDecimal CheckedTrig(Fn f, const FullDecimal& x, int32_t digits, RoundingMode mode)
+{
+    CheckFunctionArguments(digits, mode);
+    return TrigCore(f, x, digits, mode);
+}
+
+}  // namespace
+
+FullDecimal Pi(int32_t digits, RoundingMode mode)
+{
+    CheckFunctionArguments(digits, mode);
+    return PiCore(digits, mode, 0);
+}
+FullDecimal E(int32_t digits, RoundingMode mode)
+{
+    CheckFunctionArguments(digits, mode);
+    return ExpCore(FullDecimal(1), digits, mode);
+}
+#define FULLDECIMAL_TRIG(Name)                                                                             \
+    FullDecimal Name(const FullDecimal& value) { return TrigCore(Fn::Name, value, FullDecimal::DefaultDigits, RoundingMode::HalfEven); } \
+    FullDecimal Name(const FullDecimal& value, int32_t digits, RoundingMode mode) { return CheckedTrig(Fn::Name, value, digits, mode); }
+FULLDECIMAL_TRIG(Sin)
+FULLDECIMAL_TRIG(Cos)
+FULLDECIMAL_TRIG(Tan)
+FULLDECIMAL_TRIG(Asin)
+FULLDECIMAL_TRIG(Acos)
+FULLDECIMAL_TRIG(Atan)
+FULLDECIMAL_TRIG(Sinh)
+FULLDECIMAL_TRIG(Cosh)
+FULLDECIMAL_TRIG(Tanh)
+FULLDECIMAL_TRIG(Asinh)
+FULLDECIMAL_TRIG(Acosh)
+FULLDECIMAL_TRIG(Atanh)
+#undef FULLDECIMAL_TRIG
+FullDecimal Atan2(const FullDecimal& y, const FullDecimal& x) { return Atan2Core(y, x, FullDecimal::DefaultDigits, RoundingMode::HalfEven); }
+FullDecimal Atan2(const FullDecimal& y, const FullDecimal& x, int32_t digits, RoundingMode mode)
+{
+    CheckFunctionArguments(digits, mode);
+    return Atan2Core(y, x, digits, mode);
 }
 
 }  // namespace fullnumerics

@@ -22,6 +22,8 @@ The first preview: the arithmetic of the type, C# and C++.
 - `Exp`, `Log`, `Log(x, newBase)`, `Log10`, `Log2` and `Pow(x, y)` with a fractional exponent:
   correctly rounded in every mode (19 digits by default); exact cases exact (`Log10(1000) = 3`,
   `Log(8, 4) = 1.5`, `Pow(4, 0.5) = 2`).
+- `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Sinh`, `Cosh`, `Tanh`, `Asinh`, `Acosh`,
+  `Atanh`, and the constants `Pi(digits)`, `E(digits)`: correctly rounded in every mode.
 - Conversions: implicit from the integer types, FullInt and `decimal`; explicit to them; to
   `double` / `float` correctly rounded; from them the shortest round-trip decimal, and
   `FromDoubleExact`.

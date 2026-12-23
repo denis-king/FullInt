@@ -24,7 +24,8 @@ FullDecimal third = FullDecimal.Divide(1, 3, 50, RoundingMode.Down);   // 50 dig
 - **Roots** `Sqrt`, `Cbrt`, `RootN` the same way (an exact root is always exact: `Sqrt(x * x) == x`)
   and the integer power `Pow(x, n)` (exact for n ≥ 0).
 - **`Exp`, `Log`, `Log10`, `Log2`, `Log(x, base)`, `Pow(x, y)`** correctly rounded in every mode, exact
-  where the result is exact (`Pow(4, 0.5)` is `2`).
+  where the result is exact (`Pow(4, 0.5)` is `2`); trigonometry, the inverse and hyperbolic
+  functions, `Pi(digits)` and `E(digits)` the same way.
 - **Trailing zeros are kept** (`1.50` stays `1.50`) and compare equal to the shorter form
   (`1.50 == 1.5`, the same hash).
 - **No NaN, no infinities, no negative zero.** Division by zero throws.

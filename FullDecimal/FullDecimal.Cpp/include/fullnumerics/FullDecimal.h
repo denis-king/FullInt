@@ -203,6 +203,40 @@ FullDecimal Log2(const FullDecimal& value, int32_t digits, RoundingMode mode = R
 FullDecimal Pow(const FullDecimal& value, const FullDecimal& exponent);
 FullDecimal Pow(const FullDecimal& value, const FullDecimal& exponent, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
 
+// Trigonometry (radians), the inverse and hyperbolic functions, pi and e (C# FullDecimal.Trigonometry.cs,
+// stages 9c and 9d): correctly rounded to exactly `digits` digits in every mode (default 19); exact only
+// at the trivial points (Sin(0) = 0, Cos(0) = 1, Acos(1) = 0, Acosh(1) = 0, Atan2(0, x >= 0) = 0) at
+// scale 0. std::out_of_range outside the domains (Asin / Acos |x| > 1, Acosh x < 1, Atanh |x| >= 1),
+// std::overflow_error for Sinh / Cosh beyond the scale range.
+FullDecimal Pi(int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal E(int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Sin(const FullDecimal& value);
+FullDecimal Sin(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Cos(const FullDecimal& value);
+FullDecimal Cos(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Tan(const FullDecimal& value);
+FullDecimal Tan(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Asin(const FullDecimal& value);
+FullDecimal Asin(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Acos(const FullDecimal& value);
+FullDecimal Acos(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Atan(const FullDecimal& value);
+FullDecimal Atan(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Atan2(const FullDecimal& y, const FullDecimal& x);
+FullDecimal Atan2(const FullDecimal& y, const FullDecimal& x, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Sinh(const FullDecimal& value);
+FullDecimal Sinh(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Cosh(const FullDecimal& value);
+FullDecimal Cosh(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Tanh(const FullDecimal& value);
+FullDecimal Tanh(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Asinh(const FullDecimal& value);
+FullDecimal Asinh(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Acosh(const FullDecimal& value);
+FullDecimal Acosh(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+FullDecimal Atanh(const FullDecimal& value);
+FullDecimal Atanh(const FullDecimal& value, int32_t digits, RoundingMode mode = RoundingMode::HalfEven);
+
 inline FullDecimal Abs(const FullDecimal& value) { return value.IsNegative() ? -value : value; }
 inline FullDecimal Max(const FullDecimal& a, const FullDecimal& b) { return FullDecimal::Compare(a, b) >= 0 ? a : b; }
 inline FullDecimal Min(const FullDecimal& a, const FullDecimal& b) { return FullDecimal::Compare(a, b) <= 0 ? a : b; }

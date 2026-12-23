@@ -298,4 +298,49 @@ public class VectorTests
         int mp = Midpoint(mode);
         if (digits > 0 && mp >= 0) r.Expect("Pow/MidpointRounding", Show(FullDecimal.Pow(x, y, digits, (MidpointRounding)mp)), p[5], line);
     });
+
+    // trig.txt: "<function> <arguments> digits mode result" for the functions of stages 9c and 9d
+    [TestMethod]
+    public void Trig()
+    {
+        var report = new Report();
+        foreach (string line in File.ReadLines(Path.Combine(VectorsDir(), "trig.txt")))
+        {
+            if (line.Length == 0 || line[0] == '#') continue;
+            string[] f = line.Split(' ');
+            string name = f[0];
+            int nargs = name == "atan2" ? 2 : name == "pi" || name == "e" ? 0 : 1;
+            var a = new FullDecimal[nargs];
+            for (int i = 0; i < nargs; i++) a[i] = Num(f[1 + i]);
+            int digits = int.Parse(f[1 + nargs], CultureInfo.InvariantCulture);
+            var mode = Mode(f[2 + nargs]);
+            string expected = f[3 + nargs];
+            FullDecimal Call(int d, RoundingMode m) => name switch
+            {
+                "sin" => FullDecimal.Sin(a[0], d, m), "cos" => FullDecimal.Cos(a[0], d, m), "tan" => FullDecimal.Tan(a[0], d, m),
+                "asin" => FullDecimal.Asin(a[0], d, m), "acos" => FullDecimal.Acos(a[0], d, m), "atan" => FullDecimal.Atan(a[0], d, m),
+                "sinh" => FullDecimal.Sinh(a[0], d, m), "cosh" => FullDecimal.Cosh(a[0], d, m), "tanh" => FullDecimal.Tanh(a[0], d, m),
+                "asinh" => FullDecimal.Asinh(a[0], d, m), "acosh" => FullDecimal.Acosh(a[0], d, m), "atanh" => FullDecimal.Atanh(a[0], d, m),
+                "atan2" => FullDecimal.Atan2(a[0], a[1], d, m), "pi" => FullDecimal.Pi(d, m), "e" => FullDecimal.E(d, m),
+                _ => throw new InvalidOperationException(name),
+            };
+            string got;
+            try { got = Show(Call(digits, mode)); }
+            catch (Exception ex) { got = "!" + ex.GetType().Name; }
+            report.Expect(name, got, expected, line);
+            if (digits == 19 && mode == RoundingMode.HalfEven && nargs > 0)
+            {
+                FullDecimal d = name switch
+                {
+                    "sin" => FullDecimal.Sin(a[0]), "cos" => FullDecimal.Cos(a[0]), "tan" => FullDecimal.Tan(a[0]),
+                    "asin" => FullDecimal.Asin(a[0]), "acos" => FullDecimal.Acos(a[0]), "atan" => FullDecimal.Atan(a[0]),
+                    "sinh" => FullDecimal.Sinh(a[0]), "cosh" => FullDecimal.Cosh(a[0]), "tanh" => FullDecimal.Tanh(a[0]),
+                    "asinh" => FullDecimal.Asinh(a[0]), "acosh" => FullDecimal.Acosh(a[0]), "atanh" => FullDecimal.Atanh(a[0]),
+                    _ => FullDecimal.Atan2(a[0], a[1]),
+                };
+                report.Expect(name + "/default", Show(d), expected, line);
+            }
+        }
+        report.Done("trig");
+    }
 }

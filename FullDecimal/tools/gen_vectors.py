@@ -518,11 +518,16 @@ def mpfr_correct(name, args, digits, mode):
                 v = xs[0] ** xs[1]
                 y = abs(float(xs[1]))
                 cond = y + y * abs(float(gmpy2.log(xs[0]))) + 4
+            elif name in TRIG_COND:
+                v, cond = TRIG_COND[name](xs)
             else:
                 raise ValueError(name)
             vq = gmpy2.mpq(v)
-        cb = int(gmpy2.ceil(gmpy2.log2(gmpy2.mpfr(cond)))) if cond < float("inf") else bits
-        err = abs(vq) * gmpy2.mpq(1, 2**max(1, bits - 10 - cb))
+        cb = int(gmpy2.ceil(gmpy2.log2(gmpy2.mpfr(cond)))) if gmpy2.is_finite(gmpy2.mpfr(cond)) else bits
+        if bits - 10 - cb < 8:               # the condition eats the bits: no decision at all
+            bits *= 2
+            continue
+        err = abs(vq) * gmpy2.mpq(1, 2**(bits - 10 - cb))
         r = round_interval_q(vq - err, vq + err, digits, mode)
         if r is not None:
             return r
@@ -571,6 +576,59 @@ def fn_ref(name, x, digits, mode):
     if k is not None:                         # exact: rounded only when longer than `digits`
         return (k, 0) if nd(k) <= digits else ref_roundsig((k, 0), digits, mode)
     return mpfr_correct(name, [x], digits, mode)
+
+
+def _q(a, b):
+    """|a / b| in MPFR (a condition may lie far beyond double: sin of 3E+1000 has one near 2^3326);
+    infinite when b is 0."""
+    if b == 0:
+        return gmpy2.inf()
+    return abs(a / b)
+
+
+def _t1(f, d):
+    """(f(x), the relative condition |x f'(x) / f(x)| + 2) for one argument."""
+    def g(xs):
+        x = xs[0]
+        v = f(x)
+        return v, _q(x * d(x, v), v) + 2
+    return g
+
+
+TRIG_COND = {
+    "sin": _t1(gmpy2.sin, lambda x, v: gmpy2.cos(x)),
+    "cos": _t1(gmpy2.cos, lambda x, v: gmpy2.sin(x)),
+    "tan": _t1(gmpy2.tan, lambda x, v: 1 + v * v),
+    "asin": _t1(gmpy2.asin, lambda x, v: 1 / gmpy2.sqrt(1 - x * x) if abs(x) < 1 else gmpy2.mpfr(1e300)),
+    "acos": _t1(gmpy2.acos, lambda x, v: 1 / gmpy2.sqrt(1 - x * x) if abs(x) < 1 else gmpy2.mpfr(1e300)),
+    "atan": _t1(gmpy2.atan, lambda x, v: 1 / (1 + x * x)),
+    "sinh": _t1(gmpy2.sinh, lambda x, v: gmpy2.cosh(x)),
+    "cosh": _t1(gmpy2.cosh, lambda x, v: gmpy2.sinh(x)),
+    "tanh": _t1(gmpy2.tanh, lambda x, v: 1 - v * v),
+    "asinh": _t1(gmpy2.asinh, lambda x, v: 1 / gmpy2.sqrt(1 + x * x)),
+    "acosh": _t1(gmpy2.acosh, lambda x, v: 1 / gmpy2.sqrt(x * x - 1) if x > 1 else gmpy2.mpfr(1e300)),
+    "atanh": _t1(gmpy2.atanh, lambda x, v: 1 / (1 - x * x)),
+    "atan2": lambda xs: (lambda v: (v, 2 * _q(xs[0] * xs[1], (xs[0] * xs[0] + xs[1] * xs[1]) * v) + 2))(gmpy2.atan2(xs[0], xs[1])),
+    "pi": lambda xs: (gmpy2.const_pi(), 2),
+    "e": lambda xs: (gmpy2.exp(1), 2),
+}
+
+TRIG_ZERO = {"sin": (0, 0), "tan": (0, 0), "asin": (0, 0), "atan": (0, 0), "sinh": (0, 0), "tanh": (0, 0),
+             "asinh": (0, 0), "atanh": (0, 0), "cos": (1, 0), "cosh": (1, 0)}
+
+
+def trig_ref(name, args, digits, mode):
+    """Trigonometry, the inverse and hyperbolic functions, atan2, pi and e: exact only at the trivial
+    points (sin 0 = 0, cos 0 = 1, acos 1 = 0, acosh 1 = 0, atan2(0, x >= 0) = 0, ...; scale 0), else
+    correctly rounded by MPFR."""
+    X = [to_frac(a) for a in args]
+    if name in TRIG_ZERO and X[0] == 0:
+        return TRIG_ZERO[name]
+    if name in ("acos", "acosh") and X[0] == 1:
+        return (0, 0)
+    if name == "atan2" and X[0] == 0 and X[1] >= 0:
+        return (0, 0)
+    return mpfr_correct(name, args, digits, mode)
 
 
 def logb_ref(x, b, digits, mode):
@@ -886,6 +944,14 @@ def case_powf(x, y, digits, mode):
     if ref != DBZ:
         check_scale(ref)
     return f"powf {fmt(x)} {fmt(y)} {digits} {mode} {fmt(ref)}"
+
+
+def case_trig(name, args, digits, mode):
+    for a in args:
+        check_scale(a)
+    ref = trig_ref(name, args, digits, mode)
+    check_scale(ref)
+    return " ".join([name] + [fmt(a) for a in args] + [str(digits), mode, fmt(ref)])
 
 
 def case_func(name, x, digits):
@@ -1709,6 +1775,74 @@ def gen_powf():
     return out
 
 
+def gen_trig():
+    rnd = random.Random(f"{SEED}:trig")
+    rule = ["Sin, Cos, Tan, Asin, Acos, Atan, Sinh, Cosh, Tanh, Asinh, Acosh, Atanh (x digits), Atan2 (y x digits), Pi and E",
+            "(digits): exactly `digits` significant digits, correctly rounded in every mode; exact only at the trivial points",
+            "(sin 0 = 0, cos 0 = 1, acos 1 = 0, acosh 1 = 0, atan2(0, x >= 0) = 0, ...) at scale 0; arguments outside the",
+            "domains throw (not generated)"]
+    out = Out("trig", rule, "<function> <arguments> digits mode result",
+              "MPFR with a Ziv loop on exact rational bounds (the inputs' rounding times each function's condition)",
+              "stage 9c")
+
+    def cases(name, args, d):
+        for m in MODE_NAMES:
+            out.add(case_trig(name, args, d, m))
+
+    def frac_val(m, s):
+        return (m, s)
+
+    out.section("constants")
+    for d in (1, 2, 5, 19, 20, 50, 100, 300):
+        cases("pi", [], d)
+        cases("e", [], d)
+    out.section("hand-picked: zero, tiny, near multiples of pi/2, large, domain edges")
+    one = {"sin": [(0, 0), (1, 0), (-1, 0), (1, 30), (-3, 25), (314159265358979323846, 20), (157079632679489662, 17),
+                   (10**20, 0), (123456789, 0), (7, -6), (355, 0), (22, 0), (1, 400), (1, -100), (3, -1000)],
+           "cos": [(0, 0), (1, 0), (1, 12), (-2, 0), (157079632679489662, 17), (314159265358979323846, 20), (10**20, 0),
+                   (710, 0), (1, 400), (1, -100), (123, -500)],
+           "tan": [(0, 0), (1, 0), (-1, 0), (157079632679489662, 17), (1570796326794896619231321, 24), (11, 0), (1, 40),
+                   (1, -100), (-7, -300)],
+           "asin": [(0, 0), (1, 0), (-1, 0), (5, 1), (-5, 1), (999999999999, 12), (1, 20), (7071067811865475244, 19)],
+           "acos": [(0, 0), (1, 0), (-1, 0), (5, 1), (-5, 1), (999999999999, 12), (-999999999999, 12), (1, 20)],
+           "atan": [(0, 0), (1, 0), (-1, 0), (10**30, 0), (1, 30), (-7, 1), (123456789, 3)],
+           "sinh": [(0, 0), (1, 0), (-1, 0), (1, 30), (5, 1), (100, 0), (-100, 0), (12345, 2)],
+           "cosh": [(0, 0), (1, 0), (-1, 0), (1, 30), (5, 1), (100, 0), (-250, 1)],
+           "tanh": [(0, 0), (1, 0), (-1, 0), (1, 30), (5, 1), (20, 0), (-30, 0), (1000, 0)],
+           "asinh": [(0, 0), (1, 0), (-1, 0), (1, 30), (10**30, 0), (-5, 1)],
+           "acosh": [(1, 0), (2, 0), (1000000000001, 12), (10**30, 0), (15, 1)],
+           "atanh": [(0, 0), (5, 1), (-5, 1), (999999999999, 12), (1, 30), (-1, 20)]}
+    for name, xs in one.items():
+        for x in xs:
+            for d in (1, 5, 19, 30):
+                cases(name, [x], d)
+    for y, x in [((0, 0), (1, 0)), ((0, 0), (-1, 0)), ((1, 0), (0, 0)), ((-1, 0), (0, 0)), ((1, 0), (1, 0)),
+                 ((-1, 0), (-1, 0)), ((1, 30), (1, 0)), ((1, 30), (-1, 0)), ((3, 0), (-4, 0)), ((10**20, 0), (1, 5))]:
+        for d in (1, 5, 19, 30):
+            cases("atan2", [y, x], d)
+    out.section("random arguments, digits 1..40")
+    for _ in range(36):
+        for name in one:
+            if name in ("asin", "acos", "atanh"):
+                x = (signed(rnd, rand_mantissa(rnd, rnd.randint(1, 20))), 0)
+                x = (x[0], nd(x[0]) + rnd.randint(0, 3))           # |x| < 1
+            elif name == "acosh":
+                x = (rand_mantissa(rnd, rnd.randint(1, 20)), rnd.randint(-5, 10))
+                if to_frac(x) < 1:
+                    x = (x[0] + 10**x[1], x[1]) if x[1] >= 0 else (x[0], 0)
+            elif name in ("sinh", "cosh", "tanh"):
+                x = (signed(rnd, rand_mantissa(rnd, rnd.randint(1, 15))), rnd.randint(0, 20))
+                if abs(to_frac(x)) > 2000:
+                    continue
+            else:
+                x = (signed(rnd, rand_mantissa(rnd, rnd.randint(1, 20))), rnd.randint(-8, 25))
+            cases(name, [x], rnd.choice([1, 2, 5, 10, 19, 20, rnd.randint(1, 40)]))
+        y = (signed(rnd, rand_mantissa(rnd, rnd.randint(1, 15))), rnd.randint(-5, 15))
+        x = (signed(rnd, rand_mantissa(rnd, rnd.randint(1, 15))), rnd.randint(-5, 15))
+        cases("atan2", [y, x], rnd.choice([1, 5, 19, rnd.randint(1, 40)]))
+    return out
+
+
 def gen_func(name):
     rnd = random.Random(f"{SEED}:{name}")
     if name == "exp":
@@ -1788,6 +1922,7 @@ GENERATORS = [
     ("log2", lambda: gen_log("log2")),
     ("logb", gen_logb),
     ("powf", gen_powf),
+    ("trig", gen_trig),
 ]
 
 

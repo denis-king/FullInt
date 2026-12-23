@@ -452,8 +452,23 @@ namespace FullNumerics
             int kbits = BitLength(Math.Abs(bigK));
             w = babs + jdef + BitLength(babs) + kbits + 12;
             int W = (int)w;
-            FullInt one = FullInt.One << W;
             FullInt y = FullInt.DivRemByPow10(m << (W - k), (int)pow10).Quotient;   // error < 1
+            LnCore(y, W, jdef, out a, out e);
+            if (k != 0 || bigK != 0)
+            {
+                LogConstants(w, out FullInt l2, out FullInt l10);
+                a = a + l2 * k + l10 * bigK;
+                e = e + 2 * k + 2 * Math.Abs(bigK) + 1;
+            }
+        }
+
+        // the bits of v ≥ 0 (0 for 0); netstandard2.0 has no BitOperations
+        // ln y for y = Y·2^(−W) in [0.5, 2), Y within 1 unit of y (or exact): about 2^(−W)·2^(j+1)·(2n + 8)
+        // absolute. Square roots j times (not near 1), then 2^(j+1)·atanh((y − 1)/(y + 1)); the series
+        // on |z| so that no floor of a negative term sticks at −1.
+        private static void LnCore(FullInt y, int W, int jdef, out FullInt a, out FullInt e)
+        {
+            FullInt one = FullInt.One << W;
             int j = (FullInt.Abs(y - one) >> (W - 8)).IsZero ? 0 : jdef;          // near 1: no roots
             for (int i = 0; i < j; i++) y = FullInt.IntegerSqrt(y << W);           // error stays ≤ 4
             FullInt num = y - one;
@@ -475,15 +490,31 @@ namespace FullNumerics
             // atanh's error: z's 5 units · 1/(1 − z²) ≤ 5.7, about 2 units per term
             a = sum << (j + 1);
             e = (FullInt)(2 * n + 8) << (j + 1);
-            if (k != 0 || bigK != 0)
+        }
+
+        // ln y for y = Y·2^(−W) > 0 known within EY units (Y > EY): normalized by 2^k into [1, 2) when
+        // outside [0.5, 2) (no cancellation then), the input error added as EY / (Y − EY).
+        private static void LnOfFixed(FullInt y, FullInt ey, long w, out FullInt a, out FullInt e)
+        {
+            int W = (int)w;
+            FullInt one = FullInt.One << W;
+            long k = 0;
+            FullInt yp = y;
+            if (y < (one >> 1) || y >= (one << 1))
             {
-                LogConstants(w, out FullInt l2, out FullInt l10);
-                a = a + l2 * k + l10 * bigK;
-                e = e + 2 * k + 2 * Math.Abs(bigK) + 1;
+                k = y.GetBitLength() - 1 - w;                                         // y / 2^k in [1, 2)
+                yp = k > 0 ? y >> (int)k : y << (int)-k;
+            }
+            LnCore(yp, W, Math.Max(0, (int)(Math.Sqrt(w) * 0.5)), out a, out e);
+            e = e + ((ey << W) / (y - ey)) + 1;
+            if (k != 0)
+            {
+                LogConstants(w, out FullInt l2, out _);
+                a = a + l2 * k;
+                e = e + 2 * Math.Abs(k);
             }
         }
 
-        // the bits of v ≥ 0 (0 for 0); netstandard2.0 has no BitOperations
         private static int BitLength(long v)
         {
             int n = 0;

@@ -519,6 +519,58 @@ static void Functions()
     Throws<std::domain_error>([] { fullnumerics::Pow(FullDecimal(), FullDecimal::Parse("-0.5")); }, "Pow(0, -0.5)");
     Throws<std::overflow_error>([] { fullnumerics::Exp(FullDecimal(3000000000LL)); }, "Exp(3e9)");
     Throws<std::overflow_error>([] { fullnumerics::Exp(FullDecimal(FullInt(1), -10)); }, "Exp(1e10)");
+    // stages 9c, 9d
+    FullDecimal t(FullInt(1), 1000);
+    Expect("Sin(1e-1000, 5, Down)", fullnumerics::Sin(t, 5, RoundingMode::Down).ToString(), "9.9999E-1001", "Sin tiny");
+    Expect("Cos(1e-1000, 5, Down)", fullnumerics::Cos(t, 5, RoundingMode::Down).ToString(), "0.99999", "Cos tiny");
+    Expect("Tanh(-1000, 19, Ceiling)", fullnumerics::Tanh(FullDecimal(-1000), 19, RoundingMode::Ceiling).ToString(), "-0.9999999999999999999", "Tanh");
+    Expect("Sin(1E+22)", fullnumerics::Sin(FullDecimal(FullInt(1), -22)).ToString(), "-0.8522008497671888018", "Sin huge");
+    Expect("Acos(-1)", fullnumerics::Acos(FullDecimal(-1)).ToString(), "3.141592653589793238", "Acos(-1)");
+    Expect("Pi(31, Down)", fullnumerics::Pi(31, RoundingMode::Down).ToString(), "3.141592653589793238462643383279", "Pi");
+    Throws<std::out_of_range>([] { fullnumerics::Asin(FullDecimal::Parse("1.0000001")); }, "Asin > 1");
+    Throws<std::out_of_range>([] { fullnumerics::Atanh(FullDecimal(1)); }, "Atanh(1)");
+    Throws<std::out_of_range>([] { fullnumerics::Acosh(FullDecimal::Parse("0.5")); }, "Acosh < 1");
+    Throws<std::overflow_error>([] { fullnumerics::Sinh(FullDecimal(FullInt(1), -10)); }, "Sinh(1e10)");
+}
+
+static void Vectors9c()
+{
+    std::ifstream in(std::string(FULLDECIMAL_VECTORS_DIR) + "/trig.txt");
+    if (!in) { Expect("open", "missing", "trig.txt", "trig"); return; }
+    long before = g_checks, failedBefore = g_failures;
+    std::string line;
+    while (std::getline(in, line))
+    {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        std::vector<std::string> f;
+        std::istringstream ss(line);
+        for (std::string t; ss >> t;) f.push_back(t);
+        const std::string& name = f[0];
+        size_t na = name == "atan2" ? 2 : name == "pi" || name == "e" ? 0 : 1;
+        std::vector<FullDecimal> a;
+        for (size_t i = 0; i < na; i++) a.push_back(Num(f[1 + i]));
+        int d = std::stoi(f[1 + na]);
+        auto m = Mode(f[2 + na]);
+        FullDecimal r;
+        if (name == "sin") r = fullnumerics::Sin(a[0], d, m);
+        else if (name == "cos") r = fullnumerics::Cos(a[0], d, m);
+        else if (name == "tan") r = fullnumerics::Tan(a[0], d, m);
+        else if (name == "asin") r = fullnumerics::Asin(a[0], d, m);
+        else if (name == "acos") r = fullnumerics::Acos(a[0], d, m);
+        else if (name == "atan") r = fullnumerics::Atan(a[0], d, m);
+        else if (name == "sinh") r = fullnumerics::Sinh(a[0], d, m);
+        else if (name == "cosh") r = fullnumerics::Cosh(a[0], d, m);
+        else if (name == "tanh") r = fullnumerics::Tanh(a[0], d, m);
+        else if (name == "asinh") r = fullnumerics::Asinh(a[0], d, m);
+        else if (name == "acosh") r = fullnumerics::Acosh(a[0], d, m);
+        else if (name == "atanh") r = fullnumerics::Atanh(a[0], d, m);
+        else if (name == "atan2") r = fullnumerics::Atan2(a[0], a[1], d, m);
+        else if (name == "pi") r = fullnumerics::Pi(d, m);
+        else r = fullnumerics::E(d, m);
+        Expect(name.c_str(), Show(r), f[3 + na], line);
+    }
+    std::printf("trig: %ld checks, %ld failures\n", g_checks - before, g_failures - failedBefore);
 }
 
 int main()
@@ -533,6 +585,7 @@ int main()
     Roots();
     Vectors9b();
     Functions();
+    Vectors9c();
     std::printf("fulldecimal_tests: %ld checks, %ld failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

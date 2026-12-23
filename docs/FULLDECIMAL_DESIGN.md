@@ -1,9 +1,9 @@
 # FullDecimal: design
 
-Status: **stages 1a, 1b, 2, 4, 5, 6, 7, 8, 9a and 9b done (§18-§26), stage 3 on FullInt's master
-(release pending); next: 9c (trigonometry) while 7.1 (0.1-preview) waits for FullInt
+Status: **stages 1a, 1b, 2, 4-8 and 9 (9a-9d) done (§18-§27), stage 3 on FullInt's master
+(release pending); next: 10 (generic math, JSON) while 7.1 (0.1-preview) waits for FullInt
 1.0.0-preview.3 on nuget.org.** The arithmetic, the text (formats, NumberStyles, cultures), roots,
-powers, Exp and the logarithms, the reference ([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)) and
+powers, Exp, the logarithms, trigonometry and the constants, the reference ([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)) and
 the release tooling exist.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
 work.
@@ -33,6 +33,8 @@ History:
   ([§25](#25-stage-9a-results-2026-12-22)).
 - 2026-12-22: stage 9b, Exp, the logarithms and the fractional power, correctly rounded in every
   mode; Q8b closed ([§26](#26-stage-9b-results-2026-12-22)).
+- 2026-12-23: stages 9c and 9d, trigonometry, the inverse and hyperbolic functions, π and e; Q7
+  closed ([§27](#27-stages-9c-and-9d-results-2026-12-23)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
@@ -528,11 +530,12 @@ Round; `gmpy2`; `allcr`).
 | # | Question | Close by |
 |---|---|---|
 | Q6 | JSON (number or string) (the binary part closed at stage 5, §23) | 10 |
-| Q7 | The resource limit's value (provisional 10^9 digits, §22) | 9 |
 | Q10 | A global precision setting (not in 0.1-preview): needed at all? | after 0.1-preview |
 | Q12 | A convenience precision form in words | later |
 | Q13 | `IFloatingPoint` with constants; the function interfaces | 10 / later |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
+
+Closed by 9c / 9d (§27): **Q7** (the resource limit stays 10^9 digits; functions up to 5·10^8 digits).
 
 Closed by 9b (§26): **Q8b** (exact cases and their scales, the exceptions of the logarithms and the
 fractional power).
@@ -570,6 +573,7 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | **7.1** | **0.1-preview** on FullInt 1.0.0-preview.3: NuGet + C++ archive + port in our registry; "Coming from decimal" page, OPERATIONS-style reference, CHANGELOG | 5, 7 | published | 8 |
 | **8** ✅ done (§24) | Formats: `decimal`'s format strings and NumberStyles, cultures | 6 | every format in every culture against `decimal` within its range (the FullInt text-test approach) | 7.1 |
 | **9** | Functions, each sub-stage done when it matches the gmpy2 / libmpdec vectors in all modes: **9a** roots (Q8 decided first); **9b** Exp, Log family, Pow; **9c** trig, inverse, hyperbolic; **9d** constants. The resource limit's final value (Q7) | 7; `IntegerRoot`, `IsPerfectPower` | per sub-stage | 10 |
+| | **Status 2026-12-23: done** (§25-§27): roots and powers, Exp / Log family / fractional Pow, trigonometry, inverse and hyperbolic functions, π and e, all correctly rounded in every mode, C# and C++ | | | |
 | **10** | Generic math (net8): `INumber` + `ISignedNumber`; `IFloatingPoint` with constants decided (Q13); JSON (Q6) | 7 | the FullInt generic-math test approach passes | 9 |
 | **11** | Benchmarks and speed: .NET vs `decimal` and NuGet BigDecimal packages; C++ vs libmpdec and MPFR; speed work in FullInt first | 1b harness, 9 | published tables in docs/benchmarks | — |
 | **12** | Stable FullDecimal after stable FullInt 1.0 | FullInt 1.0, 8-11 | released | — |
@@ -1268,3 +1272,56 @@ floors via numerator and denominator now.
 7 µs, `Pow` 10 µs (`Sqrt` 0.5 µs); 100 digits 7-37 µs; 1000 digits 150-380 µs. Later (stage 11):
 binary splitting for the series and the constants, AGM for very long logarithms, fewer allocations;
 the rounded integer power for huge n with few digits (9a's note) can use `ExpFixed`.
+
+## 27. Stages 9c and 9d results (2026-12-23)
+
+**What exists (C# and C++):** `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2(y, x)`, `Sinh`,
+`Cosh`, `Tanh`, `Asinh`, `Acosh`, `Atanh` (radians), each with the default 19 digits and
+`(digits)`, `(digits, RoundingMode)`, `(digits, MidpointRounding)` (C++: `(digits, mode = HalfEven)`);
+the constants `Pi(digits[, mode])` and `E(digits[, mode])` (methods: the generic-math properties
+`IFloatingPointConstants.Pi` / `E` can come as explicit interface members at stage 10). All
+**correctly rounded in every mode**.
+
+**Decided:**
+- **Exact only at the trivial points**, at scale 0: `Sin(0) = Tan(0) = Asin(0) = Atan(0) = Sinh(0) =
+  Tanh(0) = Asinh(0) = Atanh(0) = 0`, `Cos(0) = Cosh(0) = 1`, `Acos(1) = Acosh(1) = 0`,
+  `Atan2(0, x ≥ 0) = 0` (also `Atan2(0, 0)`, as .NET's `Math.Atan2`). `Acos(0)`, `Asin(±1)`,
+  `Acos(−1)`, `Atan2(0, x < 0)` and `Atan2(y, 0)` are ±π/2 or π, rounded.
+- **Domains:** `ArgumentOutOfRangeException` (C++ `std::out_of_range`) for `Asin` / `Acos` with
+  |x| > 1, `Acosh` with x < 1, `Atanh` with |x| ≥ 1; `OverflowException` for `Sinh` / `Cosh` of
+  |x| ≥ 10^10 (the scale range, as `Exp`). A huge argument of `Sin` / `Cos` / `Tan` is reduced with π
+  to as many digits as its integer part has (`Sin(1E+22)`, `Sin(3E+1000)`); the resource rule
+  bounds π's length.
+- **Q7:** the resource limit stays **10^9 digits** (about 415 MB of mantissa), a constant; the
+  functions accept up to 5·10^8 digits (their bits stay within an int shift).
+
+**How:** the machinery of §26. `Sin` / `Cos` / `Tan`: k = round(x / (π/2)) from π to x's integer
+bits + 64, r = x − k·π/2 with enough bits that r keeps the relative ones however close x is to a
+multiple of π/2, r halved j times, Taylor for sin and cos together, j doublings (the error grows
+4× per step, in the bound), the quadrant from k mod 4; tan = sin / cos (or −cos / sin). The
+inverse functions on one `AtanRatio(num, den)`: atan of the smaller over the larger (π/2 minus it
+otherwise), halving t → t / (1 + √(1 + t²)) and Taylor; `Asin` / `Acos` with √(1 − x²) from the
+exact (1 − x)(1 + x); `Atan2` from the exact ratio of the mantissas. Hyperbolic: `Sinh` / `Tanh`
+below 0.5 by Taylor (no cancellation), otherwise from e^|x| and e^−|x| (one only when the other
+is below the bits) or tanh = (e^2|x| − 1)/(e^2|x| + 1); the inverse ones by ln of a fixed-point
+argument (`LnOfFixed`, the core `LnCore` shared with `Log`), huge arguments as ln(2|x|).
+**π** = 4·(12·atan(1/49) + 32·atan(1/57) − 5·atan(1/239) + 12·atan(1/110443)) (Takano), cached as
+ln 2 / ln 10 are. **Tiny arguments** whose cubic term lies below both x's last digit and the
+rounding's half units round at once as x nudged a hair in the known direction (sin x below x, tan x
+above, …), as do cos and cosh as 1 ∓ a hair, and tanh of a large |x| as ±(1 − a hair).
+
+**Checked (0 differences):** the new `trig` vectors (6,216 cases: the 12 functions, `atan2`, π and e
+up to 300 digits, every mode; hand-picked zeros, tiny arguments, near multiples of π/2, 10^20,
+10^100, 3·10^1000, domain edges), by the MPFR reference with each function's condition number;
+unit tests for the exact cases, the errors, tiny and huge arguments in several modes, identities
+(sin² + cos² = 1, atan(tan x), asinh(sinh x)), results unchanged after the cached π grows and from 8
+threads. C#: 66 tests on net8.0, 65 on net48; C++: 669,125 checks under MSVC and GCC 13.
+
+**Found on the way:**
+- The first argument reduction took k from π with 64 bits: a huge x got a wrong k, a huge r and a
+  Taylor series that never ended (a test hung). k now comes from π to x's integer bits.
+- The generator's reference had two holes for huge arguments, caught because our results
+  disagreed: the condition number passed through `float` (capped at 1e300, about 2^997 for
+  `sin(3E+1000)` whose condition is near 2^3326), and an error bound clamped to at least 2^(−1)
+  accepted an undecided low-precision value. Both fixed: the condition stays in MPFR, and a
+  condition that eats the bits means another doubling, never a decision.
