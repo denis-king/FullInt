@@ -121,6 +121,16 @@ namespace FullNumerics.Tests
             }
             var big = BigInteger.Pow(3, 5000);
             Near(BigInteger.Log(big), FullInt.Log(F(big)), "Log(3^5000)");
+            // Pow of ±2^j is a shift: the same as BigInteger, and quick where squarings were not
+            foreach (int j in new[] { 0, 1, 5, 63, 64, 65, 200 })
+                foreach (int e in new[] { 0, 1, 2, 3, 7, 30 })
+                    foreach (int sign in new[] { 1, -1 })
+                    {
+                        var b = sign * (BigInteger.One << j);
+                        Assert.AreEqual(BigInteger.Pow(b, e), (BigInteger)FullInt.Pow((FullInt)b, e), $"({b})^{e}");
+                    }
+            Assert.AreEqual(int.MaxValue + 1L, FullInt.Pow(2, int.MaxValue).GetBitLength(), "2^int.MaxValue");
+            Assert.ThrowsException<OverflowException>(() => FullInt.Pow(4, int.MaxValue));
             // powers of two in base 2 are exact (it was 63.00000000000001 for 2^63)
             for (int k = 0; k <= 3000; k++)
                 Assert.AreEqual((double)k, FullInt.Log(FullInt.One << k, 2), $"Log(2^{k}, 2)");

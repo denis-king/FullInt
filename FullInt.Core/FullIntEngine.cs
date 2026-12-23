@@ -361,6 +361,19 @@ namespace FullNumerics
         }
 
 
+        // the position of the only set bit of a magnitude (most significant first), or -1
+        private static long SingleBit(ulong[] w)
+        {
+            long position = -1;
+            for (int i = 0; i < w.Length; i++)
+            {
+                if (w[i] == 0) continue;
+                if (position >= 0 || (w[i] & (w[i] - 1)) != 0) return -1;
+                position = (long)(w.Length - 1 - i) * 64 + FullHelper.TrailingZeroCount(w[i]);
+            }
+            return position;
+        }
+
         public FullInt pow(FullInt value1, FullInt value2)
         {
             // integer power is undefined for negative exponents (same as BigInteger.Pow);
@@ -368,6 +381,16 @@ namespace FullNumerics
             if (value2.IsNegative)
             {
                 throw new ArgumentOutOfRangeException(nameof(value2), "The exponent must be non-negative.");
+            }
+
+            // ±2^j: the power is one bit, a shift (Pow(2, int.MaxValue) is 2^31 bits, not 31 squarings)
+            long bit = SingleBit(value1.value);
+            if (bit >= 0 && FullHelper.DeleteZeros(value2.value).Length <= 1 && value2.value[value2.value.Length - 1] <= int.MaxValue)
+            {
+                long e = (long)value2.value[value2.value.Length - 1];
+                if (bit != 0 && e > int.MaxValue / bit) throw new OverflowException("The power has more than int.MaxValue bits.");
+                var r = shiftLeft(new FullInt(1), (int)(bit * e));
+                return value1.IsNegative && (e & 1) != 0 ? FullInt.Negate(r) : r;
             }
 
             FullInt result = new FullInt(1);

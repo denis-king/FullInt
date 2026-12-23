@@ -905,6 +905,21 @@ void ParityHelpers()
     CHECK(std::fabs(Log(big) - 5000 * std::log(3.0)) <= 1e-9 * 5000 * std::log(3.0), "Log(3^5000)");
     CHECK(std::isnan(Log(FullInt(-1))) && std::isinf(Log(FullInt(0))) && Log(FullInt(0)) < 0, "Log special");
     for (int k = 0; k <= 3000; k++) CHECK(Log(FullInt(1) << k, 2.0) == (double)k, "Log(2^k, 2) exact");
+    for (int j : {0, 1, 5, 63, 64, 65, 200})
+        for (int e : {0, 1, 2, 3, 7, 30})
+            for (int sign : {1, -1})
+            {
+                FullInt b = FullInt(1) << j, want(1);
+                if (sign < 0) b = -b;
+                for (int i = 0; i < e; i++) want = want * b;
+                CHECK(Pow(b, e) == want, "Pow of a power of two");
+            }
+    CHECK(Pow(FullInt(2), INT32_MAX).GetBitLength() == int64_t(INT32_MAX) + 1, "2^INT32_MAX");
+    {
+        bool threw = false;
+        try { (void)Pow(FullInt(4), INT32_MAX); } catch (const std::overflow_error&) { threw = true; }
+        CHECK(threw, "4^INT32_MAX overflows");
+    }
     CHECK(std::isnan(Log(FullInt(5), 1.0)) && Log(FullInt(1), std::numeric_limits<double>::infinity()) == 0.0, "Log base special");
     CHECK(Log2(FullInt(1000)) == 9 && Log2(FullInt(0)) == 0 && Log2(Pow(FullInt(2), 300)) == 300, "Log2");
     CHECK(FullInt(1).IsPowerOfTwo() && Pow(FullInt(2), 200).IsPowerOfTwo() && !FullInt(0).IsPowerOfTwo()

@@ -6,6 +6,7 @@
 #include <fullnumerics/Tuning.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <charconv>
@@ -738,6 +739,24 @@ FullInt FullIntEngine::pow(const FullInt& value1, const FullInt& value2)
 {
     // integer power is undefined for negative exponents (same as BigInteger.Pow)
     if (value2.neg_) throw std::out_of_range("The exponent must be non-negative.");
+
+    // ±2^j: the power is one bit, a shift (Pow(2, INT32_MAX) is 2^31 bits, not 31 squarings)
+    CSpan b = value1.Words();
+    int64_t bit = -1;
+    for (size_t i = 0; i < b.size(); i++)
+    {
+        if (b[i] == 0) continue;
+        if (bit >= 0 || (b[i] & (b[i] - 1)) != 0) { bit = -2; break; }
+        bit = (int64_t)(b.size() - 1 - i) * 64 + std::countr_zero(b[i]);
+    }
+    if (bit >= 0 && value2.GetBitLength() <= 31)
+    {
+        CSpan ew = value2.Words();
+        int64_t e = ew.empty() ? 0 : (int64_t)ew[ew.size() - 1];
+        if (bit != 0 && e > INT32_MAX / bit) throw std::overflow_error("FullInt: the power has more than INT32_MAX bits");
+        FullInt r = shiftLeft(FullInt(1), (int)(bit * e));
+        return value1.neg_ && (e & 1) ? negate(r) : r;
+    }
 
     FullInt result(1);
     FullInt value(value1);

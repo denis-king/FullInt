@@ -37,7 +37,7 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 ### Fixed
 
 - .NET: `Max`, `Min`, `Abs`, unary `+`, the rotation by 0, the magnitudes and generic math's `MaxNumber` / `MinNumber` handed back an argument object; written later by the in-place API (`FullInt.Add(m, m, 1)`), it changed the argument too. They return copies now (the storage is shared until one is written).
-- .NET: a shift by `int.MinValue` (`<<`, `>>`, `>>>`, the in-place `ShiftLeft` / `ShiftRight`) recursed until the stack overflowed; `RotateRight` by `int.MinValue` turned the wrong way. C++: a shift by `INT32_MIN` was one bit short. Now 2³¹ bits, as `BigInteger`.
+- .NET: a shift by `int.MinValue` (`<<`, `>>`, `>>>`, the in-place `ShiftLeft` / `ShiftRight`) recursed until the stack overflowed; `RotateRight` by `int.MinValue` turned the wrong way. C++: a shift by `INT32_MIN` was one bit short. Now 2³¹ bits, as `BigInteger` reads the shift (where .NET 9+'s `BigInteger` reaches its size limit and throws, `FullInt`, which has no limit of its own, builds the value).
 - .NET: `CreateChecked` / `CreateSaturating` / `CreateTruncating` from `FullInt` to `FullInt` threw `NotSupportedException`.
 - .NET: the culture's negative sign: a minus-like one (U+2212, sv-SE / nb-NO / fi-FI on .NET 5+) did not take `-`, and `ToString(provider)` ignored the provider's sign, so `Parse(x.ToString(c), c)` failed.
 - .NET: `FullIntJsonConverter` writes and reads the invariant form whatever the culture.
@@ -45,6 +45,7 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 - `Log(value, base)` goes through log2: powers of two in base 2 are exact (`Log(2^63, 2)` was 63.00000000000001), in C# and C++.
 - `IsProbablePrime`'s random bases: a value whose low word made the xorshift seed 0 tested base 3 every round.
 - `DivideByPow10` / `DivRemByPow10` with k far beyond the value's length built 10^k first (`DivideByPow10(1, 30_000_000)` took 0.5 s and 537 MB; `int.MaxValue` ran out of memory): now answered from the bit length at once. 10^k and 5^k from 1024 digits are recomputed only when k changes (the last one kept; C++ per thread), so `Round(x, 2)` of a 100 000-digit number takes about 20 µs instead of 570 µs, and the digit count of a long power of 10 0.1 ms instead of 4 ms.
+- `Pow` of ±2^j is a shift: `Pow(2, int.MaxValue)` (2³¹ bits) takes a moment instead of not finishing; a power of more than `int.MaxValue` bits throws `OverflowException` (C++ `std::overflow_error`).
 - Settings: `shortwords` (.NET) is at most 128 words (a larger value overflowed the stack in `ToString`); `prepared` takes effect from the next operation, not only for powers made after the change.
 
 ## 1.0.0-preview.2
