@@ -161,6 +161,47 @@ namespace FullNumerics
 
         // ---- bits ----
 
+        /// <summary>
+        /// Bit <paramref name="index"/> of the value in two's complement (as the bitwise operators and
+        /// GMP's mpz_tstbit): a negative value has infinitely many ones above its highest bit.
+        /// ArgumentOutOfRangeException for a negative index.
+        /// </summary>
+        public static bool TestBit(FullInt value, long index)
+        {
+            ThrowIfNull(value, nameof(value));
+            if (index < 0) throw new ArgumentOutOfRangeException(nameof(index), "The bit index must be non-negative.");
+            var w = value._value;   // most significant first
+            long words = index >> 6;
+            bool magnitude = words < w.Length && ((w[w.Length - 1 - words] >> (int)(index & 63)) & 1) != 0;
+            if (!value.IsNegative) return magnitude;
+            // -m = ~(m - 1): below m's lowest set bit zeros, at it a one, above it m's bits inverted
+            long lowest = 0;
+            for (int i = w.Length - 1; i >= 0; i--, lowest += 64)
+                if (w[i] != 0) { lowest += FullHelper.TrailingZeroCount(w[i]); break; }
+            return index < lowest ? false : index == lowest || !magnitude;
+        }
+
+        /// <summary>The value with bit <paramref name="index"/> set to 1 (two's complement, as TestBit).</summary>
+        public static FullInt SetBit(FullInt value, long index) => WithBit(value, index, 1);
+
+        /// <summary>The value with bit <paramref name="index"/> set to 0 (two's complement, as TestBit).</summary>
+        public static FullInt ClearBit(FullInt value, long index) => WithBit(value, index, 0);
+
+        /// <summary>The value with bit <paramref name="index"/> inverted (two's complement, as TestBit).</summary>
+        public static FullInt FlipBit(FullInt value, long index) => WithBit(value, index, 2);
+
+        // to 0, 1 or inverted (2): a copy when the bit already is as asked; else ±2^index added
+        private static FullInt WithBit(FullInt value, long index, int to)
+        {
+            bool bit = TestBit(value, index);   // checks value and index
+            if ((to == 1 && bit) || (to == 0 && !bit)) return new FullInt(value);
+            if (index >= int.MaxValue) throw new OverflowException("The result has more than int.MaxValue bits.");
+            // two's complement: setting a bit adds 2^index, clearing it subtracts 2^index (for a
+            // negative value too: its two's complement digits are those of value mod 2^k)
+            var p = One << (int)index;
+            return bit ? value - p : value + p;
+        }
+
         /// <summary>True for a positive power of two.</summary>
         public static bool IsPow2(FullInt value)
         {

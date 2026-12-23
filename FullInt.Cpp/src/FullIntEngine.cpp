@@ -1618,6 +1618,68 @@ int64_t Log2(const FullInt& value)
     return bits == 0 ? 0 : bits - 1;
 }
 
+bool TestBit(const FullInt& value, int64_t index)
+{
+    if (index < 0) throw std::out_of_range("The bit index must be non-negative.");
+    CSpan w = value.Words();   // most significant first
+    int64_t words = index >> 6;
+    bool magnitude = words < (int64_t)w.size() && ((w[w.size() - 1 - (size_t)words] >> (index & 63)) & 1) != 0;
+    if (!value.IsNegative()) return magnitude;
+    // -m = ~(m - 1): below m's lowest set bit zeros, at it a one, above it m's bits inverted
+    int64_t lowest = TrailingZeroCount(value);
+    return index < lowest ? false : index == lowest || !magnitude;
+}
+
+namespace
+{
+// to 0, 1 or inverted (2): a copy when the bit already is as asked; else ±2^index added (a digit
+// changed at index changes a two's complement value by 2^index, negative values too)
+FullInt WithBit(const FullInt& value, int64_t index, int to)
+{
+    bool bit = TestBit(value, index);
+    if ((to == 1 && bit) || (to == 0 && !bit)) return value;
+    if (index >= INT32_MAX) throw std::overflow_error("FullInt: the result has more than INT32_MAX bits");
+    FullInt p = FullInt(1) << (int)index;
+    return bit ? value - p : value + p;
+}
+}  // namespace
+
+FullInt SetBit(const FullInt& value, int64_t index) { return WithBit(value, index, 1); }
+FullInt ClearBit(const FullInt& value, int64_t index) { return WithBit(value, index, 0); }
+FullInt FlipBit(const FullInt& value, int64_t index) { return WithBit(value, index, 2); }
+
+int64_t PopCount(const FullInt& value)
+{
+    CSpan w = value.Words();   // most significant first
+    int64_t count = 0;
+    if (!value.IsNegative())
+    {
+        for (uint64_t x : w) count += std::popcount(x);
+        return count;
+    }
+    // the shortest two's complement in 64-bit words: ~m + 1 from the low end, a word of ones on top
+    // when its top bit came out 0
+    uint64_t carry = 1, top = 0;
+    for (size_t i = w.size(); i-- > 0;)
+    {
+        uint64_t v = ~w[i] + carry;
+        carry = carry == 1 && v == 0 ? 1 : 0;
+        count += std::popcount(v);
+        top = v;
+    }
+    if ((top >> 63) == 0) count += 64;
+    return count;
+}
+
+int64_t TrailingZeroCount(const FullInt& value)
+{
+    CSpan w = value.Words();
+    int64_t count = 0;
+    for (size_t i = w.size(); i-- > 0; count += 64)
+        if (w[i] != 0) return count + std::countr_zero(w[i]);
+    return 64;
+}
+
 FullInt Clamp(const FullInt& value, const FullInt& min, const FullInt& max)
 {
     if (detail::FullIntEngine::Compare(min, max) > 0) throw std::invalid_argument("Clamp: min is greater than max.");

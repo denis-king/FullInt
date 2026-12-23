@@ -2290,6 +2290,46 @@ void ShippedPathsAndThreads()
     for (auto& r : runs) CHECK(r.get(), "the same answers from 8 threads");
 }
 
+// TestBit / SetBit / ClearBit / FlipBit in two's complement against GMP's mpz_tstbit / setbit /
+// clrbit / combit; PopCount and TrailingZeroCount against mpz_popcount / mpz_scan1
+void BitsAgainstGmp()
+{
+    using namespace fullnumerics;
+    std::vector<FullInt> values = {FullInt(0), FullInt(1), FullInt(-1), FullInt(2), FullInt(-2), FullInt(INT64_MIN), FullInt(UINT64_MAX),
+                                   -(FullInt(1) << 64), (FullInt(1) << 64) - 1};
+    for (int i = 0; i < 80; i++) values.push_back(RandomValue(1 + i % 5));
+    for (const FullInt& v : values)
+    {
+        Mpz mv, e;
+        ToMpz(v, mv.v);
+        for (int64_t index : {0, 1, 5, 63, 64, 65, 127, 128, 200, 333})
+        {
+            CHECK(TestBit(v, index) == (mpz_tstbit(mv.v, (mp_bitcnt_t)index) != 0), "TestBit");
+            mpz_set(e.v, mv.v); mpz_setbit(e.v, (mp_bitcnt_t)index);
+            CHECK(Same(SetBit(v, index), e.v), "SetBit");
+            mpz_set(e.v, mv.v); mpz_clrbit(e.v, (mp_bitcnt_t)index);
+            CHECK(Same(ClearBit(v, index), e.v), "ClearBit");
+            mpz_set(e.v, mv.v); mpz_combit(e.v, (mp_bitcnt_t)index);
+            CHECK(Same(FlipBit(v, index), e.v), "FlipBit");
+        }
+        if (!v.IsNegative()) CHECK(PopCount(v) == (int64_t)mpz_popcount(mv.v), "PopCount");
+        if (!v.IsZero())
+        {
+            mpz_abs(e.v, mv.v);
+            CHECK(TrailingZeroCount(v) == (int64_t)mpz_scan1(e.v, 0), "TrailingZeroCount");
+        }
+    }
+    CHECK(TrailingZeroCount(FullInt(0)) == 64 && PopCount(FullInt(-1)) == 64 && PopCount(FullInt(-2)) == 63 &&
+          PopCount(FullInt(INT64_MIN)) == 1 && PopCount(-(FullInt(1) << 64)) == 64, "PopCount / TrailingZeroCount as C#");
+    CHECK(!TestBit(FullInt(5), INT64_MAX) && TestBit(FullInt(-5), INT64_MAX), "TestBit far above");
+    bool threw = false;
+    try { (void)TestBit(FullInt(5), -1); } catch (const std::out_of_range&) { threw = true; }
+    CHECK(threw, "TestBit negative index");
+    threw = false;
+    try { (void)SetBit(FullInt(5), INT32_MAX); } catch (const std::overflow_error&) { threw = true; }
+    CHECK(threw, "SetBit too far");
+}
+
 void KernelVersionsCheck()
 {
     using fullnumerics::Tuning;
@@ -2510,6 +2550,7 @@ int main()
     ExtendedGcdAgainstGmp();
     AliasedOutputs();
     ShippedPathsAndThreads();
+    BitsAgainstGmp();
     RootAgainstGmp();
     PrimesAgainstGmp();
     SubCmpNKernel();

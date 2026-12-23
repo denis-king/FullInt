@@ -702,5 +702,35 @@ namespace FullNumerics.Tests
                 j => got[j] = Work(j % inputs.Length));
             for (int j = 0; j < got.Length; j++) Assert.AreEqual(expected[j % inputs.Length], got[j], $"thread result {j}");
         }
+
+        [TestMethod]
+        public void Bits_AsBigIntegerOperators()
+        {
+            // TestBit / SetBit / ClearBit / FlipBit in two's complement: as (v >> i) & 1, v | 2^i,
+            // v & ~2^i, v ^ 2^i with BigInteger (negative values: infinitely many ones on top)
+            var rnd = new Random(2304);
+            var values = new System.Collections.Generic.List<BigInteger> { 0, 1, -1, 2, -2, long.MinValue, ulong.MaxValue, -(BigInteger.One << 64), (BigInteger.One << 64) - 1 };
+            for (int i = 0; i < 60; i++) values.Add(RandomBig(rnd, 1 + i % 5));
+            foreach (var v in values)
+            {
+                var f = (FullInt)v;
+                foreach (long index in new long[] { 0, 1, 5, 63, 64, 65, 127, 128, 200, 333 })
+                {
+                    var p = BigInteger.One << (int)index;
+                    Assert.AreEqual(((v >> (int)index) & 1) != 0, FullInt.TestBit(f, index), $"TestBit({v}, {index})");
+                    Assert.AreEqual(v | p, (BigInteger)FullInt.SetBit(f, index), $"SetBit({v}, {index})");
+                    Assert.AreEqual(v & ~p, (BigInteger)FullInt.ClearBit(f, index), $"ClearBit({v}, {index})");
+                    Assert.AreEqual(v ^ p, (BigInteger)FullInt.FlipBit(f, index), $"FlipBit({v}, {index})");
+                }
+                Assert.AreEqual(v, (BigInteger)f, "the argument kept");
+            }
+            Assert.AreEqual(false, FullInt.TestBit(5, long.MaxValue));
+            Assert.AreEqual(true, FullInt.TestBit(-5, long.MaxValue));
+            var five = new FullInt(5);
+            Assert.IsFalse(ReferenceEquals(five, FullInt.SetBit(five, 0)), "a copy, not the argument");
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.TestBit(5, -1));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.SetBit(5, -1));
+            Assert.ThrowsException<OverflowException>(() => FullInt.SetBit(5, int.MaxValue));
+        }
     }
 }

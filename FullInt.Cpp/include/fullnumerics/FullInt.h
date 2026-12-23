@@ -803,6 +803,18 @@ double Log(const FullInt& value, double baseValue);
 double Log10(const FullInt& value);
 int64_t Log2(const FullInt& value);
 
+// Bits in two's complement, as C# and GMP's mpz_tstbit / setbit / clrbit / combit: a negative value
+// has infinitely many ones above its highest bit. A negative index std::out_of_range; a result
+// of more than INT32_MAX bits std::overflow_error. SetBit / ClearBit / FlipBit return new values.
+bool TestBit(const FullInt& value, int64_t index);
+FullInt SetBit(const FullInt& value, int64_t index);
+FullInt ClearBit(const FullInt& value, int64_t index);
+FullInt FlipBit(const FullInt& value, int64_t index);
+// as C#: the set bits (a negative value: of its shortest two's complement in 64-bit words); the zero
+// bits below the lowest set bit (the same for -x), 64 for 0
+int64_t PopCount(const FullInt& value);
+int64_t TrailingZeroCount(const FullInt& value);
+
 // ---- number theory, exact integer roots (the API of 1.0; the bodies come in preview.3 - until
 // then std::logic_error; the arguments are checked already) ----
 // floor(sqrt(value)); std::out_of_range for a negative value
