@@ -2,9 +2,9 @@
 // FullInt.Combinatorics.cs (the rest of the number theory: Sqrt.cpp, Root.cpp, Gcd.cpp,
 // ExtendedGcd.cpp, ModPow.cpp).
 //
-// JacobiSymbol: a reduced modulo n, then steps linear in both numbers gathered Lehmer's way
-// (detail::JacobiLehmer in Gcd.cpp: remainders, the reciprocity law, the period of (x/y) in y); on
-// words once n fits in one. IsProbablePrime: Baillie-PSW - trial division by the primes below 1000, a strong test
+// JacobiSymbol: a reduced modulo n, then along Euclid's remainder sequence by the gcd's Lehmer passes
+// with sure quotients, the symbol followed by the residues mod 8 (detail::JacobiLehmer in Gcd.cpp;
+// from 384 words the half gcd first); on words once n fits in one. IsProbablePrime: Baillie-PSW - trial division by the primes below 1000, a strong test
 // to base 2, a strong Lucas test with Selfridge's parameters (P = 1, Q = (1 - D) / 4, the first D
 // of 5, -7, 9, ... with (D/n) = -1; a square rejected first); below 2^64 Miller-Rabin to the seven
 // bases that decide every word (Sinclair's set) instead; rounds add strong

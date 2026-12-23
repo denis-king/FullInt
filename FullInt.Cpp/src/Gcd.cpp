@@ -24,6 +24,12 @@ namespace fullnumerics
 // below, 31-bit ones from the top 62 bits. Tests move it to run either way.
 int GcdDoubleFrom = 3;
 
+// the Jacobi symbol from this length along Euclid's remainder sequence (JacobiTrack's rule, the
+// gcd's passes with sure quotients, in two halves from JacobiDoubleFrom words); below, by the linear
+// steps. Tests move them.
+int JacobiEuclidFrom = 2;
+int JacobiDoubleFrom = 3;
+
 
 namespace
 {
@@ -356,14 +362,159 @@ void Load(Words& w, const FullInt& v, int& n)
     n = Length(w, (int)vw.size());
 }
 
+// ---- the Jacobi symbol along Euclid's remainder sequence ----
+//
+// (u, v) -> (v, u - q·v) from (y, x mod y): the symbol follows from u, v and q mod 8 alone
+// (JacobiTrack::Step, below, has the rule), so the gcd's Lehmer passes carry it - provided every
+// quotient is the whole numbers' one. The rule as a table: index state << 3 | q mod 8, state = D << 6
+// | U << 3 | V (U, V the residues mod 8; D: which of the two is the odd one the symbol is taken
+// over); the entry the next state, bit 7 set when the sign turns.
+struct JacobiTable
+{
+    uint8_t Next[1024] = {};
+    constexpr JacobiTable()
+    {
+        auto two = [](int x) { return (x & 7) == 3 || (x & 7) == 5 ? -1 : 1; };
+        for (int st = 0; st < 128; st++)
+            for (int q = 0; q < 8; q++)
+            {
+                int D = st >> 6, u = (st >> 3) & 7, v = st & 7, S = 1;
+                int r = (u - q * v) & 7;
+                if (D == 1) D = 0;
+                else if (v & 1)
+                {
+                    if ((u & 3) == 3 && (v & 3) == 3) S = -S;
+                }
+                else
+                {
+                    if ((v & 3) == 2)
+                    {
+                        int f = two(u) * two(r);
+                        if (((v >> 1) & 3) == 3)
+                        {
+                            if ((u & 3) == 3) f = -f;
+                            if ((r & 3) == 3) f = -f;
+                        }
+                        S *= f;
+                    }
+                    D = 1;
+                }
+                Next[st << 3 | q] = (uint8_t)((D << 6) | (v << 3) | r | (S < 0 ? 0x80 : 0));
+            }
+    }
+};
+constexpr JacobiTable Jt{};
+
+// Euclid's steps on 62-bit tops whose error stays below the bound ex = |a| + |b| for x = a·X + b·Y
+// over the values X, Y they started from (likewise y; Inflate: the tops carry an error of their own,
+// below 1/16 of their last bit - the second half of a pass - and the bound is widened to e + e/8 + 1
+// > e·17/16): a step only when its quotient is sure for every value in the intervals, so it is the
+// whole numbers' one. The Jacobi state and the sign follow each step. The steps taken.
+template <bool Inflate>
+FULLINT_FORCEINLINE int SureSteps(int64_t xh, int64_t yh, int64_t& ra, int64_t& rb, int64_t& rc, int64_t& rd,
+                                  unsigned& rstate, unsigned& rflip)
+{
+    int64_t a = 1, b = 0, c = 0, d = 1;
+    unsigned state = rstate, flip = rflip;
+    int steps = 0;
+    auto abs = [](int64_t v) { return v < 0 ? -v : v; };
+    auto bound = [&](int64_t p, int64_t q) { int64_t e = abs(p) + abs(q); return Inflate ? e + (e >> 3) + 1 : e; };
+    while (true)
+    {
+        int64_t ey = bound(c, d), ylo = yh - ey;
+        if (ylo < 1) break;
+        int64_t ex = bound(a, b), xlo = xh - ex;
+        if (xlo < ylo) break;   // (also a quotient that might be 0)
+        int64_t q = (xh + ex) / ylo;
+        if (q != xlo / (yh + ey)) break;
+        // |a| + q·|c| and |b| + q·|d| stay below 2^62
+        int64_t m = std::max(abs(c), abs(d));
+        if (((uint64_t)q | (uint64_t)m) >= (uint64_t(1) << 30) && q > (int64_t(Limit >> 1)) / std::max<int64_t>(m, 1)) break;
+        int64_t t = a - q * c; a = c; c = t;
+        t = b - q * d; b = d; d = t;
+        t = xh - q * yh; xh = yh; yh = t;
+        unsigned e = Jt.Next[state << 3 | (unsigned)(q & 7)];
+        flip ^= e >> 7;
+        state = e & 0x7F;
+        steps++;
+    }
+    ra = a; rb = b; rc = c; rd = d;
+    rstate = state;
+    rflip = flip;
+    return steps;
+}
+
+// p·q + r·s exactly; false unless its magnitude is below Limit
+bool MulAdd64(int64_t p, int64_t q, int64_t r, int64_t s, int64_t& out)
+{
+    uint64_t l1, l2;
+    uint64_t h1 = FullHelper::BigMul(Magnitude(p), Magnitude(q), &l1), h2 = FullHelper::BigMul(Magnitude(r), Magnitude(s), &l2);
+    if ((p < 0) != (q < 0)) { h1 = ~h1 + (l1 == 0 ? 1 : 0); l1 = 0 - l1; }
+    if ((r < 0) != (s < 0)) { h2 = ~h2 + (l2 == 0 ? 1 : 0); l2 = 0 - l2; }
+    uint64_t lo = l1 + l2, hi = h1 + h2 + (lo < l1 ? 1 : 0);
+    int64_t v = (int64_t)lo;
+    if (hi != (v < 0 ? ~uint64_t(0) : 0) || v >= (int64_t)Limit || v <= -(int64_t)Limit) return false;
+    out = v;
+    return true;
+}
+
+// One pass of sure Euclid steps over u >= v (v of two words or more, u at most a word longer), the
+// state followed; in two halves from JacobiDoubleFrom words, as Cofactors2x - the second on the
+// result's top bits with their own error under 1/16 of the last bit, the bound widened for it.
+// false when no step is sure (then the exact step).
+bool JacobiEuclidPass(Words& u, int& nu, Words& v, int& nv, Words& t1, Words& t2, unsigned& state, unsigned& flip)
+{
+    int bits = (nu - 1) * 64 + (64 - std::countl_zero(u[nu - 1]));
+    int64_t a, b, c, d;
+    unsigned st = state, fl = flip;
+    if (SureSteps<false>((int64_t)Bits62(u, nu, bits - 62), (int64_t)Bits62(v, nv, bits - 62), a, b, c, d, st, fl) == 0)
+        return false;
+    if (nu >= JacobiDoubleFrom && bits > 128)
+    {
+        uint64_t uh, ul, vh, vl, ph, pl, qh, ql;
+        Top128(u, nu, bits - 128, uh, ul);
+        Top128(v, nv, bits - 128, vh, vl);
+        Row128(a, b, uh, ul, vh, vl, ph, pl);
+        Row128(c, d, uh, ul, vh, vl, qh, ql);
+        // the error of (ph:pl) is below |a| + |b| of its last bit (likewise q): under 1/16 of the
+        // last bit of its top 62 when 4 bits more lie below them
+        uint64_t e = std::max(Magnitude(a) + Magnitude(b), Magnitude(c) + Magnitude(d));
+        int s2 = (ph != 0 ? 128 - std::countl_zero(ph) : 64 - std::countl_zero(pl)) - 62;
+        if ((int64_t)ph >= 0 && (int64_t)qh >= 0 && s2 >= (64 - std::countl_zero(e)) + 4)
+        {
+            int64_t x2 = (int64_t)(s2 >= 64 ? ph >> (s2 - 64) : (ph << (64 - s2)) | (pl >> s2));
+            int64_t y2 = (int64_t)(s2 >= 64 ? qh >> (s2 - 64) : (qh << (64 - s2)) | (ql >> s2));
+            int64_t a2, b2, c2, d2, na, nb, nc, nd;
+            unsigned st2 = st, fl2 = fl;
+            if (SureSteps<true>(x2, y2, a2, b2, c2, d2, st2, fl2) > 0
+                && MulAdd64(a2, a, b2, c, na) && MulAdd64(a2, b, b2, d, nb) && MulAdd64(c2, a, d2, c, nc) && MulAdd64(c2, b, d2, d, nd))
+            {
+                a = na; b = nb; c = nc; d = nd;
+                st = st2;
+                fl = fl2;
+            }
+        }
+    }
+    // Euclidean steps: the entries alternate in sign, u' = |a|·u - |b|·v and v' = |d|·v - |c|·u in
+    // magnitude, both exact remainders (u' > v' >= 0)
+    Combine(u, v, nu, Magnitude(a), Magnitude(b), Magnitude(c), Magnitude(d), t1, t2);
+    std::swap(u, t1);
+    std::swap(v, t2);
+    nu = Length(u, nu + 1);
+    nv = Length(v, nu + 1);
+    state = st;
+    flip = fl;
+    return true;
+}
+
 }  // namespace
 
 namespace detail   // NumberTheory.cpp
 {
 int JacobiWords(uint64_t a, uint64_t n);
 
-// s·(x/y): x >= 0, y odd (little-endian words)
-int JacobiLehmer(const std::vector<uint64_t>& xw, const std::vector<uint64_t>& yw, int s)
+// s·(x/y): x >= 0, y odd (little-endian words), by the linear steps
+int JacobiLinear(const std::vector<uint64_t>& xw, const std::vector<uint64_t>& yw, int s)
 {
     size_t n = std::max(xw.size(), yw.size()) + 1;
     Words x(n), y(n), t1(n), t2(n);
@@ -396,6 +547,66 @@ int JacobiLehmer(const std::vector<uint64_t>& xw, const std::vector<uint64_t>& y
     uint64_t d = y[0], rem = 0;   // x mod y by words
     for (int i = nx - 1; i >= 0; i--) FullHelper::Div128(rem, x[i], d, &rem);
     return s * JacobiWords(rem, d);
+}
+
+// s·(x/y): x >= 0, y odd (little-endian words). From JacobiEuclidFrom words along Euclid's remainder
+// sequence (u, v) = (y, x mod y), the symbol followed by the state (see JacobiTable): the gcd's passes
+// with sure quotients; once v fits a word, (v/u) or (u/v) by words
+int JacobiLehmer(const std::vector<uint64_t>& xw, const std::vector<uint64_t>& yw, int s)
+{
+    if ((int)std::max(xw.size(), yw.size()) < JacobiEuclidFrom) return JacobiLinear(xw, yw, s);
+    int ny = Length(yw, (int)yw.size());
+    size_t n = (size_t)ny + 1;
+    Words u(n), v(n), t1(n), t2(n);
+    std::copy(yw.begin(), yw.begin() + ny, u.begin());
+    int nu = ny, nv;
+    if (Compare(xw, Length(xw, (int)xw.size()), yw, ny) >= 0)
+    {
+        FullInt r = FromLsf(xw, Length(xw, (int)xw.size())) % FromLsf(yw, ny);
+        Words rw = r.ToWords(WordOrder::LeastSignificantFirst);
+        std::copy(rw.begin(), rw.end(), v.begin());
+        nv = Length(v, (int)rw.size());
+    }
+    else
+    {
+        nv = Length(xw, (int)xw.size());
+        std::copy(xw.begin(), xw.begin() + nv, v.begin());
+    }
+    if (nv == 1 && v[0] == 0) return nu == 1 && u[0] == 1 ? s : 0;
+    unsigned state = (unsigned)((u[0] & 7) << 3 | (v[0] & 7)), flip = s < 0 ? 1 : 0;   // D = 0: S·(v/u), u odd
+    while (nv > 1)
+    {
+        if (nu - nv < 2 && JacobiEuclidPass(u, nu, v, nv, t1, t2, state, flip)) continue;
+        // a large quotient, or none sure: the exact step
+        FullInt r, q = DivRem(FromLsf(u, nu), FromLsf(v, nv), r);
+        unsigned e = Jt.Next[state << 3 | (unsigned)(q.IsZero() ? 0 : q.Words()[q.Length() - 1] & 7)];
+        flip ^= e >> 7;
+        state = e & 0x7F;
+        std::swap(u, v);
+        nu = nv;
+        Words rw = r.ToWords(WordOrder::LeastSignificantFirst);
+        std::fill(v.begin(), v.end(), 0);
+        std::copy(rw.begin(), rw.end(), v.begin());
+        nv = Length(v, (int)rw.size());
+    }
+    int sg = flip ? -1 : 1;
+    uint64_t w = v[0];
+    if (w == 0) return nu == 1 && u[0] == 1 ? sg : 0;
+    if (state >> 6)   // D = 1: S·(u/v), v odd
+    {
+        uint64_t rem = 0;
+        for (int i = nu - 1; i >= 0; i--) FullHelper::Div128(rem, u[i], w, &rem);
+        return sg * JacobiWords(rem, w);
+    }
+    // D = 0: S·(v/u), u odd: v = 2^k·w', (2/u)^k, then the reciprocity law and u mod w' by words
+    int k = std::countr_zero(w);
+    w >>= k;
+    if ((k & 1) && ((u[0] & 7) == 3 || (u[0] & 7) == 5)) sg = -sg;
+    if ((w & 3) == 3 && (u[0] & 3) == 3) sg = -sg;
+    if (w == 1) return sg;
+    uint64_t rem = 0;
+    for (int i = nu - 1; i >= 0; i--) FullHelper::Div128(rem, u[i], w, &rem);
+    return sg * JacobiWords(rem, w);
 }
 
 // (x/y), y odd and long, 0 <= x < y: the half gcd brings them down, the symbol followed; Lehmer's
@@ -452,7 +663,7 @@ int JacobiHalf(const FullInt& x, const FullInt& y)
 int GcdHalfFrom = 384;           // words: the gcd goes through the half gcd from here (below, Lehmer's passes with
                                  // 62-bit cofactors are as fast; tests move it)
 int GcdLeafBits = 64 * 64;       // the recursion's base: Lehmer's passes with the matrix
-int JacobiHalfFrom = 64;         // words: the Jacobi symbol through the half gcd from here (tests move it)
+int JacobiHalfFrom = 384;        // words: the Jacobi symbol through the half gcd from here (tests move it)
 int ExtendedGcdHalfFrom = 112;   // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
 
 namespace detail

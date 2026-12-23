@@ -491,6 +491,14 @@ namespace FullNumerics.Tests
                 if (n.IsEven) n += 1;
                 Assert.AreEqual(JacobiBinary(a, n), FullInt.JacobiSymbol((FullInt)a, (FullInt)n), what);
             }
+            int savedEuclid = Gcd.JacobiEuclidFrom, savedDouble = Gcd.JacobiDoubleFrom;
+            var rnd = new Random(2212);
+            try
+            {
+            for (int way = 0; way < 3; way++)   // along Euclid's sequence in two halves, in one; the linear steps
+            {
+            Gcd.JacobiEuclidFrom = way < 2 ? 2 : int.MaxValue;
+            Gcd.JacobiDoubleFrom = way == 0 ? 3 : int.MaxValue;
             BigInteger f0 = 1, f1 = 2;
             for (int i = 0; i < 2500; i++)
             {
@@ -500,7 +508,17 @@ namespace FullNumerics.Tests
                 Check(f0 << 3, f1, "Fibonacci 8x");
                 Check(f0 << 1, f1, "Fibonacci 2x");
             }
-            var rnd = new Random(2212);
+            for (int i = 0; i < 300; i++)
+            {
+                // just over 128 bits (the second half's window nearly the whole numbers), and two words
+                var top = BigInteger.One << (128 + rnd.Next(8));
+                var m = (top + RandomPositive(rnd, 2)) | 1;
+                Check((top >> rnd.Next(3)) + RandomPositive(rnd, 2), m, "129 bits");
+                Check(RandomPositive(rnd, 3) % m, m, "129 bits, x mod n");
+                var m2 = RandomPositive(rnd, 2) | 1;
+                Check(RandomPositive(rnd, 2), m2, "two words");
+                Check(RandomPositive(rnd, 1) << rnd.Next(64), m2, "two words, x even");
+            }
             for (int i = 0; i < 600; i++)
             {
                 int w = 2 + rnd.Next(40);
@@ -513,6 +531,13 @@ namespace FullNumerics.Tests
                 Check(RandomPositive(rnd, w) * 2 % n, n, "even");
                 Check(RandomPositive(rnd, 1), n, "short x");
                 Check(((n >> 1) | 3) - 1, n, "2 mod 4");
+            }
+            }
+            }
+            finally
+            {
+                Gcd.JacobiEuclidFrom = savedEuclid;
+                Gcd.JacobiDoubleFrom = savedDouble;
             }
             var p = (BigInteger.One << 521) - 1;
             for (int i = 0; i < 100; i++)

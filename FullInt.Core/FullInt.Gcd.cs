@@ -78,7 +78,7 @@ namespace FullNumerics
         // steps are taken from the top 62 bits - each kept only when the interval of the true value
         // (the top bits ± the cofactors' error) gives one answer - and applied to the whole numbers
         // by one pass (Combine), the low words followed exactly through the steps.
-        internal static int Jacobi(ulong[] xw, ulong[] yw, int s)
+        private static int JacobiLinear(ulong[] xw, ulong[] yw, int s)
         {
             int n = Math.Max(xw.Length, yw.Length) + 1;
             var x = new ulong[n];
@@ -115,6 +115,216 @@ namespace FullNumerics
             ulong d = y[0], rem = 0;   // x mod y by words
             for (int i = nx - 1; i >= 0; i--) FullHelper.Div128(rem, x[i], d, out rem);
             return s * Primes.JacobiWords(rem, d);
+        }
+
+        // ---- the Jacobi symbol along Euclid's remainder sequence ----
+        //
+        // (u, v) -> (v, u - q·v) from (y, x mod y): the symbol follows from u, v and q mod 8 alone
+        // (JacobiTrack.Step in FullInt.HalfGcd.cs has the rule), so the gcd's Lehmer passes carry it -
+        // provided every quotient is the whole numbers' one. From JacobiEuclidFrom words; below, the
+        // linear steps. The passes in two halves (as Cofactors2x) from JacobiDoubleFrom words.
+        internal static int JacobiEuclidFrom = 2;   // tests set them to run every way
+        internal static int JacobiDoubleFrom = 3;
+
+        // the rule as a table: index state << 3 | q mod 8, state = D << 6 | U << 3 | V (U, V the
+        // residues mod 8; D: which of the two is the odd one the symbol is taken over); the entry the
+        // next state, bit 7 set when the sign turns
+        private static readonly byte[] JacobiNext = MakeJacobiNext();
+
+        private static byte[] MakeJacobiNext()
+        {
+            static int Two(int x) => (x & 7) == 3 || (x & 7) == 5 ? -1 : 1;
+            var next = new byte[1024];
+            for (int st = 0; st < 128; st++)
+                for (int q = 0; q < 8; q++)
+                {
+                    int dd = st >> 6, u = (st >> 3) & 7, v = st & 7, s = 1;
+                    int r = (u - q * v) & 7;
+                    if (dd == 1) dd = 0;
+                    else if ((v & 1) != 0)
+                    {
+                        if ((u & 3) == 3 && (v & 3) == 3) s = -s;
+                    }
+                    else
+                    {
+                        if ((v & 3) == 2)
+                        {
+                            int f = Two(u) * Two(r);
+                            if (((v >> 1) & 3) == 3)
+                            {
+                                if ((u & 3) == 3) f = -f;
+                                if ((r & 3) == 3) f = -f;
+                            }
+                            s *= f;
+                        }
+                        dd = 1;
+                    }
+                    next[st << 3 | q] = (byte)((dd << 6) | (v << 3) | r | (s < 0 ? 0x80 : 0));
+                }
+            return next;
+        }
+
+        // s·(x/y): x >= 0, y odd (little-endian words). From JacobiEuclidFrom words along Euclid's
+        // remainder sequence (u, v) = (y, x mod y), the symbol followed by the state: the gcd's passes
+        // with sure quotients; once v fits a word, (v/u) or (u/v) by words
+        internal static int Jacobi(ulong[] xw, ulong[] yw, int s)
+        {
+            if (Math.Max(xw.Length, yw.Length) < JacobiEuclidFrom) return JacobiLinear(xw, yw, s);
+            int ny = Length(yw, yw.Length), lx = Length(xw, xw.Length);
+            int n = ny + 1;
+            var u = new ulong[n];
+            var v = new ulong[n];
+            Array.Copy(yw, u, ny);
+            int nu = ny, nv;
+            if (Compare(xw, lx, yw, ny) >= 0)
+            {
+                var r = FullInt.FromWords(xw.AsSpan(0, lx), WordOrder.LeastSignificantFirst) % FullInt.FromWords(yw.AsSpan(0, ny), WordOrder.LeastSignificantFirst);
+                var rw = r.ToWords(WordOrder.LeastSignificantFirst);
+                rw.AsSpan().CopyTo(v);
+                nv = Length(v, rw.Length);
+            }
+            else
+            {
+                nv = lx;
+                Array.Copy(xw, v, lx);
+            }
+            if (nv == 1 && v[0] == 0) return nu == 1 && u[0] == 1 ? s : 0;
+            var t1 = new ulong[n];
+            var t2 = new ulong[n];
+            uint state = (uint)((u[0] & 7) << 3 | (v[0] & 7)), flip = s < 0 ? 1u : 0u;   // D = 0: S·(v/u), u odd
+            while (nv > 1)
+            {
+                if (nu - nv < 2 && JacobiEuclidPass(ref u, ref nu, ref v, ref nv, ref t1, ref t2, ref state, ref flip)) continue;
+                // a large quotient, or none sure: the exact step
+                var q = FullInt.DivRem(FullInt.FromWords(u.AsSpan(0, nu), WordOrder.LeastSignificantFirst),
+                    FullInt.FromWords(v.AsSpan(0, nv), WordOrder.LeastSignificantFirst), out var rem);
+                uint e = JacobiNext[state << 3 | (uint)(q.IsZero ? 0 : q.ToWords(WordOrder.LeastSignificantFirst)[0] & 7)];
+                flip ^= e >> 7;
+                state = e & 0x7F;
+                Swap(ref u, ref v);
+                nu = nv;
+                var rw = rem.ToWords(WordOrder.LeastSignificantFirst);
+                Array.Clear(v, 0, v.Length);
+                rw.AsSpan().CopyTo(v);
+                nv = Length(v, rw.Length);
+            }
+            int sg = flip != 0 ? -1 : 1;
+            ulong w = v[0], rest = 0;
+            if (w == 0) return nu == 1 && u[0] == 1 ? sg : 0;
+            if ((state >> 6) == 0)
+            {
+                // D = 0: S·(v/u), u odd: v = 2^k·w', (2/u)^k, then the reciprocity law
+                int k = FullHelper.TrailingZeroCount(w);
+                w >>= k;
+                if ((k & 1) != 0 && ((u[0] & 7) == 3 || (u[0] & 7) == 5)) sg = -sg;
+                if ((w & 3) == 3 && (u[0] & 3) == 3) sg = -sg;
+                if (w == 1) return sg;
+            }
+            // S·(u/w), w odd: u mod w by words
+            for (int i = nu - 1; i >= 0; i--) FullHelper.Div128(rest, u[i], w, out rest);
+            return sg * Primes.JacobiWords(rest, w);
+        }
+
+        // Euclid's steps on 62-bit tops whose error stays below the bound ex = |a| + |b| for
+        // x = a·X + b·Y over the values X, Y they started from (likewise y; inflate: the tops carry an
+        // error of their own, below 1/16 of their last bit - the second half of a pass - and the bound
+        // is widened to e + e/8 + 1 > e·17/16): a step only when its quotient is sure for every value
+        // in the intervals, so it is the whole numbers' one. The state and the sign follow each step.
+        // The steps taken.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static int SureSteps(long xh, long yh, bool inflate, out long ra, out long rb, out long rc, out long rd, ref uint rstate, ref uint rflip)
+        {
+            long a = 1, b = 0, c = 0, d = 1;
+            uint state = rstate, flip = rflip;
+            int steps = 0;
+            var next = JacobiNext;
+            while (true)
+            {
+                long ey = Math.Abs(c) + Math.Abs(d);
+                if (inflate) ey += (ey >> 3) + 1;
+                long ylo = yh - ey;
+                if (ylo < 1) break;
+                long ex = Math.Abs(a) + Math.Abs(b);
+                if (inflate) ex += (ex >> 3) + 1;
+                long xlo = xh - ex;
+                if (xlo < ylo) break;   // (also a quotient that might be 0)
+                long q = (xh + ex) / ylo;
+                if (q != xlo / (yh + ey)) break;
+                // |a| + q·|c| and |b| + q·|d| stay below 2^62
+                long m = Math.Max(Math.Abs(c), Math.Abs(d));
+                if (((ulong)q | (ulong)m) >= 1UL << 30 && q > (Limit >> 1) / Math.Max(m, 1)) break;
+                long t = a - q * c; a = c; c = t;
+                t = b - q * d; b = d; d = t;
+                t = xh - q * yh; xh = yh; yh = t;
+                uint e = next[state << 3 | (uint)(q & 7)];
+                flip ^= e >> 7;
+                state = e & 0x7F;
+                steps++;
+            }
+            ra = a; rb = b; rc = c; rd = d;
+            rstate = state;
+            rflip = flip;
+            return steps;
+        }
+
+        // p·q + r·s exactly; false unless its magnitude is below Limit
+        private static bool MulAdd64(long p, long q, long r, long s, out long e)
+        {
+            ulong h1 = FullHelper.BigMul(Magnitude(p), Magnitude(q), out ulong l1);
+            ulong h2 = FullHelper.BigMul(Magnitude(r), Magnitude(s), out ulong l2);
+            if ((p < 0) != (q < 0)) { h1 = ~h1 + (l1 == 0 ? 1UL : 0UL); l1 = 0 - l1; }
+            if ((r < 0) != (s < 0)) { h2 = ~h2 + (l2 == 0 ? 1UL : 0UL); l2 = 0 - l2; }
+            ulong lo = l1 + l2, hi = h1 + h2 + (lo < l1 ? 1UL : 0UL);
+            e = (long)lo;
+            return hi == (e < 0 ? ulong.MaxValue : 0) && e < Limit && e > -Limit;
+        }
+
+        // One pass of sure Euclid steps over u >= v (v of two words or more, u at most a word
+        // longer), the state followed; in two halves from JacobiDoubleFrom words, as Cofactors2x - the
+        // second on the result's top bits with their own error under 1/16 of the last bit, the bound
+        // widened for it. false when no step is sure (then the exact step).
+        private static bool JacobiEuclidPass(ref ulong[] u, ref int nu, ref ulong[] v, ref int nv, ref ulong[] t1, ref ulong[] t2, ref uint state, ref uint flip)
+        {
+            int bits = (nu - 1) * 64 + (64 - FullHelper.LeadingZeroCount(u[nu - 1]));
+            uint st = state, fl = flip;
+            if (SureSteps((long)Bits62(u, nu, bits - 62), (long)Bits62(v, nv, bits - 62), false, out long a, out long b, out long c, out long d, ref st, ref fl) == 0)
+                return false;
+            if (nu >= JacobiDoubleFrom && bits > 128)
+            {
+                Top128(u, nu, bits - 128, out ulong uh, out ulong ul);
+                Top128(v, nv, bits - 128, out ulong vh, out ulong vl);
+                Row128(a, b, uh, ul, vh, vl, out ulong ph, out ulong pl);
+                Row128(c, d, uh, ul, vh, vl, out ulong qh, out ulong ql);
+                // the error of (ph:pl) is below |a| + |b| of its last bit (likewise q): under 1/16 of
+                // the last bit of its top 62 when 4 bits more lie below them
+                ulong e = Math.Max(Magnitude(a) + Magnitude(b), Magnitude(c) + Magnitude(d));
+                int s2 = (ph != 0 ? 128 - FullHelper.LeadingZeroCount(ph) : 64 - FullHelper.LeadingZeroCount(pl)) - 62;
+                if ((long)ph >= 0 && (long)qh >= 0 && s2 >= (64 - FullHelper.LeadingZeroCount(e)) + 4)
+                {
+                    long x2 = (long)(s2 >= 64 ? ph >> (s2 - 64) : (ph << (64 - s2)) | (pl >> s2));
+                    long y2 = (long)(s2 >= 64 ? qh >> (s2 - 64) : (qh << (64 - s2)) | (ql >> s2));
+                    uint st2 = st, fl2 = fl;
+                    if (SureSteps(x2, y2, true, out long a2, out long b2, out long c2, out long d2, ref st2, ref fl2) > 0
+                        && MulAdd64(a2, a, b2, c, out long na) && MulAdd64(a2, b, b2, d, out long nb)
+                        && MulAdd64(c2, a, d2, c, out long nc) && MulAdd64(c2, b, d2, d, out long nd))
+                    {
+                        a = na; b = nb; c = nc; d = nd;
+                        st = st2;
+                        fl = fl2;
+                    }
+                }
+            }
+            // Euclidean steps: the entries alternate in sign, u' = |a|·u - |b|·v and v' = |d|·v - |c|·u
+            // in magnitude, both exact remainders (u' > v' >= 0)
+            Combine(u, v, nu, Magnitude(a), Magnitude(b), Magnitude(c), Magnitude(d), t1, t2);
+            Swap(ref u, ref t1);
+            Swap(ref v, ref t2);
+            int len = nu + 1;
+            nu = Length(u, len);
+            nv = Length(v, len);
+            state = st;
+            flip = fl;
+            return true;
         }
 
         // c - q·a and d - q·b stay below 2^61 (|a|, |b|, |c|, |d| < 2^60): q·max(|a|, |b|) < 2^60

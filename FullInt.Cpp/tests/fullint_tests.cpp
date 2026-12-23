@@ -9,7 +9,7 @@
 #include <fullnumerics/Tuning.h>
 #include <gmp.h>
 
-namespace fullnumerics { extern int GcdDoubleFrom, GcdHalfFrom, GcdLeafBits, ExtendedGcdHalfFrom, JacobiHalfFrom; }   // Gcd.cpp: the thresholds, moved by tests
+namespace fullnumerics { extern int GcdDoubleFrom, JacobiEuclidFrom, JacobiDoubleFrom, GcdHalfFrom, GcdLeafBits, ExtendedGcdHalfFrom, JacobiHalfFrom; }   // Gcd.cpp: the thresholds, moved by tests
 namespace fullnumerics { extern int ModPowMontgomeryUpTo, ModPowRedcFrom; }   // ModPow.cpp: Montgomery or plain, moved by a test
 
 #include <algorithm>
@@ -622,6 +622,11 @@ void PrimesAgainstGmp()
         ToMpz(n, mn.v);
         CHECK(JacobiSymbol(a, n) == mpz_jacobi(ma.v, mn.v), what);
     };
+    int savedEuclid = JacobiEuclidFrom, savedDouble = JacobiDoubleFrom;
+    for (int way = 0; way < 3; way++)   // along Euclid's sequence in two halves, in one; the linear steps
+    {
+    JacobiEuclidFrom = way < 2 ? 2 : 1 << 30;
+    JacobiDoubleFrom = way == 0 ? 3 : 1 << 30;
     FullInt f0(1), f1(2);
     for (int i = 0; i < 2500; i++)
     {
@@ -647,6 +652,20 @@ void PrimesAgainstGmp()
         jacobi(Abs(RandomValue(1)), n, "JacobiSymbol short x");
         jacobi(((n >> 1) | FullInt(3)) - FullInt(1), n, "JacobiSymbol 2 mod 4");
     }
+    for (int i = 0; i < 600; i++)
+    {
+        // just over 128 bits (the second half's window nearly the whole numbers)
+        FullInt top = FullInt(1) << (128 + (int)(rng() % 8));
+        FullInt n = (top + Abs(RandomValue(2))) | FullInt(1);
+        jacobi((top >> (int)(rng() % 3)) + Abs(RandomValue(2)), n, "JacobiSymbol 129 bits");
+        jacobi(Abs(RandomValue(3)) % n, n, "JacobiSymbol 129 bits, x mod n");
+        FullInt n2 = Abs(RandomValue(2)) | FullInt(1);
+        jacobi(Abs(RandomValue(2)), n2, "JacobiSymbol two words");
+        jacobi(Abs(RandomValue(1)) << (int)(rng() % 64), n2, "JacobiSymbol two words, x even");
+    }
+    }
+    JacobiEuclidFrom = savedEuclid;
+    JacobiDoubleFrom = savedDouble;
     for (int v = 0; v < 300000; v++)
     {
         Mpz mv;

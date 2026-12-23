@@ -386,7 +386,7 @@ namespace FullNumerics
             private static int Two(int x) => (x & 7) == 3 || (x & 7) == 5 ? -1 : 1;
         }
 
-        internal static int JacobiHalfFrom = 64;    // words: below, Lehmer's way alone (tests move it)
+        internal static int JacobiHalfFrom = 384;   // words: below, Lehmer's way alone (tests move it)
 
         // (x/y), y odd and long, 0 <= x < y: the half gcd brings them down, the symbol followed;
         // Lehmer's way (Jacobi above) finishes

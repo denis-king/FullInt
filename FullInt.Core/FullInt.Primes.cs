@@ -4,9 +4,9 @@ namespace FullNumerics
 {
     // The Jacobi symbol and probable primes.
     //
-    // JacobiSymbol: a reduced modulo n, then steps linear in both numbers gathered Lehmer's way
-    // (Gcd.Jacobi: remainders, the reciprocity law, the period of (x/y) in y); on words once n fits
-    // in one.
+    // JacobiSymbol: a reduced modulo n, then along Euclid's remainder sequence by the gcd's Lehmer
+    // passes with sure quotients, the symbol followed by the residues mod 8 (Gcd.Jacobi; from 384
+    // words the half gcd first); on words once n fits in one.
     //
     // IsProbablePrime: Baillie-PSW. Trial division by the primes below 1000 (a value below 10^6 is
     // then decided), a strong probable-prime test to base 2 (ModPow), and a strong Lucas test with
