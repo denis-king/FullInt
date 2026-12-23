@@ -1547,8 +1547,15 @@ double Log(const FullInt& value, double baseValue)
     if (baseValue == 0.0 && !value.IsOne()) return std::numeric_limits<double>::quiet_NaN();
     int64_t scale;
     int64_t top = MagnitudeTop63Sticky(value.Words(), scale);   // value ~ top · 2^scale
-    if (scale == 0) return std::log((double)top) / std::log(baseValue);
-    return (std::log((double)top) + (double)scale * std::log(2.0)) / std::log(baseValue);
+    if (top == 0) return std::log(0.0) / std::log(baseValue);
+    // log2 first, as e + log2(m) with m = top / 2^e in [1, 2]: exact for a power of two, so
+    // Log(2^63, 2) is 63, not 63.00000000000001
+    const double ln2 = std::log(2.0);
+    int e = 63;
+    while (!((uint64_t)top >> e)) e--;
+    double m = (double)top / (double)(1ull << e);
+    double log2 = (double)(scale + e) + std::log(m) / ln2;
+    return log2 / (std::log(baseValue) / ln2);
 }
 
 int64_t Log2(const FullInt& value)

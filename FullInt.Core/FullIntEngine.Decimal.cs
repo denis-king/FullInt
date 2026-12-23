@@ -92,12 +92,12 @@ namespace FullNumerics
         private ShiftedPower ShiftedDecimalPower(int k, SettingsSnapshot cfg)
         {
             var shifted = Volatile.Read(ref _shiftedPowers);
-            if (k < shifted.Length && shifted[k] != null) return shifted[k]!;
+            if (k < shifted.Length && shifted[k] != null) return WithPrepared(shifted[k]!, cfg);
             var pk = DecimalPower(k, cfg);
             lock (_decimalPowersLock)
             {
                 shifted = _shiftedPowers;
-                if (k < shifted.Length && shifted[k] != null) return shifted[k]!;
+                if (k < shifted.Length && shifted[k] != null) return WithPrepared(shifted[k]!, cfg);
                 Span<ulong> w = FullHelper.DeleteZeros(pk.value);
                 int z = 0;
                 while (z + 1 < w.Length && w[w.Length - 1 - z] == 0) z++;
@@ -112,6 +112,15 @@ namespace FullNumerics
             }
         }
         private static readonly object _decimalPowersLock = new object();
+
+        // The prepared reciprocal follows the operation's setting, not the one of the call that made
+        // the power: made on the first use that wants it (the tuner moves "prepared" between runs).
+        private ShiftedPower WithPrepared(ShiftedPower e, SettingsSnapshot cfg)
+        {
+            if (e.P.value.Length >= cfg.Prepared && Volatile.Read(ref e.Prepared) == null)
+                Interlocked.CompareExchange(ref e.Prepared, NewtonDivision.Prepare(_core, e.P.value, cfg), null);
+            return e;
+        }
 
         private const double BitsPerPower0 = 63.11663380285988;   // 19·log2(10): bits of P_0; P_k has 2^k times as many
 
@@ -176,13 +185,14 @@ namespace FullNumerics
             Span<ulong> pw = sp.P.value, xh = w.Slice(0, w.Length - z), xl = w.Slice(w.Length - z);
             FullInt q;
             Span<ulong> rh;
-            if (sp.Prepared != null)
+            var prepared = pw.Length >= cfg.Prepared ? Volatile.Read(ref sp.Prepared) : null;
+            if (prepared != null)
             {
                 // the same P_k divides 2^level numbers: its reciprocal once, then a product for the
                 // quotient and one (cyclic when long) for the remainder per division
                 var qw = new ulong[xh.Length - pw.Length + 1];
                 var rw = new ulong[pw.Length + 2];
-                NewtonDivision.DivRem(_core, xh, sp.Prepared, qw, rw, cfg);
+                NewtonDivision.DivRem(_core, xh, prepared, qw, rw, cfg);
                 q = new FullInt(false, qw);
                 rh = FullHelper.DeleteZeros(rw);
             }

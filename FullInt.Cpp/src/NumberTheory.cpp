@@ -389,7 +389,9 @@ bool ProbablePrime(const FullInt& value, int rounds)
     if (rounds > 0)
     {
         auto w = value.Words();
-        uint64_t state = LowWord(value) ^ (static_cast<uint64_t>(w.size()) << 32) ^ 0x9E3779B97F4A7C15ull;
+        // the low word (Words() is most significant first), as in C#: both languages test the same bases
+        uint64_t state = w[w.size() - 1] ^ (static_cast<uint64_t>(w.size()) << 32) ^ 0x9E3779B97F4A7C15ull;
+        if (state == 0) state = 0x9E3779B97F4A7C15ull;   // xorshift stays at zero forever
         FullInt range = value - 4;
         std::vector<uint64_t> words(w.size() + 1);
         for (int i = 0; i < rounds; i++)

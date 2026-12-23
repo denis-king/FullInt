@@ -150,6 +150,9 @@ namespace FullNumerics
         // and twice it plus a scratch margin still fits an int (Burnikel-Ziegler sizes 2·threshold)
         private const int Never = 1 << 24;
 
+        // ToString's short path keeps its digits and a copy of the words on the stack (about 42 bytes a word)
+        private const int ShortWordsMax = 128;
+
         private static FullIntSetting Snap(string name, Func<SettingsSnapshot, int> get, Action<SettingsSnapshot, int> set, int min, int max, string about) =>
             new(name, get, set, min, max, about);
 
@@ -189,7 +192,7 @@ namespace FullNumerics
             Snap("parse", s => s.Parse, (s, v) => s.Parse = v, 20, Never, "Parse: below this many digits the kernel"),
             Snap("prepared", s => s.Prepared, (s, v) => s.Prepared = v, 2, Never, "ToString divides by prepared reciprocals of the powers from this many words"),
             Snap("fraction", s => s.Fraction, (s, v) => s.Fraction = v, 1, Never, "ToString leaves by the fraction method from this many words"),
-            Snap("shortwords", s => s.ShortWords, (s, v) => s.ShortWords = v, 0, Never, "ToString up to this many words in C#, without a native call"),
+            Snap("shortwords", s => s.ShortWords, (s, v) => s.ShortWords = v, 0, ShortWordsMax, "ToString up to this many words in C#, without a native call (at most 128: it works on the stack)"),
         };
 
         private static readonly Lazy<string> _cpuId = new(DetectCpuId);

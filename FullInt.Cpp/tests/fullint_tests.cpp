@@ -860,6 +860,7 @@ void ParityHelpers()
     FullInt big = Pow(FullInt(3), 5000);
     CHECK(std::fabs(Log(big) - 5000 * std::log(3.0)) <= 1e-9 * 5000 * std::log(3.0), "Log(3^5000)");
     CHECK(std::isnan(Log(FullInt(-1))) && std::isinf(Log(FullInt(0))) && Log(FullInt(0)) < 0, "Log special");
+    for (int k = 0; k <= 3000; k++) CHECK(Log(FullInt(1) << k, 2.0) == (double)k, "Log(2^k, 2) exact");
     CHECK(std::isnan(Log(FullInt(5), 1.0)) && Log(FullInt(1), std::numeric_limits<double>::infinity()) == 0.0, "Log base special");
     CHECK(Log2(FullInt(1000)) == 9 && Log2(FullInt(0)) == 0 && Log2(Pow(FullInt(2), 300)) == 300, "Log2");
     CHECK(FullInt(1).IsPowerOfTwo() && Pow(FullInt(2), 200).IsPowerOfTwo() && !FullInt(0).IsPowerOfTwo()
@@ -2056,6 +2057,80 @@ void ApiChecks()
 
 // The kernel versions (kmul, klogic, kdiv, ktodec): every one this CPU runs gives GMP's results;
 // one it cannot run is refused by Set, SetText and the profile, and never switched to
+// Every function with an output parameter must give the same answer when that output is the same
+// object as one of the inputs (all of them read their inputs before writing).
+void AliasedOutputs()
+{
+    using namespace fullnumerics;
+    auto values = [](int i) {
+        static const int lens[] = {0, 1, 2, 3, 5, 9, 17};
+        FullInt v = lens[i % 7] == 0 ? FullInt(i % 3 - 1) : RandomValue(lens[i % 7]);
+        return v;
+    };
+    const RoundingMode modes[] = {RoundingMode::HalfEven, RoundingMode::Up, RoundingMode::Floor};
+    for (int i = 0; i < 300; i++)
+    {
+        FullInt a = values(i), b = values(i / 7 + 3);
+        if (i % 11 == 0) b = FullInt(0);
+        int k = (int)(rng() % 45);
+        RoundingMode mode = modes[i % 3];
+
+        {   // ExtendedGcd: x or y the same as left or right
+            FullInt x0, y0, g0 = ExtendedGcd(a, b, x0, y0);
+            FullInt t = a, y; FullInt g = ExtendedGcd(t, b, t, y);
+            CHECK(g == g0 && t == x0 && y == y0, "ExtendedGcd x = left");
+            t = b; FullInt x; g = ExtendedGcd(a, t, x, t);
+            CHECK(g == g0 && x == x0 && t == y0, "ExtendedGcd y = right");
+            t = a; g = ExtendedGcd(t, b, x, t);
+            CHECK(g == g0 && x == x0 && t == y0, "ExtendedGcd y = left");
+            t = b; g = ExtendedGcd(a, t, t, y);
+            CHECK(g == g0 && t == x0 && y == y0, "ExtendedGcd x = right");
+        }
+        if (!b.IsZero())
+        {
+            FullInt r0, q0 = DivRem(a, b, r0);
+            FullInt t = a; FullInt q = DivRem(t, b, t);
+            CHECK(q == q0 && t == r0, "DivRem remainder = dividend");
+            t = b; q = DivRem(a, t, t);
+            CHECK(q == q0 && t == r0, "DivRem remainder = divisor");
+            FullInt u = a, w = b; DivRem(u, w, u, w);
+            CHECK(u == q0 && w == r0, "DivRem(q, r) = (dividend, divisor)");
+            u = a; w = b; DivRem(w, u, u, w);
+            CHECK(w == q0 && u == r0, "DivRem(q, r) = (divisor, dividend)");
+            FullInt d0; Divide(d0, a, b, mode);
+            t = a; Divide(t, t, b, mode); CHECK(t == d0, "Divide(mode) result = dividend");
+            t = b; Divide(t, a, t, mode); CHECK(t == d0, "Divide(mode) result = divisor");
+            FullInt i0;
+            bool has = TryModInverse(a, b, i0);
+            t = a; CHECK(TryModInverse(t, b, t) == has && (!has || t == i0), "TryModInverse result = value");
+            t = b; CHECK(TryModInverse(a, t, t) == has && (!has || t == i0), "TryModInverse result = modulus");
+        }
+        {
+            FullInt m0; MultiplyByPow10(m0, a, k);
+            FullInt t = a; MultiplyByPow10(t, t, k); CHECK(t == m0, "MultiplyByPow10 in place");
+            FullInt d0; DivideByPow10(d0, a, k, mode);
+            t = a; DivideByPow10(t, t, k, mode); CHECK(t == d0, "DivideByPow10 in place");
+            FullInt r0, q0 = DivRemByPow10(a, k, r0);
+            t = a; FullInt q = DivRemByPow10(t, k, t); CHECK(q == q0 && t == r0, "DivRemByPow10 remainder = value");
+            FullInt u = a, w; DivRemByPow10(u, w, u, k); CHECK(u == q0 && w == r0, "DivRemByPow10(q, r) q = value");
+            u = a; DivRemByPow10(w, u, u, k); CHECK(w == q0 && u == r0, "DivRemByPow10(q, r) r = value");
+            uint64_t m = rng();
+            FullInt p0; Multiply(p0, a, m);
+            t = a; Multiply(t, t, m); CHECK(t == p0, "Multiply(word) in place");
+        }
+        if (!a.IsNegative())
+        {
+            FullInt r0, s0 = IntegerSqrtRem(a, r0);
+            FullInt t = a; FullInt s = IntegerSqrtRem(t, t); CHECK(s == s0 && t == r0, "IntegerSqrtRem remainder = value");
+        }
+        {
+            int deg = a.IsNegative() ? 3 + 2 * (i % 2) : 3 + i % 3;
+            FullInt r0, s0 = IntegerRootRem(a, deg, r0);
+            FullInt t = a; FullInt s = IntegerRootRem(t, deg, t); CHECK(s == s0 && t == r0, "IntegerRootRem remainder = value");
+        }
+    }
+}
+
 void KernelVersionsCheck()
 {
     using fullnumerics::Tuning;
@@ -2274,6 +2349,7 @@ int main()
     RoundingAgainstGmp();
     SqrtAgainstGmp();
     ExtendedGcdAgainstGmp();
+    AliasedOutputs();
     RootAgainstGmp();
     PrimesAgainstGmp();
     SubCmpNKernel();

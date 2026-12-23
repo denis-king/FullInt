@@ -114,9 +114,12 @@ FullInt ExtendedGcd(const FullInt& left, const FullInt& right, FullInt& x, FullI
 {
     if (right.IsZero())
     {
-        x = FullInt(left.IsZero() ? 0 : left.IsNegative() ? -1 : 1);
+        // x and y may be the same objects as left or right: read everything before writing
+        FullInt g = Abs(left);
+        int sign = left.Sign();
+        x = FullInt(sign);
         y = FullInt(0);
-        return Abs(left);
+        return g;
     }
     FullInt cx, g = Core(left, right, cx);
     if (left.IsNegative()) cx = -cx;

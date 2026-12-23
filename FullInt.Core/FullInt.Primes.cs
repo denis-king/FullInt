@@ -380,6 +380,7 @@ namespace FullNumerics
                 // bases in [3, n - 2] from a xorshift generator seeded by the value
                 var w = value.value;
                 ulong state = w[w.Length - 1] ^ ((ulong)w.Length << 32) ^ 0x9E3779B97F4A7C15UL;
+                if (state == 0) state = 0x9E3779B97F4A7C15UL;   // xorshift stays at zero forever
                 var range = value - 4;   // n - 4 values: 3 .. n - 2... (n >= 10^6)
                 for (int i = 0; i < rounds; i++)
                 {

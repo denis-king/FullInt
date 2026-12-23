@@ -37,7 +37,8 @@ struct ShiftedPower
 {
     FullInt p;      // P_k without its zero low words
     uint32_t zeros;   // those words
-    std::unique_ptr<NewtonDivision::Prepared> prepared;
+    std::unique_ptr<NewtonDivision::Prepared> prepared;   // owned; made under shiftedLock
+    std::atomic<const NewtonDivision::Prepared*> ready{nullptr};   // read without the lock
 };
 constinit std::mutex shiftedLock;
 std::vector<std::unique_ptr<ShiftedPower>>& Shifted() { static std::vector<std::unique_ptr<ShiftedPower>> v; return v; }
@@ -55,11 +56,17 @@ const ShiftedPower& ShiftedDecimalPower(int k, const FullInt& pk, const Settings
         auto e = std::make_unique<ShiftedPower>();
         e->p = FullInt(false, w.subspan(0, w.size() - z));
         e->zeros = z;
-        if (w.size() - z >= (size_t)cfg.Prepared)
-            e->prepared = std::make_unique<NewtonDivision::Prepared>(NewtonDivision::Prepare(e->p.Words(), cfg));
         shifted[k] = std::move(e);
     }
-    return *shifted[k];
+    // the prepared reciprocal follows the operation's setting, not the one of the call that made
+    // the power: made on the first use that wants it (the tuner moves "prepared" between runs)
+    ShiftedPower& e = *shifted[k];
+    if (!e.prepared && e.p.Length() >= (uint32_t)cfg.Prepared)
+    {
+        e.prepared = std::make_unique<NewtonDivision::Prepared>(NewtonDivision::Prepare(e.p.Words(), cfg));
+        e.ready.store(e.prepared.get(), std::memory_order_release);
+    }
+    return e;
 }
 
 #if FULLINT_WORD64
@@ -165,12 +172,14 @@ size_t FullIntEngine::WriteDecimal(const FullInt& x, char* text, size_t end, ptr
     size_t z = sp.zeros;
     CSpan pw = sp.p.Words(), xh = w.subspan(0, w.size() - z), xl = w.subspan(w.size() - z);
     FullInt q, rh;
-    if (sp.prepared)
+    const NewtonDivision::Prepared* prepared =
+        pw.size() >= (size_t)cfg.Prepared ? sp.ready.load(std::memory_order_acquire) : nullptr;
+    if (prepared)
     {
         // the same P_k divides 2^level numbers: its reciprocal once, then a product for the
         // quotient and one (cyclic when long) for the remainder per division
         uint32_t lq = (uint32_t)(xh.size() - pw.size() + 1), lr = (uint32_t)pw.size() + 2;
-        NewtonDivision::DivRem(xh, *sp.prepared, Span(q.Prepare(lq), lq), Span(rh.Prepare(lr), lr), cfg);
+        NewtonDivision::DivRem(xh, *prepared, Span(q.Prepare(lq), lq), Span(rh.Prepare(lr), lr), cfg);
         q.Normalize(false);
         rh.Normalize(false);
     }

@@ -179,6 +179,10 @@ kara = 64
   the profile, as `Set` / `Value` refuse it: with `FULLINT_CPU=baseline` only `auto` and
   `baseline` load. Where a library has no versions to choose (the .NET managed core, ARMv7, `kmul`
   on ARM64) the setting is accepted and changes nothing.
+- Each value is checked against its own range only. Extreme combinations inside the ranges are
+  legal and give right answers but can be very slow (`fft 8` with `kara 2`: a long division takes
+  seconds); the tuner never picks them. Every setting takes effect from the next operation,
+  `prepared` too (the cached powers get their reciprocal when an operation first wants it).
 
 | Setting | Decides |
 |---|---|
@@ -204,7 +208,7 @@ kara = 64
 | `cyclicfull`, `highhalvesbelow`, `wraplow`, `longsplit`, `share` | (C++; `share` .NET too) inside Newton: the reciprocal's D·Ih cyclic from this many words; the high halves by MultiplyHigh below this many; a block's product on a cyclic length below n when the low part is at most this percent; a long quotient's blocks of n / `longsplit` words; from this many full blocks the shared factors' transforms made once (not tuned) |
 | `tostring`, `prepared`, `fraction` | ToString: the kernel below; division by prepared powers; the fraction-method leaves |
 | `parse` | Parse: the kernel below this many digits |
-| `shortwords` | .NET only: ToString in C# up to this many words, no native call (0 on x64 / x86 / ARMv7) |
+| `shortwords` | .NET only: ToString in C# up to this many words, no native call (0 on x64 / x86 / ARMv7; at most 128, it works on the stack) |
 
 ## How the tuner measures
 

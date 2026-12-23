@@ -121,6 +121,9 @@ namespace FullNumerics.Tests
             }
             var big = BigInteger.Pow(3, 5000);
             Near(BigInteger.Log(big), FullInt.Log(F(big)), "Log(3^5000)");
+            // powers of two in base 2 are exact (it was 63.00000000000001 for 2^63)
+            for (int k = 0; k <= 3000; k++)
+                Assert.AreEqual((double)k, FullInt.Log(FullInt.One << k, 2), $"Log(2^{k}, 2)");
         }
 
         private static void Near(double expected, double actual, string what)

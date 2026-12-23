@@ -137,6 +137,8 @@ namespace FullNumerics
         /// <summary>The base-10 logarithm as a double; NaN for a negative value, -infinity for 0.</summary>
         public static double Log10(FullInt value) => Log(value, 10);
 
+        private static readonly double Ln2 = Math.Log(2.0);
+
         /// <summary>The logarithm in baseValue as a double, with BigInteger's special cases.</summary>
         public static double Log(FullInt value, double baseValue)
         {
@@ -144,8 +146,13 @@ namespace FullNumerics
             if (double.IsPositiveInfinity(baseValue)) return value.IsOne ? 0.0 : double.NaN;
             if (baseValue == 0.0 && !value.IsOne) return double.NaN;
             long top = value.MagnitudeTop63Sticky(out long scale);   // value ~ top · 2^scale
-            if (scale == 0) return Math.Log(top, baseValue);
-            return (Math.Log(top) + scale * Math.Log(2.0)) / Math.Log(baseValue);
+            if (top == 0) return Math.Log(0.0, baseValue);
+            // log2 first, as e + log2(m) with m = top / 2^e in [1, 2]: exact for a power of two, so
+            // Log(2^63, 2) is 63, not 63.00000000000001
+            int e = 63 - FullHelper.LeadingZeroCount((ulong)top);
+            double m = top / (double)(1UL << e);
+            double log2 = scale + e + Math.Log(m) / Ln2;
+            return log2 / (Math.Log(baseValue) / Ln2);
         }
 
         // ---- bits ----

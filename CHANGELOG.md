@@ -41,6 +41,10 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 - .NET: `CreateChecked` / `CreateSaturating` / `CreateTruncating` from `FullInt` to `FullInt` threw `NotSupportedException`.
 - .NET: the culture's negative sign: a minus-like one (U+2212, sv-SE / nb-NO / fi-FI on .NET 5+) did not take `-`, and `ToString(provider)` ignored the provider's sign, so `Parse(x.ToString(c), c)` failed.
 - .NET: `FullIntJsonConverter` writes and reads the invariant form whatever the culture.
+- C++: `ExtendedGcd(a, 0, x, y)` with `x` or `y` the same object as `a` returned 1 for a = -5 (the outputs were written before |a| was read). A test now runs every function with an output parameter on outputs that are its inputs.
+- `Log(value, base)` goes through log2: powers of two in base 2 are exact (`Log(2^63, 2)` was 63.00000000000001), in C# and C++.
+- `IsProbablePrime`'s random bases: a value whose low word made the xorshift seed 0 tested base 3 every round.
+- Settings: `shortwords` (.NET) is at most 128 words (a larger value overflowed the stack in `ToString`); `prepared` takes effect from the next operation, not only for powers made after the change.
 
 ## 1.0.0-preview.2
 
