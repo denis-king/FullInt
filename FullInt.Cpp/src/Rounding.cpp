@@ -14,7 +14,8 @@ namespace fullnumerics
 namespace detail
 {
 const FullInt& Pow5Small(int64_t d);   // DecimalDigits.cpp
-FullInt Pow5Big(int64_t d);
+const FullInt& Pow5Big(int64_t d);      // the last one kept per thread
+bool BelowHalfPow10(const FullInt& x, int k);
 constexpr int64_t Pow5Cached = 1024;
 }  // namespace detail
 
@@ -51,6 +52,19 @@ const FullInt& Pow10Small(int k)
         return t;
     }();
     return table[static_cast<size_t>(k)];
+}
+
+// 10^k from Pow10Cached on: the last one kept per thread
+const FullInt& Pow10Big(int k)
+{
+    thread_local int lastExponent = -1;
+    thread_local FullInt last;
+    if (lastExponent != k)
+    {
+        last = detail::Pow5Big(k) << k;
+        lastExponent = k;
+    }
+    return last;
 }
 
 bool RoundAway(RoundingMode mode, bool negative, int half, bool odd)
@@ -140,13 +154,21 @@ void DivideByPow10(FullInt& result, const FullInt& value, int exponent, Rounding
 {
     CheckMode(mode);
     CheckExponent(exponent);
+    bool negative = value.IsNegative();
+    if (exponent > 19 && detail::BelowHalfPow10(value, exponent))
+    {
+        // the quotient is 0 and |value| is below half of 10^k: no power, no division
+        bool nonzero = !value.IsZero();
+        result = FullInt(0);
+        if (nonzero && RoundAway(mode, negative, -1, false)) StepAway(result, negative);
+        return;
+    }
     if (exponent > 19)
     {
         if (exponent < Pow10Cached) Divide(result, value, Pow10Small(exponent), mode);
-        else Divide(result, value, detail::Pow5Big(exponent) << exponent, mode);
+        else Divide(result, value, Pow10Big(exponent), mode);
         return;
     }
-    bool negative = value.IsNegative();
     uint64_t p = SmallPow10[exponent];
     uint64_t rem = DivRem(&result, value, p);
     if (rem == 0) return;
@@ -166,10 +188,17 @@ void DivRemByPow10(FullInt& quotient, FullInt& remainder, const FullInt& value, 
 {
     if (&quotient == &remainder) throw std::invalid_argument("The quotient and the remainder must be different numbers.");
     CheckExponent(exponent);
+    if (exponent > 19 && detail::BelowHalfPow10(value, exponent))
+    {
+        // the quotient is 0, the remainder the value itself (read before quotient is written)
+        if (&remainder != &value) remainder = value;
+        quotient = FullInt(0);
+        return;
+    }
     if (exponent > 19)
     {
         if (exponent < Pow10Cached) DivRem(quotient, remainder, value, Pow10Small(exponent));
-        else DivRem(quotient, remainder, value, detail::Pow5Big(exponent) << exponent);
+        else DivRem(quotient, remainder, value, Pow10Big(exponent));
         return;
     }
     bool negative = value.IsNegative();

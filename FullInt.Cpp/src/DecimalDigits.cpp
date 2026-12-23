@@ -32,11 +32,35 @@ const FullInt& Pow5Small(int64_t d)
     return table[static_cast<size_t>(d)];
 }
 
-FullInt Pow5Big(int64_t d)
+FullInt Pow5Make(int64_t d)
 {
     if (d <= INT32_MAX) return Pow(FullInt(5), static_cast<int>(d));
-    FullInt h = Pow5Big(d >> 1), r = h * h;
+    FullInt h = Pow5Make(d >> 1), r = h * h;
     return (d & 1) ? r * 5 : r;
+}
+
+// the last long power is kept per thread: FullDecimal asks for the same scale again and again
+const FullInt& Pow5Big(int64_t d)
+{
+    thread_local int64_t lastExponent = -1;
+    thread_local FullInt last;
+    if (lastExponent != d)
+    {
+        last = Pow5Make(d);
+        lastExponent = d;
+    }
+    return last;
+}
+
+// whether 2·|x| < 10^k is certain from the bit length alone: 2·|x| < 2^(b+1) <= 2^c <= 10^k with
+// c a lower bound of k·log2 10 (then the quotient by 10^k is 0 and rounds as below a half)
+bool BelowHalfPow10(const FullInt& x, int k)
+{
+    constexpr uint64_t log2Of10Frac = 0x5269E12F346E2BF9ull;   // floor((log2(10) - 3)·2^64)
+    uint64_t lo;
+    uint64_t hi = FullHelper::BigMul(static_cast<uint64_t>(k), log2Of10Frac, &lo);
+    int64_t c = 3 * static_cast<int64_t>(k) + static_cast<int64_t>(hi);
+    return x.GetBitLength() + 1 <= c;
 }
 
 }  // namespace detail
@@ -160,7 +184,7 @@ int64_t FullInt::GetDecimalDigitCount() const
         int pre = CompareTop(w, b, d);
         if (pre < 0) return d;
         if (pre > 0) continue;
-        FullInt p = Pow5Big(d);
+        const FullInt& p = Pow5Big(d);
         if (CompareShifted(w, n, d, p.Data(), p.size_) < 0) return d;
     }
 }

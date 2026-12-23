@@ -120,10 +120,36 @@ namespace FullNumerics
                 }
                 return p;
             }
-            if (d <= int.MaxValue) return Pow(new FullInt(5), (int)d);
-            var h = Pow5(d >> 1);
-            var r = h * h;
-            return (d & 1) != 0 ? r * 5 : r;
+            // the last long power is kept: FullDecimal asks for the same scale again and again
+            var last = Volatile.Read(ref _lastPow5);
+            if (last != null && last.Exponent == d) return last.Value;
+            FullInt v;
+            if (d <= int.MaxValue) v = Pow(new FullInt(5), (int)d);
+            else
+            {
+                var h = Pow5(d >> 1);
+                var r = h * h;
+                v = (d & 1) != 0 ? r * 5 : r;
+            }
+            Volatile.Write(ref _lastPow5, new CachedPower(d, v));
+            return v;
+        }
+
+        // a power kept with its exponent (never handed out: FullInt is mutable)
+        internal sealed class CachedPower
+        {
+            public readonly long Exponent;
+            public readonly FullInt Value;
+            public CachedPower(long exponent, FullInt value) { Exponent = exponent; Value = value; }
+        }
+        private static CachedPower? _lastPow5;
+
+        // whether 2·|x| < 10^k is certain from the bit length alone: 2·|x| < 2^(b+1) <= 2^c <= 10^k
+        // with c a lower bound of k·log2 10 (then the quotient by 10^k is 0 and rounds as below a half)
+        internal static bool BelowHalfPow10(FullInt x, int k)
+        {
+            long c = 3L * k + (long)FullHelper.BigMul((ulong)k, Log2Of10Frac, out _);
+            return x.MagnitudeBitLength() + 1 <= c;
         }
 
         // floor(x / 2^shift) against p: x = w[top..], p most significant first (leading zeros allowed)

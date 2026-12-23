@@ -138,6 +138,35 @@ namespace FullNumerics.Tests
                     Assert.AreEqual(r, (BigInteger)a, "r into value");
                 }
             }
+            // around the bit-length shortcut (quotient 0 below half of 10^k), and a huge exponent
+            foreach (int k in new[] { 20, 21, 39, 40, 41, 100, 1023, 1024, 1100, 2000 })
+            {
+                var p = BigInteger.Pow(10, k);
+                var vs = new System.Collections.Generic.List<BigInteger> { p / 2 - 1, p / 2, p / 2 + 1, p - 1, p };
+                int c = (int)Math.Floor(k * 3.321928094887362);
+                for (int b = c - 3; b <= c + 2; b++) vs.Add((BigInteger.One << b) - 1);
+                int n = vs.Count;
+                for (int j = 0; j < n; j++) vs.Add(-vs[j]);
+                foreach (var v in vs)
+                {
+                    foreach (var mode in Modes)
+                        Assert.AreEqual(Reference(v, p, mode), (BigInteger)FullInt.DivideByPow10((FullInt)v, k, mode), $"{v} / 10^{k} {mode}");
+                    var q = BigInteger.DivRem(v, p, out var r);
+                    var (fq, fr) = FullInt.DivRemByPow10((FullInt)v, k);
+                    Assert.AreEqual(q, (BigInteger)fq, $"{v} div 10^{k}");
+                    Assert.AreEqual(r, (BigInteger)fr, $"{v} rem 10^{k}");
+                }
+            }
+            foreach (var mode in Modes)
+            {
+                int up = mode == RoundingMode.Up || mode == RoundingMode.Ceiling ? 1 : 0;
+                int down = mode == RoundingMode.Up || mode == RoundingMode.Floor ? -1 : 0;
+                Assert.AreEqual(up, (int)FullInt.DivideByPow10(new FullInt(5), int.MaxValue, mode), $"5 / 10^max {mode}");
+                Assert.AreEqual(down, (int)FullInt.DivideByPow10(new FullInt(-5), int.MaxValue, mode), $"-5 / 10^max {mode}");
+            }
+            var (hq, hr) = FullInt.DivRemByPow10(new FullInt(-12345), int.MaxValue);
+            Assert.IsTrue(hq.IsZero && hr == -12345, "DivRemByPow10 huge exponent");
+
             var one = new FullInt(1);
             Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.MultiplyByPow10(one, -1));
             Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.DivideByPow10(one, -1, RoundingMode.Down));

@@ -444,6 +444,45 @@ void RoundingAgainstGmp()
             CHECK(Same(b, q.v) && Same(a, r.v), "DivRemByPow10 r into value");
         }
     }
+    // around the bit-length shortcut (quotient 0 below half of 10^k): half of 10^k and 2^b - 1
+    // for b near k·log2 10, against GMP
+    for (int k : {20, 21, 39, 40, 41, 100, 1023, 1024, 1100, 2000})
+    {
+        FullInt p = Pow(FullInt(10), k), half = p >> 1;
+        Mpz mp;
+        ToMpz(p, mp.v);
+        std::vector<FullInt> vs = {half - 1, half, half + 1, p - 1, p};
+        int c = (int)std::floor(k * 3.321928094887362);
+        for (int b = c - 3; b <= c + 2; b++) vs.push_back((FullInt(1) << b) - 1);
+        size_t n = vs.size();
+        for (size_t j = 0; j < n; j++) vs.push_back(-vs[j]);
+        for (const FullInt& v : vs)
+        {
+            Mpz mv, want, q, r;
+            ToMpz(v, mv.v);
+            for (RoundingMode mode : modes)
+            {
+                RoundedReference(want.v, mv.v, mp.v, mode);
+                CHECK(Same(DivideByPow10(v, k, mode), want.v), "DivideByPow10 near the shortcut");
+            }
+            mpz_tdiv_qr(q.v, r.v, mv.v, mp.v);
+            FullInt fr, fq = DivRemByPow10(v, k, fr);
+            CHECK(Same(fq, q.v) && Same(fr, r.v), "DivRemByPow10 near the shortcut");
+        }
+    }
+    // a huge exponent answers at once (no 10^k is built)
+    for (RoundingMode mode : modes)
+    {
+        FullInt want = (mode == RoundingMode::Up || mode == RoundingMode::Ceiling) ? FullInt(1) : FullInt(0);
+        CHECK(DivideByPow10(FullInt(5), INT32_MAX, mode) == want, "DivideByPow10 huge exponent");
+        FullInt wantNeg = (mode == RoundingMode::Up || mode == RoundingMode::Floor) ? FullInt(-1) : FullInt(0);
+        CHECK(DivideByPow10(FullInt(-5), INT32_MAX, mode) == wantNeg, "DivideByPow10 huge exponent, negative");
+    }
+    {
+        FullInt r, q = DivRemByPow10(FullInt(-12345), INT32_MAX, r);
+        CHECK(q.IsZero() && r == FullInt(-12345), "DivRemByPow10 huge exponent");
+        CHECK(DivideByPow10(FullInt(0), INT32_MAX, RoundingMode::Up).IsZero(), "DivideByPow10 zero, huge exponent");
+    }
     bool threw = false;
     try { (void)MultiplyByPow10(FullInt(1), -1); } catch (const std::out_of_range&) { threw = true; }
     CHECK(threw, "MultiplyByPow10 negative exponent");

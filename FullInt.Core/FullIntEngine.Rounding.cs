@@ -37,8 +37,13 @@ namespace FullNumerics
                 }
                 return p;
             }
-            return FullInt.Pow5(k) << k;
+            var last = Volatile.Read(ref _lastPow10);
+            if (last != null && last.Exponent == k) return last.Value;
+            var v = FullInt.Pow5(k) << k;
+            Volatile.Write(ref _lastPow10, new FullInt.CachedPower(k, v));   // FullDecimal repeats its scales
+            return v;
         }
+        private static FullInt.CachedPower? _lastPow10;
 
         // whether the truncated quotient moves one step away from zero; half: 2·|r| against |d|
         private static bool RoundAway(RoundingMode mode, bool negative, int half, bool odd)
@@ -108,8 +113,16 @@ namespace FullNumerics
         {
             CheckMode(mode);
             CheckExponent(exponent);
-            if (exponent > 19) { divideRoundedInto(result, value, Pow10(exponent), mode); return; }
             bool negative = value.IsNegative;
+            if (exponent > 19 && FullInt.BelowHalfPow10(value, exponent))
+            {
+                // the quotient is 0 and |value| is below half of 10^k: no power, no division
+                bool nonzero = !value.IsZero;
+                WriteWord(result, 0, false);
+                if (nonzero && RoundAway(mode, negative, -1, false)) StepAway(result, negative);
+                return;
+            }
+            if (exponent > 19) { divideRoundedInto(result, value, Pow10(exponent), mode); return; }
             ulong p = FullInt.SmallPow10[exponent];
             ulong rem = divRemWordInto(result, value, p);
             if (rem == 0) return;
@@ -122,6 +135,13 @@ namespace FullNumerics
         {
             if (ReferenceEquals(quotient, remainder)) throw new ArgumentException("quotient and remainder must be different numbers.");
             CheckExponent(exponent);
+            if (exponent > 19 && FullInt.BelowHalfPow10(value, exponent))
+            {
+                // the quotient is 0, the remainder the value itself (read before quotient is written)
+                if (!ReferenceEquals(remainder, value)) WriteWords(remainder, value.value, value.IsNegative);
+                WriteWord(quotient, 0, false);
+                return;
+            }
             if (exponent > 19) { divRemInto(quotient, remainder, value, Pow10(exponent)); return; }
             bool negative = value.IsNegative;
             ulong rem = divRemWordInto(quotient, value, FullInt.SmallPow10[exponent]);   // quotient may be value

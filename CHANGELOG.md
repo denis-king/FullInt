@@ -44,6 +44,7 @@ Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has no
 - C++: `ExtendedGcd(a, 0, x, y)` with `x` or `y` the same object as `a` returned 1 for a = -5 (the outputs were written before |a| was read). A test now runs every function with an output parameter on outputs that are its inputs.
 - `Log(value, base)` goes through log2: powers of two in base 2 are exact (`Log(2^63, 2)` was 63.00000000000001), in C# and C++.
 - `IsProbablePrime`'s random bases: a value whose low word made the xorshift seed 0 tested base 3 every round.
+- `DivideByPow10` / `DivRemByPow10` with k far beyond the value's length built 10^k first (`DivideByPow10(1, 30_000_000)` took 0.5 s and 537 MB; `int.MaxValue` ran out of memory): now answered from the bit length at once. 10^k and 5^k from 1024 digits are recomputed only when k changes (the last one kept; C++ per thread), so `Round(x, 2)` of a 100 000-digit number takes about 20 µs instead of 570 µs, and the digit count of a long power of 10 0.1 ms instead of 4 ms.
 - Settings: `shortwords` (.NET) is at most 128 words (a larger value overflowed the stack in `ToString`); `prepared` takes effect from the next operation, not only for powers made after the change.
 
 ## 1.0.0-preview.2
