@@ -171,15 +171,15 @@ Fingerprint Compute(const std::vector<std::pair<FullInt, FullInt>>& pairs, const
     Fingerprint f;
     for (const auto& [a, b] : pairs)
     {
-        FullInt ab = FullIntEngine::mult(a, b, cfg), x = ab + a;
+        FullInt ab = detail::FullIntEngine::mult(a, b, cfg), x = ab + a;
         f.values.push_back(ab);
-        f.values.push_back(FullIntEngine::mult(a, a, cfg));
-        f.values.push_back(FullIntEngine::div(x, b, cfg));
-        f.values.push_back(FullIntEngine::mod(x, b, cfg));
-        f.values.push_back(FullIntEngine::div(a, b, cfg));
-        std::string t = FullIntEngine::ToDecString(ab, &cfg);
+        f.values.push_back(detail::FullIntEngine::mult(a, a, cfg));
+        f.values.push_back(detail::FullIntEngine::div(x, b, cfg));
+        f.values.push_back(detail::FullIntEngine::mod(x, b, cfg));
+        f.values.push_back(detail::FullIntEngine::div(a, b, cfg));
+        std::string t = detail::FullIntEngine::ToDecString(ab, &cfg);
         f.texts.push_back(t);
-        f.values.push_back(FullIntEngine::ToFullInt(t, &cfg));
+        f.values.push_back(detail::FullIntEngine::ToFullInt(t, &cfg));
     }
     return f;
 }
@@ -233,12 +233,12 @@ bool Tuning::TuneBody(const TuneOptions& options, bool background, std::string* 
     auto mul = [&](int n) -> Op {
         auto a = std::make_shared<FullInt>(RandomWords(rng, n)), b = std::make_shared<FullInt>(RandomWords(rng, n));
         auto r = std::make_shared<FullInt>();
-        return [a, b, r, box] { FullIntEngine::multInto(*r, *a, *b, box->cfg); };
+        return [a, b, r, box] { detail::FullIntEngine::multInto(*r, *a, *b, box->cfg); };
     };
     auto sqr = [&](int n) -> Op {
         auto a = std::make_shared<FullInt>(RandomWords(rng, n));
         auto r = std::make_shared<FullInt>();
-        return [a, r, box] { FullIntEngine::multInto(*r, *a, *a, box->cfg); };
+        return [a, r, box] { detail::FullIntEngine::multInto(*r, *a, *a, box->cfg); };
     };
     auto mullo = [&](int n) -> Op {
         auto a = std::make_shared<std::vector<uint64_t>>(n), b = std::make_shared<std::vector<uint64_t>>(n);
@@ -251,22 +251,22 @@ bool Tuning::TuneBody(const TuneOptions& options, bool background, std::string* 
     auto rem = [&](int n, int k) -> Op {
         auto a = std::make_shared<FullInt>(RandomWords(rng, (size_t)n * k)), b = std::make_shared<FullInt>(RandomWords(rng, n));
         auto r = std::make_shared<FullInt>();
-        return [a, b, r, box] { *r = FullIntEngine::mod(*a, *b, box->cfg); };
+        return [a, b, r, box] { *r = detail::FullIntEngine::mod(*a, *b, box->cfg); };
     };
     auto quo = [&](int n) -> Op {
         auto a = std::make_shared<FullInt>(RandomWords(rng, (size_t)n * 2)), b = std::make_shared<FullInt>(RandomWords(rng, n));
         auto r = std::make_shared<FullInt>();
-        return [a, b, r, box] { *r = FullIntEngine::div(*a, *b, box->cfg); };
+        return [a, b, r, box] { *r = detail::FullIntEngine::div(*a, *b, box->cfg); };
     };
     auto toString = [&](int n) -> Op {
         auto a = std::make_shared<FullInt>(RandomWords(rng, n));
         auto s = std::make_shared<std::string>();
-        return [a, s, box] { *s = FullIntEngine::ToDecString(*a, &box->cfg); };
+        return [a, s, box] { *s = detail::FullIntEngine::ToDecString(*a, &box->cfg); };
     };
     auto parse = [&](int digits) -> Op {
         auto t = std::make_shared<std::string>(RandomDigits(rng, digits));
         auto r = std::make_shared<FullInt>();
-        return [t, r, box] { *r = FullIntEngine::ToFullInt(*t, &box->cfg); };
+        return [t, r, box] { *r = detail::FullIntEngine::ToFullInt(*t, &box->cfg); };
     };
     // (f a vector: an initializer_list's array lives only to the end of the full expression - kept
     // in the lambda it dangled, GCC and Clang reused its memory and the sizes came out garbage)

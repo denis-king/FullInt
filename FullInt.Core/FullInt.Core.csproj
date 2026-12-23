@@ -11,6 +11,14 @@
          namespace FullNumerics -->
     <AssemblyName>FullInt</AssemblyName>
     <RootNamespace>FullNumerics</RootNamespace>
+    <!-- a strong name (the key is public on purpose, as Microsoft's own: it gives the assembly an
+         identity for .NET Framework's signed apps, not security) -->
+    <!-- trimming and NativeAOT analysers on (net8.0): the package is marked compatible -->
+    <IsAotCompatible Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">true</IsAotCompatible>
+    <SignAssembly>true</SignAssembly>
+    <!-- FullInt.snk's public key: the friends (tests, benchmarks) are signed with the same key -->
+    <FullIntPublicKey>0024000004800000940000000602000000240000525341310004000001000100eda7421fe1d5523e7711d4a93027542828cdd48123295f17b0b4cf97f08bf6e0365a3eddc0a4ab75dc597d8129f1640b1ddded3968ca7f6b9881b9f23601efd9587a32b2b0271bb0f7b47f52017eca8b6ee50ffcd15c2e0c851350aad17fb91d9650e6c4d44bbcbfd4d2750dad33cda04743c385342979f4d34caee5062509c6</FullIntPublicKey>
+    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\FullInt.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
 
   <!-- the NuGet package (pack/pack-nuget.ps1 builds the native libraries of every platform and
@@ -60,8 +68,8 @@
   <!-- the public surface is FullInt (and WordOrder, FullIntJsonConverter); the engine, the cores and
        the algorithms are internal, open to the tests and the benchmarks -->
   <ItemGroup>
-    <InternalsVisibleTo Include="FullInt.Tests" />
-    <InternalsVisibleTo Include="FullInt.Benchmarks" />
+    <InternalsVisibleTo Include="FullInt.Tests" Key="$(FullIntPublicKey)" />
+    <InternalsVisibleTo Include="FullInt.Benchmarks" Key="$(FullIntPublicKey)" />
   </ItemGroup>
 
   <!-- ===================== package content ===================== -->

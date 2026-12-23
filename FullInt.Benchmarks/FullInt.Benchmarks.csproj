@@ -18,6 +18,9 @@
     <DebugType>pdbonly</DebugType>
     <DebugSymbols>true</DebugSymbols>
     <TieredPGO>true</TieredPGO>
+    <!-- signed with FullInt.snk: FullInt (strong-named) opens its internals to this assembly by key -->
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\FullInt.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
 
   <ItemGroup>

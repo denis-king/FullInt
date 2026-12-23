@@ -85,18 +85,21 @@ namespace FullNumerics
 
         public static explicit operator Int128(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             if (value < Int128.MinValue || value > Int128.MaxValue) throw new OverflowException("The value does not fit in an Int128.");
             return (Int128)value.Low128();
         }
 
         public static explicit operator UInt128(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             if (value.IsNegative || value > UInt128.MaxValue) throw new OverflowException("The value does not fit in a UInt128.");
             return value.Low128();
         }
 
         public static explicit operator Half(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             // Half ends below 2^16: a longer value is an infinity; a shorter one is exact in an
             // int and a float, so float -> Half is the one rounding
             if (value.MagnitudeBitLength() > 17) return value.IsNegative ? Half.NegativeInfinity : Half.PositiveInfinity;

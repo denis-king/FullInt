@@ -101,14 +101,17 @@ namespace FullNumerics.Tests
         }
 
         [TestMethod]
-        public void Equals_WithBoxedPrimitives_DoesNotThrow()
+        public void Equals_Object_OnlyFullInt()
         {
+            // as BigInteger.Equals(object): only the same type is equal (symmetric, hash-consistent)
             FullInt five = 5;
-            Assert.IsTrue(five.Equals((object)5));
-            Assert.IsTrue(five.Equals((object)5L));
-            Assert.IsTrue(five.Equals((object)(byte)5));
-            Assert.IsTrue(five.Equals((object)5UL));
-            Assert.IsFalse(five.Equals((object)6));
+            Assert.IsTrue(five.Equals((object)new FullInt(5)));
+            Assert.IsFalse(five.Equals((object)5));
+            Assert.IsFalse(five.Equals((object)5L));
+            Assert.IsFalse(five.Equals((object)(byte)5));
+            Assert.IsFalse(five.Equals((object)5UL));
+            Assert.IsFalse(five.Equals((object)new System.Numerics.BigInteger(5)));
+            Assert.AreEqual(new System.Numerics.BigInteger(5).Equals((object)five), five.Equals((object)new System.Numerics.BigInteger(5)));
             // a string is not a number (string → FullInt is explicit, so this binds to Equals(object))
             Assert.IsFalse(five.Equals("5"));
             Assert.IsFalse(five.Equals(null));

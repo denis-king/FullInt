@@ -107,7 +107,7 @@ const FractionReciprocal& FractionReciprocalFor(uint32_t n)
 // bound (x times the reciprocal, the low n words dropped, + 1: below 2 units of its last word);
 // then ToDecStringFrac.asm multiplies f by 10^19 m times, each integer part 19 digits. The bound
 // keeps every integer part exact (see the kernel). x: n words, top nonzero; zero writes nothing.
-size_t FullIntEngine::WriteDecimalFraction(CSpan w, char* text, size_t end)
+size_t detail::FullIntEngine::WriteDecimalFraction(CSpan w, char* text, size_t end)
 {
     uint32_t n = (uint32_t)w.size();
     const FractionReciprocal& rc = FractionReciprocalFor(n);
@@ -127,7 +127,7 @@ size_t FullIntEngine::WriteDecimalFraction(CSpan w, char* text, size_t end)
 }
 #endif
 
-const FullInt& FullIntEngine::DecimalPower(int k)
+const FullInt& detail::FullIntEngine::DecimalPower(int k)
 {
     std::lock_guard<std::mutex> guard(powersLock);
     auto& powers = Powers();
@@ -141,7 +141,7 @@ const FullInt& FullIntEngine::DecimalPower(int k)
     return *powers[k];
 }
 
-std::string FullIntEngine::ToDecStringRecursive(const FullInt& value, const SettingsSnapshot& cfg)
+std::string detail::FullIntEngine::ToDecStringRecursive(const FullInt& value, const SettingsSnapshot& cfg)
 {
     FullInt magnitude = abs(value);
     size_t capacity = (size_t)(value.size_ * 19.27) + 2;   // 64·log10(2) = 19.266 digits per word
@@ -153,7 +153,7 @@ std::string FullIntEngine::ToDecStringRecursive(const FullInt& value, const Sett
 
 // x's digits right-aligned at text[.. end); width >= 0: exactly width digits (leading zeros),
 // -1: no padding (the top part). Returns the start index.
-size_t FullIntEngine::WriteDecimal(const FullInt& x, char* text, size_t end, ptrdiff_t width, const SettingsSnapshot& cfg)
+size_t detail::FullIntEngine::WriteDecimal(const FullInt& x, char* text, size_t end, ptrdiff_t width, const SettingsSnapshot& cfg)
 {
     CSpan w = x.Words();
     if (w.size() <= (size_t)cfg.ToStr)
@@ -201,7 +201,7 @@ size_t FullIntEngine::WriteDecimal(const FullInt& x, char* text, size_t end, ptr
 }
 
 // the kernel on a short number; zero writes nothing
-size_t FullIntEngine::WriteDecimalLeaf(CSpan w, char* text, size_t end, const SettingsSnapshot& cfg)
+size_t detail::FullIntEngine::WriteDecimalLeaf(CSpan w, char* text, size_t end, const SettingsSnapshot& cfg)
 {
 #if FULLINT_WORD64
     if (w.size() >= (size_t)cfg.Fraction && w.size() <= (size_t)DecimalConversion::FractionMaxWords)
@@ -234,7 +234,7 @@ size_t FullIntEngine::WriteDecimalLeaf(CSpan w, char* text, size_t end, const Se
 }
 
 // decimal digits (checked by the caller) to a non-negative number
-FullInt FullIntEngine::ParseDecimal(std::string_view digits, const SettingsSnapshot& cfg)
+FullInt detail::FullIntEngine::ParseDecimal(std::string_view digits, const SettingsSnapshot& cfg)
 {
     if (digits.size() <= (size_t)cfg.Parse) return ParseDecimalLeaf(digits);
 
@@ -261,7 +261,7 @@ FullInt FullIntEngine::ParseDecimal(std::string_view digits, const SettingsSnaps
     return add(shiftedProduct, lowValue);
 }
 
-FullInt FullIntEngine::ParseDecimalLeaf(std::string_view digits)
+FullInt detail::FullIntEngine::ParseDecimalLeaf(std::string_view digits)
 {
     // small: stack buffers (as C# stackalloc; 104 words: the leaf to 1824 digits), large: heap; both zeroed
     int resultWords = (int)(digits.size() / 19 + 1);

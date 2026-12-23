@@ -458,8 +458,8 @@ namespace FullNumerics.Tests
                 Assert.AreEqual(FullInt.JacobiSymbol((FullInt)a, (FullInt)n) * FullInt.JacobiSymbol((FullInt)b, (FullInt)n),
                                 FullInt.JacobiSymbol((FullInt)(a * b), (FullInt)n), "multiplicative");
             }
-            Assert.ThrowsException<ArgumentException>(() => FullInt.JacobiSymbol(3, 4));
-            Assert.ThrowsException<ArgumentException>(() => FullInt.JacobiSymbol(3, -5));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.JacobiSymbol(3, 4));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.JacobiSymbol(3, -5));
         }
 
         // the binary algorithm on BigInteger: the factors 2 out, the reciprocity law

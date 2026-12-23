@@ -112,7 +112,7 @@ namespace FullNumerics
         /// <summary>A copy of <paramref name="value"/> (the storage is shared until either is written in place).</summary>
         public FullInt(FullInt value)
         {
-            if (value is null) throw new ArgumentNullException(nameof(value));
+            ThrowIfNull(value, nameof(value));
             _value = value._value;
             _negative = value._negative;
             value._owned = false;   // the array is shared now
@@ -327,25 +327,12 @@ namespace FullNumerics
 
         // ---- equality, order ----
 
-        public override bool Equals(object? obj)
-        {
-            // boxed primitives need an explicit conversion: (FullInt)obj on a boxed int is an
-            // unboxing cast and throws InvalidCastException
-            switch (obj)
-            {
-                case FullInt f: return Equals(f);
-                case int i: return Equals(new FullInt(i));
-                case long l: return Equals(new FullInt(l));
-                case byte b: return Equals(new FullInt((int)b));
-                case sbyte sb: return Equals(new FullInt((int)sb));
-                case short s: return Equals(new FullInt((int)s));
-                case ushort us: return Equals(new FullInt((int)us));
-                case uint ui: return Equals(new FullInt(ui));
-                case ulong ul: return Equals(new FullInt(ul));
-                case BigInteger bi: return Equals((FullInt)bi);
-                default: return false;
-            }
-        }
+        /// <summary>
+        /// True only for a FullInt of the same value, as BigInteger.Equals(object): a boxed int or a
+        /// BigInteger of the same value is not equal (their hash codes differ, and equality must be
+        /// symmetric: 5.Equals(x) is false). Compare numbers with == or Equals(FullInt).
+        /// </summary>
+        public override bool Equals(object? obj) => obj is FullInt f && Equals(f);
 
         public bool Equals(FullInt? other)
         {
@@ -373,25 +360,37 @@ namespace FullNumerics
             throw new ArgumentException("The object is not a FullInt.", nameof(obj));
         }
 
-        public static int Compare(FullInt left, FullInt right) => _engine.Compare(left, right);
+        /// <summary>The order of two values; null is below every number (as CompareTo), equal to null.</summary>
+        public static int Compare(FullInt? left, FullInt? right) =>
+            left is null ? (right is null ? 0 : -1) : right is null ? 1 : _engine.Compare(left, right);
+
+        // the one rule for null: ArgumentNullException (FullInt is a class; equality and order take null)
+        private static void ThrowIfNull(FullInt? value, string name)
+        {
+            if (value is null) ThrowNull(name);
+        }
+
+        private static void ThrowNull(string name) => throw new ArgumentNullException(name);
         // copies, not the argument objects: FullInt is mutable through the in-place API
-        public static FullInt Max(FullInt left, FullInt right) => new FullInt(_engine.Compare(left, right) >= 0 ? left : right);
-        public static FullInt Min(FullInt left, FullInt right) => new FullInt(_engine.Compare(left, right) <= 0 ? left : right);
+        public static FullInt Max(FullInt left, FullInt right) { ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); return new FullInt(_engine.Compare(left, right) >= 0 ? left : right); }
+        public static FullInt Min(FullInt left, FullInt right) { ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); return new FullInt(_engine.Compare(left, right) <= 0 ? left : right); }
 
         // ---- arithmetic ----
 
         public static FullInt Negate(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             var result = new FullInt(value);
             result._negative = !value.IsNegative;
             return result;
         }
 
-        public static FullInt Abs(FullInt value) => value.IsNegative ? Negate(value) : new FullInt(value);
+        public static FullInt Abs(FullInt value) { ThrowIfNull(value, nameof(value)); return value.IsNegative ? Negate(value) : new FullInt(value); }
 
         /// <summary><paramref name="value"/> to the power <paramref name="exponent"/> (at least 0).</summary>
         public static FullInt Pow(FullInt value, int exponent)
         {
+            ThrowIfNull(value, nameof(value));
             if (exponent < 0) throw new ArgumentOutOfRangeException(nameof(exponent), "The exponent must be non-negative.");
             return _engine.pow(value, new FullInt(exponent));
         }
@@ -399,26 +398,27 @@ namespace FullNumerics
         /// <summary>The truncated quotient and the remainder (the sign of the dividend), as / and %.</summary>
         public static FullInt DivRem(FullInt dividend, FullInt divisor, out FullInt remainder)
         {
+            ThrowIfNull(dividend, nameof(dividend)); ThrowIfNull(divisor, nameof(divisor));
             if (FullHelper.IsZero(divisor._value)) throw new DivideByZeroException();
             return _engine.div(dividend, divisor, out remainder);
         }
 
-        public static FullInt operator +(FullInt a, FullInt b) => _engine.add(a, b);
-        public static FullInt operator -(FullInt a, FullInt b) => _engine.sub(a, b);
-        public static FullInt operator *(FullInt a, FullInt b) => _engine.mult(a, b);
+        public static FullInt operator +(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.add(a, b); }
+        public static FullInt operator -(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.sub(a, b); }
+        public static FullInt operator *(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.mult(a, b); }
         /// <summary>Truncated toward zero; DivideByZeroException for b = 0.</summary>
-        public static FullInt operator /(FullInt a, FullInt b) => _engine.div(a, b);
+        public static FullInt operator /(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.div(a, b); }
         /// <summary>The remainder of the truncated division: the sign of a.</summary>
-        public static FullInt operator %(FullInt a, FullInt b) => _engine.mod(a, b);
-        public static FullInt operator ++(FullInt a) => _engine.add(a, 1);
-        public static FullInt operator --(FullInt a) => _engine.sub(a, 1);
-        public static FullInt operator -(FullInt a) => Negate(a);
-        public static FullInt operator +(FullInt a) => new FullInt(a);
+        public static FullInt operator %(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.mod(a, b); }
+        public static FullInt operator ++(FullInt a) { ThrowIfNull(a, nameof(a)); return _engine.add(a, 1); }
+        public static FullInt operator --(FullInt a) { ThrowIfNull(a, nameof(a)); return _engine.sub(a, 1); }
+        public static FullInt operator -(FullInt a) { ThrowIfNull(a, nameof(a)); return Negate(a); }
+        public static FullInt operator +(FullInt a) { ThrowIfNull(a, nameof(a)); return new FullInt(a); }
 
-        public static bool operator >(FullInt a, FullInt b) => _engine.IsABiggerB(a, b);
-        public static bool operator <(FullInt a, FullInt b) => _engine.IsABiggerB(b, a);
-        public static bool operator >=(FullInt a, FullInt b) => _engine.IsABiggerOrEqualsB(a, b);
-        public static bool operator <=(FullInt a, FullInt b) => _engine.IsABiggerOrEqualsB(b, a);
+        public static bool operator >(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.IsABiggerB(a, b); }
+        public static bool operator <(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.IsABiggerB(b, a); }
+        public static bool operator >=(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.IsABiggerOrEqualsB(a, b); }
+        public static bool operator <=(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.IsABiggerOrEqualsB(b, a); }
 
         public static bool operator ==(FullInt? a, FullInt? b)
         {
@@ -429,13 +429,13 @@ namespace FullNumerics
         public static bool operator !=(FullInt? a, FullInt? b) => !(a == b);
 
         // bitwise, BigInteger semantics (negative numbers as two's complement)
-        public static FullInt operator &(FullInt a, FullInt b) => _engine.and(a, b);
-        public static FullInt operator |(FullInt a, FullInt b) => _engine.or(a, b);
+        public static FullInt operator &(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.and(a, b); }
+        public static FullInt operator |(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.or(a, b); }
         /// <summary>Exclusive or, as in C# for int and BigInteger (the power is <see cref="Pow"/>).</summary>
-        public static FullInt operator ^(FullInt a, FullInt b) => _engine.xor(a, b);
-        public static FullInt operator ~(FullInt a) => _engine.not(a);
-        public static FullInt operator <<(FullInt a, int shift) => _engine.shiftLeft(a, shift);
-        public static FullInt operator >>(FullInt a, int shift) => _engine.shiftRight(a, shift);
+        public static FullInt operator ^(FullInt a, FullInt b) { ThrowIfNull(a, nameof(a)); ThrowIfNull(b, nameof(b)); return _engine.xor(a, b); }
+        public static FullInt operator ~(FullInt a) { ThrowIfNull(a, nameof(a)); return _engine.not(a); }
+        public static FullInt operator <<(FullInt a, int shift) { ThrowIfNull(a, nameof(a)); return _engine.shiftLeft(a, shift); }
+        public static FullInt operator >>(FullInt a, int shift) { ThrowIfNull(a, nameof(a)); return _engine.shiftRight(a, shift); }
 
         // ---- conversions ----
 
@@ -451,6 +451,7 @@ namespace FullNumerics
 
         public static explicit operator long(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             int top = value.Top();
             ulong m = value._value[value._value.Length - 1];
             if (top < value._value.Length - 1) throw new OverflowException("The value does not fit in a long.");
@@ -465,6 +466,7 @@ namespace FullNumerics
 
         public static explicit operator ulong(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             int top = value.Top();
             if (value.IsNegative || top < value._value.Length - 1) throw new OverflowException("The value does not fit in a ulong.");
             return value._value[value._value.Length - 1];
@@ -472,6 +474,7 @@ namespace FullNumerics
 
         public static explicit operator int(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             long v = (long)value;
             if (v < int.MinValue || v > int.MaxValue) throw new OverflowException("The value does not fit in an int.");
             return (int)v;
@@ -479,6 +482,7 @@ namespace FullNumerics
 
         public static explicit operator uint(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             ulong v = (ulong)value;
             if (v > uint.MaxValue) throw new OverflowException("The value does not fit in a uint.");
             return (uint)v;
@@ -486,6 +490,7 @@ namespace FullNumerics
 
         public static explicit operator BigInteger(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
 #if NET5_0_OR_GREATER
             // the magnitude's words least significant first are its little-endian bytes
             int top = value.Top();
@@ -521,17 +526,17 @@ namespace FullNumerics
         // result = left op right. The result object's word array is reused when this API made it and it
         // is long enough (no allocation in a loop). result may be left or right.
 
-        public static void Add(FullInt result, FullInt left, FullInt right) => _engine.addInto(result, left, right, negate2: false);
-        public static void Subtract(FullInt result, FullInt left, FullInt right) => _engine.addInto(result, left, right, negate2: true);
-        public static void Multiply(FullInt result, FullInt left, FullInt right) => _engine.multInto(result, left, right);
-        public static void ShiftLeft(FullInt result, FullInt value, int shift) => _engine.shiftLeftInto(result, value, shift);
-        public static void ShiftRight(FullInt result, FullInt value, int shift) => _engine.shiftRightInto(result, value, shift);
-        public static void And(FullInt result, FullInt left, FullInt right) => _engine.bitwiseInto(result, 0, left, right);
-        public static void Or(FullInt result, FullInt left, FullInt right) => _engine.bitwiseInto(result, 1, left, right);
-        public static void Xor(FullInt result, FullInt left, FullInt right) => _engine.bitwiseInto(result, 2, left, right);
+        public static void Add(FullInt result, FullInt left, FullInt right) { ThrowIfNull(result, nameof(result)); ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); _engine.addInto(result, left, right, negate2: false); }
+        public static void Subtract(FullInt result, FullInt left, FullInt right) { ThrowIfNull(result, nameof(result)); ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); _engine.addInto(result, left, right, negate2: true); }
+        public static void Multiply(FullInt result, FullInt left, FullInt right) { ThrowIfNull(result, nameof(result)); ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); _engine.multInto(result, left, right); }
+        public static void ShiftLeft(FullInt result, FullInt value, int shift) { ThrowIfNull(result, nameof(result)); ThrowIfNull(value, nameof(value)); _engine.shiftLeftInto(result, value, shift); }
+        public static void ShiftRight(FullInt result, FullInt value, int shift) { ThrowIfNull(result, nameof(result)); ThrowIfNull(value, nameof(value)); _engine.shiftRightInto(result, value, shift); }
+        public static void And(FullInt result, FullInt left, FullInt right) { ThrowIfNull(result, nameof(result)); ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); _engine.bitwiseInto(result, 0, left, right); }
+        public static void Or(FullInt result, FullInt left, FullInt right) { ThrowIfNull(result, nameof(result)); ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); _engine.bitwiseInto(result, 1, left, right); }
+        public static void Xor(FullInt result, FullInt left, FullInt right) { ThrowIfNull(result, nameof(result)); ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); _engine.bitwiseInto(result, 2, left, right); }
         // truncating, as / and % (the quotient has the sign of left · right, the remainder the sign of left)
-        public static void Divide(FullInt result, FullInt left, FullInt right) => _engine.divRemInto(result, null, left, right);
-        public static void Remainder(FullInt result, FullInt left, FullInt right) => _engine.divRemInto(null, result, left, right);
+        public static void Divide(FullInt result, FullInt left, FullInt right) { ThrowIfNull(result, nameof(result)); ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); _engine.divRemInto(result, null, left, right); }
+        public static void Remainder(FullInt result, FullInt left, FullInt right) { ThrowIfNull(result, nameof(result)); ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); _engine.divRemInto(null, result, left, right); }
         /// <summary>
         /// quotient = dividend / divisor and remainder = dividend % divisor in one division
         /// (truncating, as <see cref="Divide(FullInt, FullInt, FullInt)"/> and <see cref="Remainder(FullInt, FullInt, FullInt)"/>).
@@ -539,15 +544,14 @@ namespace FullNumerics
         /// </summary>
         public static void DivRem(FullInt quotient, FullInt remainder, FullInt dividend, FullInt divisor)
         {
-            if (quotient is null) throw new ArgumentNullException(nameof(quotient));
-            if (remainder is null) throw new ArgumentNullException(nameof(remainder));
+            ThrowIfNull(quotient, nameof(quotient)); ThrowIfNull(remainder, nameof(remainder)); ThrowIfNull(dividend, nameof(dividend)); ThrowIfNull(divisor, nameof(divisor));
             _engine.divRemInto(quotient, remainder, dividend, divisor);
         }
 
         // ---- one word: a number and a ulong ----
 
         /// <summary>result = left · right (one word); result may be left.</summary>
-        public static void Multiply(FullInt result, FullInt left, ulong right) => _engine.multWordInto(result, left, right);
+        public static void Multiply(FullInt result, FullInt left, ulong right) { ThrowIfNull(result, nameof(result)); ThrowIfNull(left, nameof(left)); _engine.multWordInto(result, left, right); }
 
         /// <summary>
         /// quotient = dividend / divisor truncated toward zero (the sign of dividend), the
@@ -555,7 +559,7 @@ namespace FullNumerics
         /// of dividend). quotient may be dividend, or null for the remainder alone (no allocation).
         /// DivideByZeroException for divisor 0.
         /// </summary>
-        public static ulong DivRem(FullInt? quotient, FullInt dividend, ulong divisor) => _engine.divRemWordInto(quotient, dividend, divisor);
+        public static ulong DivRem(FullInt? quotient, FullInt dividend, ulong divisor) { ThrowIfNull(dividend, nameof(dividend)); return _engine.divRemWordInto(quotient, dividend, divisor); }
     }
 
 #if NET5_0_OR_GREATER

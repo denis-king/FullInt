@@ -188,7 +188,7 @@ struct FullIntCore
     // 10 0.79 / 0.85 / 0.97, 12 0.74 / 0.78 / 0.89
 #if FULLINT_ARM64
     // the AArch64 kernel (Neoverse-N1): 6 words 1.0, 8 0.91, 12 0.82, 16 0.76; from its least
-    // divisor, 3 words, with Quotient inline in the engine's a / b (FullIntEngine::divRemT<false>),
+    // divisor, 3 words, with Quotient inline in the engine's a / b (detail::FullIntEngine::divRemT<false>),
     // a / b 2N / N against GMP: N1 3 words 1.28 -> 1.18, 4 1.28 -> 1.16, 5-7 1.33-1.37 -> 1.15;
     // Cortex-X1 5-7 1.10-1.18 -> 1.03-1.04
     static constexpr size_t QuotientWordsMin = 3;

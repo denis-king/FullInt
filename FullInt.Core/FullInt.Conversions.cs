@@ -60,6 +60,7 @@ namespace FullNumerics
         /// <summary>Rounded to the nearest double (ties to even); beyond its range: an infinity.</summary>
         public static explicit operator double(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             long top = value.MagnitudeTop63Sticky(out long scale);
             double d = ScaleB(top, (int)Math.Min(scale, 2000));   // rounded in (double)top; beyond the range: an infinity
             return value.IsNegative ? -d : d;
@@ -68,6 +69,7 @@ namespace FullNumerics
         /// <summary>Rounded to the nearest float (ties to even); beyond its range: an infinity.</summary>
         public static explicit operator float(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             long top = value.MagnitudeTop63Sticky(out long scale);
             // rounded in (float)top; the scaling is exact in double, then only the range is left
             float f = (float)ScaleB((float)top, (int)Math.Min(scale, 300));
@@ -77,6 +79,7 @@ namespace FullNumerics
         /// <summary>OverflowException beyond decimal's 96 bits.</summary>
         public static explicit operator decimal(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             if (value.MagnitudeBitLength() > 96) throw new OverflowException("The value does not fit in a decimal.");
             var w = value._value;
             ulong lo = w[w.Length - 1];

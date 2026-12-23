@@ -31,10 +31,10 @@ namespace FullNumerics
         /// <summary>True for a positive power of two (as BigInteger.IsPowerOfTwo).</summary>
         public bool IsPowerOfTwo => IsPow2(this);
 
-        public static bool IsEvenInteger(FullInt value) => value.IsEven;
-        public static bool IsOddInteger(FullInt value) => !value.IsEven;
+        public static bool IsEvenInteger(FullInt value) { ThrowIfNull(value, nameof(value)); return value.IsEven; }
+        public static bool IsOddInteger(FullInt value) { ThrowIfNull(value, nameof(value)); return !value.IsEven; }
         /// <summary>True for zero too, as BigInteger.IsPositive.</summary>
-        public static bool IsPositive(FullInt value) => !value.IsNegative;
+        public static bool IsPositive(FullInt value) { ThrowIfNull(value, nameof(value)); return !value.IsNegative; }
         // IsNegative(FullInt): FullIntStatics (the instance property holds the name in this type)
 
         // ---- order, magnitude ----
@@ -42,6 +42,7 @@ namespace FullNumerics
         /// <summary>value brought into [min, max]; ArgumentException when min &gt; max.</summary>
         public static FullInt Clamp(FullInt value, FullInt min, FullInt max)
         {
+            ThrowIfNull(value, nameof(value)); ThrowIfNull(min, nameof(min)); ThrowIfNull(max, nameof(max));
             if (_engine.Compare(min, max) > 0) throw new ArgumentException("min is greater than max.", nameof(min));
             if (_engine.Compare(value, min) < 0) return new FullInt(min);
             if (_engine.Compare(value, max) > 0) return new FullInt(max);
@@ -51,16 +52,17 @@ namespace FullNumerics
         /// <summary>The magnitude of value with the sign of sign (zero counts as positive).</summary>
         public static FullInt CopySign(FullInt value, FullInt sign)
         {
+            ThrowIfNull(value, nameof(value)); ThrowIfNull(sign, nameof(sign));
             var result = new FullInt(value);
             result._negative = sign.IsNegative;   // a zero magnitude reads as non-negative anyway
             return result;
         }
 
         /// <summary>The one with the larger magnitude; equal magnitudes: the positive one.</summary>
-        public static FullInt MaxMagnitude(FullInt x, FullInt y) => new FullInt(CompareMagnitude(x, y) >= 0 ? x : y);
+        public static FullInt MaxMagnitude(FullInt x, FullInt y) { ThrowIfNull(x, nameof(x)); ThrowIfNull(y, nameof(y)); return new FullInt(CompareMagnitude(x, y) >= 0 ? x : y); }
 
         /// <summary>The one with the smaller magnitude; equal magnitudes: the negative one.</summary>
-        public static FullInt MinMagnitude(FullInt x, FullInt y) => new FullInt(CompareMagnitude(x, y) <= 0 ? x : y);
+        public static FullInt MinMagnitude(FullInt x, FullInt y) { ThrowIfNull(x, nameof(x)); ThrowIfNull(y, nameof(y)); return new FullInt(CompareMagnitude(x, y) <= 0 ? x : y); }
 
         // |x| vs |y|; equal magnitudes: the positive one is the larger (as Math.MaxMagnitude)
         private static int CompareMagnitude(FullInt x, FullInt y)
@@ -95,36 +97,37 @@ namespace FullNumerics
         public static bool operator ==(ulong left, FullInt? right) => right == left;
         public static bool operator !=(ulong left, FullInt? right) => !(right == left);
 
-        public static bool operator <(FullInt left, long right) => left.CompareTo(right) < 0;
-        public static bool operator <=(FullInt left, long right) => left.CompareTo(right) <= 0;
-        public static bool operator >(FullInt left, long right) => left.CompareTo(right) > 0;
-        public static bool operator >=(FullInt left, long right) => left.CompareTo(right) >= 0;
-        public static bool operator <(long left, FullInt right) => right.CompareTo(left) > 0;
-        public static bool operator <=(long left, FullInt right) => right.CompareTo(left) >= 0;
-        public static bool operator >(long left, FullInt right) => right.CompareTo(left) < 0;
-        public static bool operator >=(long left, FullInt right) => right.CompareTo(left) <= 0;
-        public static bool operator <(FullInt left, ulong right) => left.CompareTo(right) < 0;
-        public static bool operator <=(FullInt left, ulong right) => left.CompareTo(right) <= 0;
-        public static bool operator >(FullInt left, ulong right) => left.CompareTo(right) > 0;
-        public static bool operator >=(FullInt left, ulong right) => left.CompareTo(right) >= 0;
-        public static bool operator <(ulong left, FullInt right) => right.CompareTo(left) > 0;
-        public static bool operator <=(ulong left, FullInt right) => right.CompareTo(left) >= 0;
-        public static bool operator >(ulong left, FullInt right) => right.CompareTo(left) < 0;
-        public static bool operator >=(ulong left, FullInt right) => right.CompareTo(left) <= 0;
+        public static bool operator <(FullInt left, long right) { ThrowIfNull(left, nameof(left)); return left.CompareTo(right) < 0; }
+        public static bool operator <=(FullInt left, long right) { ThrowIfNull(left, nameof(left)); return left.CompareTo(right) <= 0; }
+        public static bool operator >(FullInt left, long right) { ThrowIfNull(left, nameof(left)); return left.CompareTo(right) > 0; }
+        public static bool operator >=(FullInt left, long right) { ThrowIfNull(left, nameof(left)); return left.CompareTo(right) >= 0; }
+        public static bool operator <(long left, FullInt right) { ThrowIfNull(right, nameof(right)); return right.CompareTo(left) > 0; }
+        public static bool operator <=(long left, FullInt right) { ThrowIfNull(right, nameof(right)); return right.CompareTo(left) >= 0; }
+        public static bool operator >(long left, FullInt right) { ThrowIfNull(right, nameof(right)); return right.CompareTo(left) < 0; }
+        public static bool operator >=(long left, FullInt right) { ThrowIfNull(right, nameof(right)); return right.CompareTo(left) <= 0; }
+        public static bool operator <(FullInt left, ulong right) { ThrowIfNull(left, nameof(left)); return left.CompareTo(right) < 0; }
+        public static bool operator <=(FullInt left, ulong right) { ThrowIfNull(left, nameof(left)); return left.CompareTo(right) <= 0; }
+        public static bool operator >(FullInt left, ulong right) { ThrowIfNull(left, nameof(left)); return left.CompareTo(right) > 0; }
+        public static bool operator >=(FullInt left, ulong right) { ThrowIfNull(left, nameof(left)); return left.CompareTo(right) >= 0; }
+        public static bool operator <(ulong left, FullInt right) { ThrowIfNull(right, nameof(right)); return right.CompareTo(left) > 0; }
+        public static bool operator <=(ulong left, FullInt right) { ThrowIfNull(right, nameof(right)); return right.CompareTo(left) >= 0; }
+        public static bool operator >(ulong left, FullInt right) { ThrowIfNull(right, nameof(right)); return right.CompareTo(left) < 0; }
+        public static bool operator >=(ulong left, FullInt right) { ThrowIfNull(right, nameof(right)); return right.CompareTo(left) <= 0; }
 
         // ---- arithmetic returning the result (BigInteger's; the in-place forms take a result first) ----
 
-        public static FullInt Add(FullInt left, FullInt right) => left + right;
-        public static FullInt Subtract(FullInt left, FullInt right) => left - right;
-        public static FullInt Multiply(FullInt left, FullInt right) => left * right;
+        public static FullInt Add(FullInt left, FullInt right) { ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); return left + right; }
+        public static FullInt Subtract(FullInt left, FullInt right) { ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); return left - right; }
+        public static FullInt Multiply(FullInt left, FullInt right) { ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right)); return left * right; }
         /// <summary>Truncated toward zero; DivideByZeroException for 0.</summary>
-        public static FullInt Divide(FullInt dividend, FullInt divisor) => dividend / divisor;
+        public static FullInt Divide(FullInt dividend, FullInt divisor) { ThrowIfNull(dividend, nameof(dividend)); ThrowIfNull(divisor, nameof(divisor)); return dividend / divisor; }
         /// <summary>The sign of the dividend; DivideByZeroException for 0.</summary>
-        public static FullInt Remainder(FullInt dividend, FullInt divisor) => dividend % divisor;
+        public static FullInt Remainder(FullInt dividend, FullInt divisor) { ThrowIfNull(dividend, nameof(dividend)); ThrowIfNull(divisor, nameof(divisor)); return dividend % divisor; }
 
         /// <summary>The truncated quotient and the remainder (the sign of the dividend).</summary>
         public static (FullInt Quotient, FullInt Remainder) DivRem(FullInt left, FullInt right)
         {
+            ThrowIfNull(left, nameof(left)); ThrowIfNull(right, nameof(right));
             var q = DivRem(left, right, out var r);
             return (q, r);
         }
@@ -132,16 +135,17 @@ namespace FullNumerics
         // ---- logarithms (double, as BigInteger: approximate) ----
 
         /// <summary>The natural logarithm as a double; NaN for a negative value, -infinity for 0.</summary>
-        public static double Log(FullInt value) => Log(value, Math.E);
+        public static double Log(FullInt value) { ThrowIfNull(value, nameof(value)); return Log(value, Math.E); }
 
         /// <summary>The base-10 logarithm as a double; NaN for a negative value, -infinity for 0.</summary>
-        public static double Log10(FullInt value) => Log(value, 10);
+        public static double Log10(FullInt value) { ThrowIfNull(value, nameof(value)); return Log(value, 10); }
 
         private static readonly double Ln2 = Math.Log(2.0);
 
         /// <summary>The logarithm in baseValue as a double, with BigInteger's special cases.</summary>
         public static double Log(FullInt value, double baseValue)
         {
+            ThrowIfNull(value, nameof(value));
             if (value.IsNegative || baseValue == 1.0) return double.NaN;
             if (double.IsPositiveInfinity(baseValue)) return value.IsOne ? 0.0 : double.NaN;
             if (baseValue == 0.0 && !value.IsOne) return double.NaN;
@@ -160,6 +164,7 @@ namespace FullNumerics
         /// <summary>True for a positive power of two.</summary>
         public static bool IsPow2(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             if (value.IsNegative || value.IsZero) return false;
             int top = value.Top();
             if (FullHelper.PopCount(value._value[top]) != 1) return false;
@@ -171,6 +176,7 @@ namespace FullNumerics
         /// <summary>floor(log2(value)); ArgumentOutOfRangeException for a negative value, 0 for 0.</summary>
         public static FullInt Log2(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             if (value.IsNegative) throw new ArgumentOutOfRangeException(nameof(value), "Log2 of a negative value.");
             long bits = value.MagnitudeBitLength();
             return bits == 0 ? Zero : new FullInt(bits - 1);
@@ -213,6 +219,7 @@ namespace FullNumerics
         /// <summary>The number of set bits; of the shortest two's complement form (64-bit words) when negative.</summary>
         public static FullInt PopCount(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             long count = 0;
             foreach (var w in value.IsNegative ? value.TwosComplementWords() : value._value) count += FullHelper.PopCount(w);
             return new FullInt(count);
@@ -221,6 +228,7 @@ namespace FullNumerics
         /// <summary>The zero bits below the lowest set bit (the same for -x); 64 for 0.</summary>
         public static FullInt TrailingZeroCount(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             var w = value._value;
             long count = 0;
             for (int i = w.Length - 1; i >= 0; i--)
@@ -234,14 +242,15 @@ namespace FullNumerics
         /// <summary>The zero bits above the highest set bit in its 64-bit word; 0 for a negative value, 64 for 0.</summary>
         public static FullInt LeadingZeroCount(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             if (value.IsNegative) return Zero;
             return new FullInt(FullHelper.LeadingZeroCount(value._value[value.Top()]));
         }
 
         /// <summary>A rotation of the shortest two's complement form in 64-bit words, read back as signed.</summary>
-        public static FullInt RotateLeft(FullInt value, int rotateAmount) => Rotate(value, rotateAmount);
+        public static FullInt RotateLeft(FullInt value, int rotateAmount) { ThrowIfNull(value, nameof(value)); return Rotate(value, rotateAmount); }
         /// <summary>A rotation of the shortest two's complement form in 64-bit words, read back as signed.</summary>
-        public static FullInt RotateRight(FullInt value, int rotateAmount) => Rotate(value, -(long)rotateAmount);   // long: -int.MinValue
+        public static FullInt RotateRight(FullInt value, int rotateAmount) { ThrowIfNull(value, nameof(value)); return Rotate(value, -(long)rotateAmount); }   // long: -int.MinValue
 
         private static FullInt Rotate(FullInt value, long rotateAmount)
         {
@@ -263,6 +272,7 @@ namespace FullNumerics
         /// <summary>A logical shift of the shortest two's complement form (64-bit words); &gt;&gt; for a non-negative value.</summary>
         public static FullInt operator >>>(FullInt value, int shiftAmount)
         {
+            ThrowIfNull(value, nameof(value));
             if (!value.IsNegative || shiftAmount <= 0) return value >> shiftAmount;
             // a zero byte on top: read back as unsigned
             return new FullInt(LittleEndianBytes(value.TwosComplementWords(), 1), isUnsigned: true) >> shiftAmount;
@@ -288,19 +298,21 @@ namespace FullNumerics
             return (long)this;
         }
 
-        public static explicit operator byte(FullInt value) => (byte)value.InRange(byte.MinValue, byte.MaxValue, "byte");
-        public static explicit operator sbyte(FullInt value) => (sbyte)value.InRange(sbyte.MinValue, sbyte.MaxValue, "sbyte");
-        public static explicit operator short(FullInt value) => (short)value.InRange(short.MinValue, short.MaxValue, "short");
-        public static explicit operator ushort(FullInt value) => (ushort)value.InRange(ushort.MinValue, ushort.MaxValue, "ushort");
-        public static explicit operator char(FullInt value) => (char)value.InRange(char.MinValue, char.MaxValue, "char");
+        public static explicit operator byte(FullInt value) { ThrowIfNull(value, nameof(value)); return (byte)value.InRange(byte.MinValue, byte.MaxValue, "byte"); }
+        public static explicit operator sbyte(FullInt value) { ThrowIfNull(value, nameof(value)); return (sbyte)value.InRange(sbyte.MinValue, sbyte.MaxValue, "sbyte"); }
+        public static explicit operator short(FullInt value) { ThrowIfNull(value, nameof(value)); return (short)value.InRange(short.MinValue, short.MaxValue, "short"); }
+        public static explicit operator ushort(FullInt value) { ThrowIfNull(value, nameof(value)); return (ushort)value.InRange(ushort.MinValue, ushort.MaxValue, "ushort"); }
+        public static explicit operator char(FullInt value) { ThrowIfNull(value, nameof(value)); return (char)value.InRange(char.MinValue, char.MaxValue, "char"); }
 
         public static explicit operator nint(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             return IntPtr.Size == 8 ? (nint)(long)value : (nint)value.InRange(int.MinValue, int.MaxValue, "nint");
         }
 
         public static explicit operator nuint(FullInt value)
         {
+            ThrowIfNull(value, nameof(value));
             if (IntPtr.Size == 8) return (nuint)(ulong)value;
             if (value.IsNegative || value.CompareTo(uint.MaxValue) > 0) throw new OverflowException("The value does not fit in a nuint.");
             return (nuint)(ulong)value;

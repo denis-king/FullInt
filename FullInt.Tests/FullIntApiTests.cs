@@ -157,7 +157,7 @@ namespace FullNumerics.Tests
                 var f = (FullInt)v;
                 Assert.AreEqual(v.ToString(), f.ToString());
                 Assert.AreEqual(v, (BigInteger)f);
-                Assert.IsTrue(f.Equals((object)v));
+                Assert.IsTrue(f == (FullInt)v);
             }
             Assert.AreEqual(BigInteger.Zero, (BigInteger)new FullInt());
             Assert.IsTrue(((FullInt)BigInteger.Zero).IsZero);

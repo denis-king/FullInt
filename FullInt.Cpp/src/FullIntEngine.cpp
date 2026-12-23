@@ -154,7 +154,7 @@ void WordBuffers::Free(uint64_t* p, uint32_t capacity) noexcept
 // a + b, or a - b with negate2 (no FullInt is made for -b), built by addInto in a fresh number
 // (never aliased): its short paths (two words straight-line, the kernel entered directly, the
 // length set from the carry) serve both API forms. x64 2-64 words: 0.8-0.95 of the separate path.
-FullInt FullIntEngine::addOrSub(const FullInt& value1, const FullInt& value2, bool negate2)
+FullInt detail::FullIntEngine::addOrSub(const FullInt& value1, const FullInt& value2, bool negate2)
 {
     FullInt r;
     addIntoGeneral(r, value1, value2, negate2);   // a fresh number: the thin entry's checks would not apply
@@ -163,7 +163,7 @@ FullInt FullIntEngine::addOrSub(const FullInt& value1, const FullInt& value2, bo
 
 // C# allocates the exact size and widens on a carry out; here the carry word is reserved in
 // front (one more word costs nothing) and dropped by the offset when it stays zero.
-FullInt FullIntEngine::addMagnitudes(CSpan a, CSpan b, bool negative)
+FullInt detail::FullIntEngine::addMagnitudes(CSpan a, CSpan b, bool negative)
 {
     uint32_t n = (uint32_t)std::max(a.size(), b.size());
     FullInt r;
@@ -173,7 +173,7 @@ FullInt FullIntEngine::addMagnitudes(CSpan a, CSpan b, bool negative)
     return r;
 }
 
-FullInt FullIntEngine::subMagnitudes(CSpan a, CSpan b, bool neg1, bool neg2)
+FullInt detail::FullIntEngine::subMagnitudes(CSpan a, CSpan b, bool neg1, bool neg2)
 {
     uint32_t n = (uint32_t)std::max(a.size(), b.size());   // |a - b| always fits
     FullInt r;
@@ -196,7 +196,7 @@ FullInt FullIntEngine::subMagnitudes(CSpan a, CSpan b, bool neg1, bool neg2)
 // a ± b when both are at most two words (the caller checks): plain 64-bit arithmetic, no kernel call, all words read
 // first (result may be an operand). Writes straight into result's buffer: every buffer holds at
 // least InlineWords words, so no Prepare / Grow - and no call: the function stays a leaf.
-void FullIntEngine::addIntoShort(FullInt& result, const FullInt& value1, const FullInt& value2, bool negate2) noexcept
+void detail::FullIntEngine::addIntoShort(FullInt& result, const FullInt& value1, const FullInt& value2, bool negate2) noexcept
 {
     CSpan a = value1.Words(), b = value2.Words();
     bool neg1 = value1.neg_, neg2 = value2.neg_ != negate2;
@@ -232,7 +232,7 @@ void FullIntEngine::addIntoShort(FullInt& result, const FullInt& value1, const F
 // function saved 8-9 registers on every call): equal lengths of at least 3 words, room in result's
 // buffer, result neither operand; same signs: AddN, opposite: the first differing word from the top
 // decides, SubN on the words from it. Everything else: addIntoGeneral.
-void FullIntEngine::addInto(FullInt& result, const FullInt& value1, const FullInt& value2, bool negate2)
+void detail::FullIntEngine::addInto(FullInt& result, const FullInt& value1, const FullInt& value2, bool negate2)
 {
 #if FULLINT_WORD64
     // a dispatcher only: every case is a jump with the same arguments, so this saves no registers
@@ -259,7 +259,7 @@ void FullIntEngine::addInto(FullInt& result, const FullInt& value1, const FullIn
 #if FULLINT_WORD64
 // equal lengths >= 3, same signs, room in result (n + 1 <= cap_), result neither operand
 // (the kernel writes the header too: nothing kept across the call, a jump to it)
-void FullIntEngine::addIntoAddN(FullInt& result, const FullInt& value1, const FullInt& value2) noexcept
+void detail::FullIntEngine::addIntoAddN(FullInt& result, const FullInt& value1, const FullInt& value2) noexcept
 {
     static_assert(offsetof(FullInt, size_) == offsetof(FullInt, off_) + 4 &&
                   offsetof(FullInt, neg_) == offsetof(FullInt, off_) + 8, "the kernels' header");
@@ -271,7 +271,7 @@ void FullIntEngine::addIntoAddN(FullInt& result, const FullInt& value1, const Fu
 // equal lengths >= 3, opposite signs, room in result, result neither operand: one kernel compares
 // from the top, subtracts the smaller from the larger at the words' own places and counts the
 // zero words above (only volatile registers on either side of the call)
-void FullIntEngine::addIntoSubN(FullInt& result, const FullInt& value1, const FullInt& value2, bool) noexcept
+void detail::FullIntEngine::addIntoSubN(FullInt& result, const FullInt& value1, const FullInt& value2, bool) noexcept
 {
     // opposite signs: the larger magnitude's sign - value1's, the kernel flips it when it swaps
     result.neg_ = value1.neg_;
@@ -280,7 +280,7 @@ void FullIntEngine::addIntoSubN(FullInt& result, const FullInt& value1, const Fu
 }
 #endif
 
-void FullIntEngine::addIntoGeneral(FullInt& result, const FullInt& value1, const FullInt& value2, bool negate2)
+void detail::FullIntEngine::addIntoGeneral(FullInt& result, const FullInt& value1, const FullInt& value2, bool negate2)
 {
     bool neg1 = value1.neg_, neg2 = value2.neg_ != negate2;
     CSpan a = value1.Words(), b = value2.Words();
@@ -431,7 +431,7 @@ void FullIntEngine::addIntoGeneral(FullInt& result, const FullInt& value1, const
 
 // the result is one of the operands: in its own buffer when the sum fits there (the operand's words are
 // read before their places are written), otherwise a new number
-void FullIntEngine::addIntoAliased(FullInt& result, CSpan a, CSpan b, bool neg1, bool neg2)
+void detail::FullIntEngine::addIntoAliased(FullInt& result, CSpan a, CSpan b, bool neg1, bool neg2)
 {
     bool same = neg1 == neg2;
     uint32_t n = (uint32_t)std::max(a.size(), b.size()) + (same ? 1 : 0);
@@ -457,7 +457,7 @@ void FullIntEngine::addIntoAliased(FullInt& result, CSpan a, CSpan b, bool neg1,
     }
 }
 
-void FullIntEngine::addIntoFresh(FullInt& result, CSpan a, CSpan b, bool neg1, bool neg2)
+void detail::FullIntEngine::addIntoFresh(FullInt& result, CSpan a, CSpan b, bool neg1, bool neg2)
 {
     result = neg1 == neg2 ? addMagnitudes(a, b, neg1) : subMagnitudes(a, b, neg1, neg2);
 }
@@ -485,18 +485,18 @@ static FULLINT_FORCEINLINE bool MultShort(CSpan a, CSpan b, uint64_t* r) noexcep
     return false;
 }
 
-void FullIntEngine::multIntoAliased(FullInt& result, const FullInt& value1, const FullInt& value2)
+void detail::FullIntEngine::multIntoAliased(FullInt& result, const FullInt& value1, const FullInt& value2)
 {
     result = mult(value1, value2);
 }
 
-void FullIntEngine::shiftIntoAliased(FullInt& result, const FullInt& value, int shift, bool left)
+void detail::FullIntEngine::shiftIntoAliased(FullInt& result, const FullInt& value, int shift, bool left)
 {
     result = left ? shiftLeft(value, shift) : shiftRight(value, shift);
 }
 
 // the products beyond the short ones: on the operation's settings, read here once
-FULLINT_FORCEINLINE void FullIntEngine::MultLong(CSpan a, CSpan b, Span r, const SettingsSnapshot& s)
+FULLINT_FORCEINLINE void detail::FullIntEngine::MultLong(CSpan a, CSpan b, Span r, const SettingsSnapshot& s)
 {
     if (Karatsuba::Same(a, b) && a.size() < (size_t)s.Sqr)
         FullIntCore::Sqr(a, r);                                       // x·x: the square kernel
@@ -506,19 +506,19 @@ FULLINT_FORCEINLINE void FullIntEngine::MultLong(CSpan a, CSpan b, Span r, const
         FullIntCore::Mult(a, b, r);
 }
 
-void FullIntEngine::multInto(FullInt& result, const FullInt& value1, const FullInt& value2)
+void detail::FullIntEngine::multInto(FullInt& result, const FullInt& value1, const FullInt& value2)
 {
     MultIntoT(result, value1, value2, [] { return &SettingsSnapshot::Current(); });
 }
 
-void FullIntEngine::multInto(FullInt& result, const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
+void detail::FullIntEngine::multInto(FullInt& result, const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
 {
     MultIntoT(result, value1, value2, [&] { return &cfg; });
 }
 
 // cfg(): the settings, called only where the product needs them (not for the short ones)
 template <class Cfg>
-FULLINT_FORCEINLINE void FullIntEngine::MultIntoT(FullInt& result, const FullInt& value1, const FullInt& value2, Cfg cfg)
+FULLINT_FORCEINLINE void detail::FullIntEngine::MultIntoT(FullInt& result, const FullInt& value1, const FullInt& value2, Cfg cfg)
 {
     if (&result == &value1 || &result == &value2)   // the multiply reads the operands throughout
     {
@@ -549,7 +549,7 @@ static constexpr size_t SHIFT_INLINE = 0;
 // shift by 1-63 bits of a value up to SHIFT_INLINE words, room in result, result not the value:
 // the words here, written straight into result's buffer (no Prepare / Grow, no kernel call, no
 // zero runs: the function stays small). Everything else: the general functions (a jump).
-void FullIntEngine::shiftLeftInto(FullInt& result, const FullInt& value, int shift)
+void detail::FullIntEngine::shiftLeftInto(FullInt& result, const FullInt& value, int shift)
 {
 #if FULLINT_WORD64
     uint32_t la = value.size_;
@@ -591,12 +591,12 @@ void FullIntEngine::shiftLeftInto(FullInt& result, const FullInt& value, int shi
 // IntoObj.asm's ShlObj jumps here when the case is not its own (the arguments as they came)
 extern "C" void Fullint64ShlIntoGeneral(void* r, const void* a, int shift)
 {
-    fullnumerics::FullIntEngine::shiftLeftInto(*static_cast<fullnumerics::FullInt*>(r), *static_cast<const fullnumerics::FullInt*>(a), shift);
+    fullnumerics::detail::FullIntEngine::shiftLeftInto(*static_cast<fullnumerics::FullInt*>(r), *static_cast<const fullnumerics::FullInt*>(a), shift);
 }
 namespace fullnumerics {
 #endif
 
-void FullIntEngine::shiftLeftIntoGeneral(FullInt& result, const FullInt& value, int shift)
+void detail::FullIntEngine::shiftLeftIntoGeneral(FullInt& result, const FullInt& value, int shift)
 {
     CSpan a = value.Words();
     if (&result == &value || shift < 0 || a[0] == 0)   // (a[0] == 0: the value is zero)
@@ -639,7 +639,7 @@ void FullIntEngine::shiftLeftIntoGeneral(FullInt& result, const FullInt& value, 
     result.neg_ = negative;
 }
 
-void FullIntEngine::shiftRightInto(FullInt& result, const FullInt& value, int shift)
+void detail::FullIntEngine::shiftRightInto(FullInt& result, const FullInt& value, int shift)
 {
 #if FULLINT_WORD64
     uint32_t la = value.size_;
@@ -677,7 +677,7 @@ void FullIntEngine::shiftRightInto(FullInt& result, const FullInt& value, int sh
 
 // the general right shift into result (inline into the operator; the thin entry jumps to the
 // out-of-line copy below)
-FULLINT_FORCEINLINE void FullIntEngine::ShiftRightIntoBody(FullInt& result, const FullInt& value, int shift)
+FULLINT_FORCEINLINE void detail::FullIntEngine::ShiftRightIntoBody(FullInt& result, const FullInt& value, int shift)
 {
     if (&result == &value || shift < 0 || value.neg_)   // negative: floor rounding, the ordinary path
     {
@@ -690,7 +690,7 @@ FULLINT_FORCEINLINE void FullIntEngine::ShiftRightIntoBody(FullInt& result, cons
     result.Normalize(false);
 }
 
-void FullIntEngine::shiftRightIntoGeneral(FullInt& result, const FullInt& value, int shift)
+void detail::FullIntEngine::shiftRightIntoGeneral(FullInt& result, const FullInt& value, int shift)
 {
     ShiftRightIntoBody(result, value, shift);
 }
@@ -703,7 +703,7 @@ void FullIntEngine::shiftRightIntoGeneral(FullInt& result, const FullInt& value,
 // into a >> b: 2-4 words 2-3 ns slower)
 extern "C" void Fullint64ShrIntoGeneral(void* r, const void* a, int shift)
 {
-    fullnumerics::FullIntEngine::shiftRightIntoGeneral(*static_cast<fullnumerics::FullInt*>(r), *static_cast<const fullnumerics::FullInt*>(a), shift);
+    fullnumerics::detail::FullIntEngine::shiftRightIntoGeneral(*static_cast<fullnumerics::FullInt*>(r), *static_cast<const fullnumerics::FullInt*>(a), shift);
 }
 namespace fullnumerics {
 #endif
@@ -712,7 +712,7 @@ namespace fullnumerics {
 
 #pragma region mult
 
-FullInt FullIntEngine::multGeneral(const FullInt& value1, const FullInt& value2)
+FullInt detail::FullIntEngine::multGeneral(const FullInt& value1, const FullInt& value2)
 {
     CSpan a = value1.Words(), b = value2.Words();
     uint32_t length = (uint32_t)(a.size() + b.size());
@@ -728,14 +728,14 @@ FullInt FullIntEngine::multGeneral(const FullInt& value1, const FullInt& value2)
     return r;
 }
 
-FullInt FullIntEngine::mult(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
+FullInt detail::FullIntEngine::mult(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
 {
     FullInt r;
     multInto(r, value1, value2, cfg);
     return r;
 }
 
-FullInt FullIntEngine::pow(const FullInt& value1, const FullInt& value2)
+FullInt detail::FullIntEngine::pow(const FullInt& value1, const FullInt& value2)
 {
     // integer power is undefined for negative exponents (same as BigInteger.Pow)
     if (value2.neg_) throw std::out_of_range("The exponent must be non-negative.");
@@ -775,7 +775,7 @@ FullInt FullIntEngine::pow(const FullInt& value1, const FullInt& value2)
 #pragma region div
 
 // a / b: the remainder is not materialized
-FullInt FullIntEngine::div(const FullInt& value1, const FullInt& value2)
+FullInt detail::FullIntEngine::div(const FullInt& value1, const FullInt& value2)
 {
     FullInt q;
     divRem(value1, value2, &q, nullptr);
@@ -783,28 +783,28 @@ FullInt FullIntEngine::div(const FullInt& value1, const FullInt& value2)
 }
 
 // a % b: the quotient is not materialized
-FullInt FullIntEngine::mod(const FullInt& value1, const FullInt& value2)
+FullInt detail::FullIntEngine::mod(const FullInt& value1, const FullInt& value2)
 {
     FullInt r;
     divRem(value1, value2, nullptr, &r);
     return r;
 }
 
-FullInt FullIntEngine::div(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
+FullInt detail::FullIntEngine::div(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
 {
     FullInt q;
     divRem(value1, value2, &q, nullptr, &cfg);
     return q;
 }
 
-FullInt FullIntEngine::mod(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
+FullInt detail::FullIntEngine::mod(const FullInt& value1, const FullInt& value2, const SettingsSnapshot& cfg)
 {
     FullInt r;
     divRem(value1, value2, nullptr, &r, &cfg);
     return r;
 }
 
-FullInt FullIntEngine::div(const FullInt& value1, const FullInt& value2, FullInt& remainder)
+FullInt detail::FullIntEngine::div(const FullInt& value1, const FullInt& value2, FullInt& remainder)
 {
     FullInt q, r;   // locals: remainder may be value1 or value2
     divRem(value1, value2, &q, &r);
@@ -818,7 +818,7 @@ FullInt FullIntEngine::div(const FullInt& value1, const FullInt& value2, FullInt
 // divRemAliased (locals moved in at the end - out of line: their unwind frame cost every short
 // division several ns).
 template <bool WithRemainder>
-void FullIntEngine::divRemT(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder, const SettingsSnapshot* cfg)
+void detail::FullIntEngine::divRemT(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder, const SettingsSnapshot* cfg)
 {
     if constexpr (!WithRemainder) remainder = nullptr;   // every remainder branch folded away
     if ((quotient && (quotient == &value1 || quotient == &value2)) ||
@@ -945,10 +945,10 @@ void FullIntEngine::divRemT(const FullInt& value1, const FullInt& value2, FullIn
     if (quotient) quotient->Normalize(neg1 != neg2);
 }
 
-template void FullIntEngine::divRemT<true>(const FullInt&, const FullInt&, FullInt*, FullInt*, const SettingsSnapshot*);
-template void FullIntEngine::divRemT<false>(const FullInt&, const FullInt&, FullInt*, FullInt*, const SettingsSnapshot*);
+template void detail::FullIntEngine::divRemT<true>(const FullInt&, const FullInt&, FullInt*, FullInt*, const SettingsSnapshot*);
+template void detail::FullIntEngine::divRemT<false>(const FullInt&, const FullInt&, FullInt*, FullInt*, const SettingsSnapshot*);
 
-void FullIntEngine::divRemAliased(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder)
+void detail::FullIntEngine::divRemAliased(const FullInt& value1, const FullInt& value2, FullInt* quotient, FullInt* remainder)
 {
     FullInt q, r;
     divRem(value1, value2, quotient ? &q : nullptr, remainder ? &r : nullptr);
@@ -960,7 +960,7 @@ void FullIntEngine::divRemAliased(const FullInt& value1, const FullInt& value2, 
 
 #pragma region bitwise
 
-FullInt FullIntEngine::bitwise(int op, const FullInt& value1, const FullInt& value2)
+FullInt detail::FullIntEngine::bitwise(int op, const FullInt& value1, const FullInt& value2)
 {
     FullInt r;
     bitwiseInto(r, op, value1, value2);
@@ -968,7 +968,7 @@ FullInt FullIntEngine::bitwise(int op, const FullInt& value1, const FullInt& val
 }
 
 // result = value1 op value2 in result's buffer; result aliased with an operand: a new number
-void FullIntEngine::bitwiseInto(FullInt& result, int op, const FullInt& value1, const FullInt& value2)
+void detail::FullIntEngine::bitwiseInto(FullInt& result, int op, const FullInt& value1, const FullInt& value2)
 {
     // IntoObj.asm (x64 and x86) works on the objects: its offsets (the same on both)
     static_assert(offsetof(FullInt, cap_) == 64 && offsetof(FullInt, off_) == 68 &&
@@ -1012,14 +1012,14 @@ void FullIntEngine::bitwiseInto(FullInt& result, int op, const FullInt& value1, 
     result.Normalize(negative != 0);
 }
 
-void FullIntEngine::bitwiseIntoAliased(FullInt& result, int op, const FullInt& value1, const FullInt& value2)
+void detail::FullIntEngine::bitwiseIntoAliased(FullInt& result, int op, const FullInt& value1, const FullInt& value2)
 {
     FullInt r;
     bitwiseInto(r, op, value1, value2);
     result = std::move(r);
 }
 
-FullInt FullIntEngine::shiftLeftGeneral(const FullInt& value, int shift)
+FullInt detail::FullIntEngine::shiftLeftGeneral(const FullInt& value, int shift)
 {
     // -INT32_MIN does not exist: 2^31 as 2^31 - 1 and 1 (as BigInteger)
     if (shift == INT32_MIN) return value.IsZero() ? FullInt() : shiftRight(shiftRight(value, INT32_MAX), 1);
@@ -1034,7 +1034,7 @@ FullInt FullIntEngine::shiftLeftGeneral(const FullInt& value, int shift)
 }
 
 // arithmetic shift: rounds toward negative infinity, like BigInteger
-FullInt FullIntEngine::shiftRightGeneral(const FullInt& value, int shift)
+FullInt detail::FullIntEngine::shiftRightGeneral(const FullInt& value, int shift)
 {
     if (shift == INT32_MIN) return value.IsZero() ? FullInt() : shiftLeft(shiftLeft(value, INT32_MAX), 1);
     if (shift < 0) return shiftLeft(value, -shift);
@@ -1066,7 +1066,7 @@ FullInt FullIntEngine::shiftRightGeneral(const FullInt& value, int shift)
 
 #pragma region conversions
 
-std::string FullIntEngine::ToDecString(const FullInt& value, const SettingsSnapshot* cfg)
+std::string detail::FullIntEngine::ToDecString(const FullInt& value, const SettingsSnapshot* cfg)
 {
     CSpan w = value.Words();
     // one word: the standard library formats it, no buffers, no kernel call (ARMv7: only below
@@ -1124,17 +1124,16 @@ std::string FullIntEngine::ToDecString(const FullInt& value, const SettingsSnaps
     return std::string((const char*)resultBuf + start, (size_t)(resultBytes - start));
 }
 
-std::string FullIntEngine::ToString(const FullInt& value, int base)
+std::string detail::FullIntEngine::ToString(const FullInt& value, int base)
 {
     if (base == 10) return ToDecString(value);
 
     CSpan w = value.Words();
     std::string result = value.neg_ ? "-" : "";
 
-    if (base == 16)   // as C#: "0x", the top word without padding, the rest 16 digits each, upper case
+    if (base == 16)   // the top word without padding, the rest 16 digits each, upper case (no prefix)
     {
         static const char hex[] = "0123456789ABCDEF";
-        result += "0x";
         for (size_t i = 0; i < w.size(); i++)
         {
             int digits = 16;
@@ -1172,7 +1171,7 @@ std::string FullIntEngine::ToString(const FullInt& value, int base)
 // As C#: an optional '-', then "0x" / "0X" means hexadecimal; otherwise decimal (leading zeros too).
 // C++ also rejects characters that are not digits of the base (C# hands decimal text to the
 // kernel unchecked).
-FullInt FullIntEngine::ToFullInt(std::string_view value, const SettingsSnapshot* cfg)
+FullInt detail::FullIntEngine::ToFullInt(std::string_view value, const SettingsSnapshot* cfg)
 {
     bool s = false;
     int base = 10;
@@ -1277,15 +1276,33 @@ static bool NormalizeNumber(std::string_view text, std::string_view& out)
     if (!text.empty() && text[0] == '+') text.remove_prefix(1), body = text;
     else if (!text.empty() && text[0] == '-') body.remove_prefix(1);
     out = text;
-    bool hex = body.size() >= 2 && body[0] == '0' && (body[1] == 'x' || body[1] == 'X');
-    size_t from = hex ? 2 : 0;
-    if (from >= body.size()) return false;
-    for (size_t k = from; k < body.size(); k++)
+    if (body.empty()) return false;
+    for (char c : body)   // decimal only, as C# Parse with NumberStyles.Integer ("0x1F" is no number)
+        if (c < '0' || c > '9') return false;
+    return true;
+}
+
+// sign and digits of a power-of-two base (2, 8, 16), no prefix: the bits packed into words
+static bool ParsePow2(std::string_view text, int base, FullInt& result)
+{
+    auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; };
+    while (!text.empty() && space(text.front())) text.remove_prefix(1);
+    while (!text.empty() && space(text.back())) text.remove_suffix(1);
+    bool negative = false;
+    if (!text.empty() && (text[0] == '+' || text[0] == '-')) negative = text[0] == '-', text.remove_prefix(1);
+    if (text.empty()) return false;
+    int bits = base == 16 ? 4 : base == 8 ? 3 : 1;
+    std::vector<uint64_t> w((text.size() * bits + 63) / 64 + 1, 0);   // least significant first
+    size_t bit = 0;
+    for (size_t k = text.size(); k-- > 0; bit += bits)
     {
-        char c = body[k];
-        bool ok = hex ? (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') : c >= '0' && c <= '9';
-        if (!ok) return false;
+        char c = text[k];
+        int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 99;
+        if (v >= base) return false;
+        w[bit / 64] |= (uint64_t)v << (bit % 64);
+        if (bit % 64 + bits > 64) w[bit / 64 + 1] |= (uint64_t)v >> (64 - bit % 64);
     }
+    result = FullInt::FromWords(w, WordOrder::LeastSignificantFirst, negative);
     return true;
 }
 
@@ -1293,7 +1310,23 @@ FullInt FullInt::Parse(std::string_view text)
 {
     std::string_view normalized;
     if (!NormalizeNumber(text, normalized)) throw std::invalid_argument("FullInt: not an integer");
-    return FullIntEngine::ToFullInt(normalized);
+    return detail::FullIntEngine::ToFullInt(normalized);
+}
+
+FullInt FullInt::Parse(std::string_view text, int base)
+{
+    FullInt r;
+    if (!TryParse(text, base, r)) throw std::invalid_argument("FullInt: not an integer in that base");
+    return r;
+}
+
+bool FullInt::TryParse(std::string_view text, int base, FullInt& result)
+{
+    if (base == 10) return TryParse(text, result);
+    if (base != 2 && base != 8 && base != 16) throw std::invalid_argument("base must be 2, 8, 10 or 16");
+    if (ParsePow2(text, base, result)) return true;
+    result = FullInt();
+    return false;
 }
 
 bool FullInt::TryParse(std::string_view text, FullInt& result)
@@ -1303,7 +1336,7 @@ bool FullInt::TryParse(std::string_view text, FullInt& result)
     {
         try
         {
-            result = FullIntEngine::ToFullInt(normalized);
+            result = detail::FullIntEngine::ToFullInt(normalized);
             return true;
         }
         catch (const std::invalid_argument&) {}   // (the digits are checked already: kept for safety)
@@ -1312,7 +1345,7 @@ bool FullInt::TryParse(std::string_view text, FullInt& result)
     return false;
 }
 
-std::string FullInt::ToString(int base) const { return FullIntEngine::ToString(*this, base); }
+std::string FullInt::ToString(int base) const { return detail::FullIntEngine::ToString(*this, base); }
 
 std::string FullInt::ToString(std::string_view format) const
 {
@@ -1324,33 +1357,34 @@ std::string FullInt::ToString(std::string_view format) const
         auto [ptr, ec] = std::from_chars(format.data() + 1, format.data() + format.size(), precision);
         if (ec != std::errc() || ptr != format.data() + format.size()) throw std::invalid_argument("FullInt: unsupported format");
     }
-    CSpan w = Words();
-    std::string digits;
     if (kind == 'D' || kind == 'd')
     {
-        digits = FullIntEngine::ToString(Abs(*this), 10);
+        std::string digits = detail::FullIntEngine::ToString(Abs(*this), 10);
+        if (digits.size() < precision) digits.insert(0, precision - digits.size(), '0');
+        return neg_ ? "-" + digits : digits;
     }
-    else if (kind == 'X' || kind == 'x' || kind == 'B' || kind == 'b')
+    if (kind != 'X' && kind != 'x' && kind != 'B' && kind != 'b') throw std::invalid_argument("FullInt: unsupported format");
+    // as C# and .NET's BigInteger: two's complement in the fewest digits that keep the sign (255 is
+    // "0FF", -255 "F01", 3 "011" in binary), padded with 0 or F / 1 up to the precision
+    int bits = (kind == 'X' || kind == 'x') ? 4 : 1;
+    const char* alphabet = kind == 'x' ? "0123456789abcdef" : "0123456789ABCDEF";
+    FullInt m = Abs(*this);
+    int64_t signBits = neg_ ? (m - FullInt(1)).GetBitLength() + 1 : m.GetBitLength() + 1;   // with the sign bit
+    int64_t count = (signBits + bits - 1) / bits;
+    if ((int64_t)precision > count) count = (int64_t)precision;
+    if (count * bits > INT32_MAX) throw std::overflow_error("FullInt: the text is too long");
+    FullInt t = neg_ ? (FullInt(1) << (int)(count * bits)) - m : m;   // the value mod base^count
+    CSpan w = t.Words();   // most significant first
+    std::string digits((size_t)count, '0');
+    uint64_t mask = (1ull << bits) - 1;
+    for (int64_t d = 0; d < count; d++)   // digit d from the low end
     {
-        int bits = (kind == 'X' || kind == 'x') ? 4 : 1;
-        const char* alphabet = kind == 'x' ? "0123456789abcdef" : "0123456789ABCDEF";
-        int perWord = 64 / bits;
-        uint64_t mask = (1ull << bits) - 1;
-        digits.reserve(w.size() * (size_t)perWord);
-        for (size_t i = 0; i < w.size(); i++)
-            for (int d = perWord - 1; d >= 0; d--)
-            {
-                unsigned digit = (unsigned)((w[i] >> (d * bits)) & mask);
-                if (digits.empty() && digit == 0 && !(i == w.size() - 1 && d == 0)) continue;
-                digits += alphabet[digit];
-            }
+        int64_t bit = d * bits;
+        size_t word = (size_t)(bit / 64);
+        unsigned v = word < w.size() ? (unsigned)((w[w.size() - 1 - word] >> (bit % 64)) & mask) : 0;
+        digits[(size_t)(count - 1 - d)] = alphabet[v];
     }
-    else
-    {
-        throw std::invalid_argument("FullInt: unsupported format");
-    }
-    if (digits.size() < precision) digits.insert(0, precision - digits.size(), '0');
-    return neg_ ? "-" + digits : digits;
+    return digits;
 }
 
 FullInt FullInt::FromBytes(std::span<const uint8_t> bytes, bool isUnsigned, bool isBigEndian)
@@ -1586,9 +1620,9 @@ int64_t Log2(const FullInt& value)
 
 FullInt Clamp(const FullInt& value, const FullInt& min, const FullInt& max)
 {
-    if (FullIntEngine::Compare(min, max) > 0) throw std::invalid_argument("Clamp: min is greater than max.");
-    if (FullIntEngine::Compare(value, min) < 0) return min;
-    if (FullIntEngine::Compare(value, max) > 0) return max;
+    if (detail::FullIntEngine::Compare(min, max) > 0) throw std::invalid_argument("Clamp: min is greater than max.");
+    if (detail::FullIntEngine::Compare(value, min) < 0) return min;
+    if (detail::FullIntEngine::Compare(value, max) > 0) return max;
     return value;
 }
 
@@ -1601,7 +1635,7 @@ FullInt CopySign(const FullInt& value, const FullInt& sign)
 // |x| vs |y|; equal magnitudes: the positive one is the larger
 static int CompareMagnitude(const FullInt& x, const FullInt& y)
 {
-    int c = FullIntEngine::Compare(Abs(x), Abs(y));
+    int c = detail::FullIntEngine::Compare(Abs(x), Abs(y));
     if (c != 0) return c;
     return x.IsNegative() == y.IsNegative() ? 0 : x.IsNegative() ? -1 : 1;
 }

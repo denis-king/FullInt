@@ -120,7 +120,7 @@ uint64_t ModWords(const uint64_t* a, size_t n, uint64_t d)
 
 } // namespace
 
-void FullIntEngine::multWordInto(FullInt& result, const FullInt& value, uint64_t w)
+void detail::FullIntEngine::multWordInto(FullInt& result, const FullInt& value, uint64_t w)
 {
     CSpan a = value.Words();
     size_t n = a.size();
@@ -181,7 +181,7 @@ void FullIntEngine::multWordInto(FullInt& result, const FullInt& value, uint64_t
     result.Normalize(negative);
 }
 
-uint64_t FullIntEngine::divRemWordInto(FullInt* quotient, const FullInt& value, uint64_t d)
+uint64_t detail::FullIntEngine::divRemWordInto(FullInt* quotient, const FullInt& value, uint64_t d)
 {
     if (d == 0) throw std::domain_error("division by zero");
     CSpan a = value.Words();

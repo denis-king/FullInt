@@ -120,7 +120,7 @@ void CheckPair(const FullInt& a, const FullInt& b)
         CHECK(Same(a / b, e.v), Desc("div", a, b));
         CHECK(Same(a % b, e2.v), Desc("mod", a, b));
         FullInt r;
-        FullInt q = fullnumerics::FullIntEngine::div(a, b, r);
+        FullInt q = fullnumerics::detail::FullIntEngine::div(a, b, r);
         CHECK(Same(q, e.v) && Same(r, e2.v), Desc("divrem", a, b));
     }
 
@@ -133,7 +133,7 @@ void CheckPair(const FullInt& a, const FullInt& b)
 
     int c = mpz_cmp(ma.v, mb.v);
     c = c < 0 ? -1 : c > 0 ? 1 : 0;
-    CHECK(fullnumerics::FullIntEngine::Compare(a, b) == c, Desc("compare", a, b));
+    CHECK(fullnumerics::detail::FullIntEngine::Compare(a, b) == c, Desc("compare", a, b));
     CHECK((a == b) == (c == 0) && (a < b) == (c < 0) && (a > b) == (c > 0), Desc("relational", a, b));
 }
 
@@ -150,14 +150,15 @@ void CheckSingle(const FullInt& a)
     std::vector<char> buf(mpz_sizeinbase(ma.v, 16) + 2);
     mpz_abs(e.v, ma.v);
     mpz_get_str(buf.data(), -16, e.v);   // upper case
-    CHECK(hex == std::string(a.IsNegative() ? "-0x" : "0x") + buf.data(), "ToString(16) " + hex.substr(0, 40));
-    CHECK(FullInt::Parse(hex) == a, "Parse(hex) " + hex.substr(0, 40));
+    CHECK(hex == std::string(a.IsNegative() ? "-" : "") + buf.data(), "ToString(16) " + hex.substr(0, 40));
+    CHECK(FullInt::Parse(hex, 16) == a, "Parse(hex, 16) " + hex.substr(0, 40));
 
     for (int base : { 2, 8 })
     {
         std::vector<char> b2(mpz_sizeinbase(ma.v, base) + 2);
         mpz_get_str(b2.data(), base, ma.v);
         CHECK(a.ToString(base) == b2.data(), "ToString(" + std::to_string(base) + ")");
+        CHECK(FullInt::Parse(b2.data(), base) == a, "Parse(text, " + std::to_string(base) + ")");
     }
     std::string absText = Abs(a).ToString();
     CHECK(FullInt::Parse(std::string(a.IsNegative() ? "-000" : "000") + absText) == a, "Parse: leading zeros are decimal");
@@ -940,7 +941,11 @@ void EdgeCases()
     CHECK((FullInt(-3) * FullInt(0)).IsNegative() == false, "-3 * 0 not negative");
     CHECK(FullInt(INT64_MIN).ToString() == "-9223372036854775808", "INT64_MIN");
     CHECK(FullInt(UINT64_MAX).ToString() == "18446744073709551615", "UINT64_MAX");
-    CHECK(FullInt::Parse("0x1F") == FullInt(31), "0x prefix");
+    {
+        bool threw = false;   // decimal only, as C# Parse: hexadecimal through Parse(text, 16)
+        try { (void)FullInt::Parse("0x1F"); } catch (const std::invalid_argument&) { threw = true; }
+        CHECK(threw && FullInt::Parse("1f", 16) == FullInt(31) && FullInt::Parse("-1F", 16) == FullInt(-31), "no 0x prefix");
+    }
     CHECK(FullInt::Parse("017") == FullInt(17) && FullInt::Parse("-08") == FullInt(-8), "leading zeros: decimal, no octal");
 
     bool threw = false;
@@ -973,7 +978,7 @@ void EdgeCases()
     }
     {
         uint8_t le[] = { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09 };
-        CHECK((-FullInt::FromBytes(le, true)).ToString(16) == "-0x90807060504030201", "FromBytes");
+        CHECK((-FullInt::FromBytes(le, true)).ToString(16) == "-90807060504030201", "FromBytes");
     }
 
     Mpz e;
@@ -1952,7 +1957,7 @@ static void CompareKernels()
                     if (a[0] == 0 || b[0] == 0) continue;   // normalized numbers only
                     FullInt fa(na, fullnumerics::CSpan(a)), fb(nb, fullnumerics::CSpan(b));
                     int want = na != nb ? (na ? -1 : 1) : (na ? -expect : expect);
-                    CHECK(fullnumerics::FullIntEngine::Compare(fa, fb) == want, "Compare objects");
+                    CHECK(fullnumerics::detail::FullIntEngine::Compare(fa, fb) == want, "Compare objects");
                 }
 #elif FULLINT_X86
                 if (fullnumerics::Cpu::Has(fullnumerics::Cpu::Sse2))
@@ -2043,20 +2048,36 @@ void ApiChecks()
             CHECK(!v.TryWriteBytes(shortB, n, false, be) && n == 0, "TryWriteBytes short");
         }
 
-        // formats: X / x / B / D with a width, against GMP
-        std::vector<char> buf(mpz_sizeinbase(mag.v, 2) + 3);
+        // formats: X / x / B in two's complement (as C# / BigInteger), D with a width, against GMP:
+        // the value mod base^count, count the fewest digits that keep the sign
         std::string sign = v.IsNegative() ? "-" : "";
-        mpz_get_str(buf.data(), 16, mag.v);
-        std::string hexLower = buf.data(), hexUpper = hexLower;
-        for (auto& c : hexUpper) c = (char)std::toupper((unsigned char)c);
-        CHECK(v.ToString("X") == sign + hexUpper && v.ToString("x") == sign + hexLower, "format X");
-        mpz_get_str(buf.data(), 2, mag.v);
-        CHECK(v.ToString("B") == sign + std::string(buf.data()), "format B");
+        auto twos = [&](int bits, bool lower, size_t least) {
+            Mpz t, one;
+            size_t signBits;
+            if (v.IsNegative()) { mpz_sub_ui(t.v, mag.v, 1); signBits = (mpz_sgn(t.v) == 0 ? 0 : mpz_sizeinbase(t.v, 2)) + 1; }
+            else signBits = (mpz_sgn(mag.v) == 0 ? 0 : mpz_sizeinbase(mag.v, 2)) + 1;
+            size_t count = std::max((signBits + bits - 1) / bits, least);
+            if (v.IsNegative()) { mpz_set_ui(one.v, 1); mpz_mul_2exp(t.v, one.v, count * bits); mpz_sub(t.v, t.v, mag.v); }
+            else mpz_set(t.v, mag.v);
+            std::vector<char> b(count * bits + 3);
+            mpz_get_str(b.data(), bits == 4 ? (lower ? 16 : -16) : 2, t.v);
+            std::string s = b.data();
+            if (s == "0") s.clear();
+            return std::string(count - s.size(), '0') + s;
+        };
+        CHECK(v.ToString("X") == twos(4, false, 0) && v.ToString("x") == twos(4, true, 0), "format X (two's complement)");
+        CHECK(v.ToString("B") == twos(1, false, 0), "format B (two's complement)");
+        CHECK(v.ToString("X40") == twos(4, false, 40), "format X40");
         std::string dec = MpzDec(mag.v);
         std::string padded = dec.size() < 50 ? std::string(50 - dec.size(), '0') + dec : dec;
         CHECK(v.ToString("D50") == sign + padded && v.ToString("D") == v.ToString(), "format D");
         CHECK(v.Sign() == mpz_sgn(m.v) && v.IsEven() == (mpz_even_p(m.v) != 0), "Sign, IsEven");
     }
+
+    CHECK(FullInt(255).ToString("X") == "0FF" && FullInt(-255).ToString("X") == "F01" && FullInt(-1).ToString("X") == "F" &&
+          FullInt(-128).ToString("X") == "80" && FullInt(127).ToString("x") == "7f" && FullInt(0).ToString("X") == "0" &&
+          FullInt(3).ToString("B") == "011" && FullInt(-1).ToString("B") == "1" && FullInt(-1).ToString("X4") == "FFFF",
+          "X / B as BigInteger");
 
     // conversions to the integer types
     CHECK((int64_t)FullInt(INT64_MIN) == INT64_MIN && (int64_t)FullInt(INT64_MAX) == INT64_MAX, "int64 ends");
@@ -2070,8 +2091,8 @@ void ApiChecks()
     CHECK((int8_t)FullInt(-128) == -128, "int8 min");
 
     // Parse / TryParse
-    CHECK(FullInt::Parse("  +42 ") == FullInt(42) && FullInt::Parse("-0xff") == FullInt(-255), "Parse forms");
-    for (const char* bad : { "", " ", "-", "+", "12a", "1 2", "0x", "0xG", "--1", "+-1", "-+1", "++1", "- 1", "1.5", "1e5", "x1f" })
+    CHECK(FullInt::Parse("  +42 ") == FullInt(42) && FullInt::Parse(" -ff ", 16) == FullInt(-255), "Parse forms");
+    for (const char* bad : { "", " ", "-", "+", "12a", "1 2", "0x", "0xG", "0x1F", "-0xff", "--1", "+-1", "-+1", "++1", "- 1", "1.5", "1e5", "x1f" })
     {
         FullInt r(7);
         CHECK(!FullInt::TryParse(bad, r) && r.IsZero(), std::string("TryParse rejects '") + bad + "'");

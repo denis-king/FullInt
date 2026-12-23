@@ -37,7 +37,7 @@
 
 namespace fullnumerics {
 
-class FullIntEngine;
+namespace detail { class FullIntEngine; }
 
 // The order of the words in FromWords / ToWords / TryWriteWords (the bytes inside a word are the
 // machine's own)
@@ -160,15 +160,20 @@ public:
     std::vector<uint64_t> ToWords(WordOrder order) const;
     bool TryWriteWords(std::span<uint64_t> destination, size_t& wordsWritten, WordOrder order) const noexcept;
 
-    // Decimal digits with an optional sign ('-' or '+'), white space around allowed; "0x..." is
-    // hexadecimal; leading zeros are decimal ("017" is 17). std::invalid_argument for anything else.
+    // Decimal digits with an optional sign ('-' or '+'), white space around allowed; leading zeros
+    // are decimal ("017" is 17), as C# Parse. std::invalid_argument for anything else ("0x1F" too).
     static FullInt Parse(std::string_view text);
     static bool TryParse(std::string_view text, FullInt& result);
+    // A sign and the digits of base 2, 8, 10 or 16 (either case), no prefix: the magnitude's digits,
+    // as ToString(base) writes them (GMP's mpz_set_str with that base)
+    static FullInt Parse(std::string_view text, int base);
+    static bool TryParse(std::string_view text, int base, FullInt& result);
 
-    // base 10 (default), 16 ("0x" + upper-case hex), 8 or 2
+    // base 10 (default), 16 (upper case), 8 or 2: a '-' and the magnitude's digits, no prefix
     std::string ToString(int base = 10) const;
-    // as C#: "D" decimal, "X" / "x" hexadecimal, "B" binary; a number after the letter is the
-    // least number of digits; a negative value is '-' and the magnitude's digits
+    // as C# and BigInteger: "D" decimal; "X" / "x" hexadecimal and "B" binary in two's complement,
+    // the fewest digits that keep the sign (255 "0FF", -255 "F01"); a number after the letter is
+    // the least number of digits (padded with 0, or F / 1 for a negative value)
     std::string ToString(std::string_view format) const;
 
     FullInt(const FullInt& other) { CopyFrom(other); }
@@ -224,11 +229,13 @@ public:
         if (m > (uint64_t)std::numeric_limits<T>::max()) throw std::overflow_error("FullInt: out of range");
         return (T)m;
     }
+    // A read-only view of the magnitude's words, most significant first, valid until the value
+    // changes (GMP's mpz_limbs_read); Length() is their count (GetWordCount as uint32_t)
     uint32_t Length() const noexcept { return size_; }
     CSpan Words() const noexcept { return CSpan(Data(), size_); }
 
 private:
-    friend class FullIntEngine;
+    friend class detail::FullIntEngine;
     friend bool operator==(const FullInt& a, const FullInt& b) noexcept;
     friend struct std::hash<FullInt>;
 
@@ -362,6 +369,8 @@ private:
 
 // The operations (C# FullIntEngine; static, no instance). The thin public entry points
 // hold the one-word paths inline; the general paths are out of line (FullIntEngine.cpp).
+namespace detail   // the operations behind the API: internal, not part of it (may change in any release)
+{
 class FullIntEngine
 {
 public:
@@ -596,38 +605,39 @@ private:
 
     friend class FullInt;
 };
+}  // namespace detail
 
-inline FullInt operator+(const FullInt& a, const FullInt& b) { return FullIntEngine::add(a, b); }
-inline FullInt operator-(const FullInt& a, const FullInt& b) { return FullIntEngine::sub(a, b); }
-inline FullInt operator*(const FullInt& a, const FullInt& b) { return FullIntEngine::mult(a, b); }
-inline FullInt operator/(const FullInt& a, const FullInt& b) { return FullIntEngine::div(a, b); }
-inline FullInt operator%(const FullInt& a, const FullInt& b) { return FullIntEngine::mod(a, b); }
-inline FullInt operator-(const FullInt& a) { return FullIntEngine::negate(a); }
+inline FullInt operator+(const FullInt& a, const FullInt& b) { return detail::FullIntEngine::add(a, b); }
+inline FullInt operator-(const FullInt& a, const FullInt& b) { return detail::FullIntEngine::sub(a, b); }
+inline FullInt operator*(const FullInt& a, const FullInt& b) { return detail::FullIntEngine::mult(a, b); }
+inline FullInt operator/(const FullInt& a, const FullInt& b) { return detail::FullIntEngine::div(a, b); }
+inline FullInt operator%(const FullInt& a, const FullInt& b) { return detail::FullIntEngine::mod(a, b); }
+inline FullInt operator-(const FullInt& a) { return detail::FullIntEngine::negate(a); }
 inline FullInt operator+(const FullInt& a) { return a; }
-inline FullInt operator&(const FullInt& a, const FullInt& b) { return FullIntEngine::And(a, b); }
-inline FullInt operator|(const FullInt& a, const FullInt& b) { return FullIntEngine::Or(a, b); }
-inline FullInt operator^(const FullInt& a, const FullInt& b) { return FullIntEngine::Xor(a, b); }
-inline FullInt operator~(const FullInt& a) { return FullIntEngine::Not(a); }
-inline FullInt operator<<(const FullInt& a, int shift) { return FullIntEngine::shiftLeft(a, shift); }
-inline FullInt operator>>(const FullInt& a, int shift) { return FullIntEngine::shiftRight(a, shift); }
+inline FullInt operator&(const FullInt& a, const FullInt& b) { return detail::FullIntEngine::And(a, b); }
+inline FullInt operator|(const FullInt& a, const FullInt& b) { return detail::FullIntEngine::Or(a, b); }
+inline FullInt operator^(const FullInt& a, const FullInt& b) { return detail::FullIntEngine::Xor(a, b); }
+inline FullInt operator~(const FullInt& a) { return detail::FullIntEngine::Not(a); }
+inline FullInt operator<<(const FullInt& a, int shift) { return detail::FullIntEngine::shiftLeft(a, shift); }
+inline FullInt operator>>(const FullInt& a, int shift) { return detail::FullIntEngine::shiftRight(a, shift); }
 
 // GMP style: result = a op b into result's buffer (no new number per call in a loop);
 // result may be a or b
 #if !FULLINT_X86
-inline void Add(FullInt& result, const FullInt& a, const FullInt& b) { FullIntEngine::addInto(result, a, b, false); }
-inline void Subtract(FullInt& result, const FullInt& a, const FullInt& b) { FullIntEngine::addInto(result, a, b, true); }
+inline void Add(FullInt& result, const FullInt& a, const FullInt& b) { detail::FullIntEngine::addInto(result, a, b, false); }
+inline void Subtract(FullInt& result, const FullInt& a, const FullInt& b) { detail::FullIntEngine::addInto(result, a, b, true); }
 #else
 // x86: result neither operand with room - one kernel on the objects (IntoObj.asm), the rest as on x64
 inline void Add(FullInt& result, const FullInt& a, const FullInt& b)
 {
-    if (Fullint64AddObjWIN(&result, &a, &b, 0) != 0) FullIntEngine::addInto(result, a, b, false);
+    if (Fullint64AddObjWIN(&result, &a, &b, 0) != 0) detail::FullIntEngine::addInto(result, a, b, false);
 }
 inline void Subtract(FullInt& result, const FullInt& a, const FullInt& b)
 {
-    if (Fullint64AddObjWIN(&result, &a, &b, 1) != 0) FullIntEngine::addInto(result, a, b, true);
+    if (Fullint64AddObjWIN(&result, &a, &b, 1) != 0) detail::FullIntEngine::addInto(result, a, b, true);
 }
 #endif
-inline void Multiply(FullInt& result, const FullInt& a, const FullInt& b) { FullIntEngine::multInto(result, a, b); }
+inline void Multiply(FullInt& result, const FullInt& a, const FullInt& b) { detail::FullIntEngine::multInto(result, a, b); }
 // by bits (not whole words) into a result with room - one kernel on the objects (IntoObj.asm)
 inline void ShiftLeft(FullInt& result, const FullInt& a, int shift)
 {
@@ -640,7 +650,7 @@ inline void ShiftLeft(FullInt& result, const FullInt& a, int shift)
     if (KernelChoice::LogicAvx2()) Fullint64ShlObjWIN_avx2(&result, &a, shift);
     else Fullint64ShlObjWIN(&result, &a, shift);
 #elif FULLINT_GENERIC_KERNELS
-    FullIntEngine::shiftLeftInto(result, a, shift);   // no object kernels here
+    detail::FullIntEngine::shiftLeftInto(result, a, shift);   // no object kernels here
 #else
 #if FULLINT_X64
     // System V: a kernel's entry sets up the frame its body expects (abi.inc), more than the
@@ -648,16 +658,16 @@ inline void ShiftLeft(FullInt& result, const FullInt& a, int shift)
     // GMP built for the CPU: 1-4 words 1.2 with the kernel)
     if (a.Length() < 8)
     {
-        FullIntEngine::shiftLeftInto(result, a, shift);
+        detail::FullIntEngine::shiftLeftInto(result, a, shift);
         return;
     }
     if (KernelChoice::LogicAvx2())
     {
-        if (Fullint64ShlObjWIN_avx2(&result, &a, shift) != 0) FullIntEngine::shiftLeftInto(result, a, shift);
+        if (Fullint64ShlObjWIN_avx2(&result, &a, shift) != 0) detail::FullIntEngine::shiftLeftInto(result, a, shift);
         return;
     }
 #endif
-    if (Fullint64ShlObjWIN(&result, &a, shift) != 0) FullIntEngine::shiftLeftInto(result, a, shift);
+    if (Fullint64ShlObjWIN(&result, &a, shift) != 0) detail::FullIntEngine::shiftLeftInto(result, a, shift);
 #endif
 }
 // by 1-63 bits of a non-negative number into a result with room: with AVX2 one kernel on the
@@ -678,7 +688,7 @@ inline void ShiftRight(FullInt& result, const FullInt& a, int shift)
     // loop is ahead: Zen 3 in Docker, 1-4 words 3-4 ns against 4-7 with the kernel)
     if (a.Length() >= 8 && KernelChoice::LogicAvx2() && Fullint64ShrObjWIN_avx2(&result, &a, shift) == 0) return;
 #endif
-    FullIntEngine::shiftRightInto(result, a, shift);
+    detail::FullIntEngine::shiftRightInto(result, a, shift);
 }
 // the non-negative case on the objects in one kernel (x64 / x86 IntoObj.asm), the rest in C++
 inline void And(FullInt& result, const FullInt& a, const FullInt& b)
@@ -688,56 +698,56 @@ inline void And(FullInt& result, const FullInt& a, const FullInt& b)
     // loop (a call in front of it slowed 64-1024 words 7-9%). x86: the kernel at any length.
     if (a.Length() > 32 && b.Length() > 32)
     {
-        FullIntEngine::bitwiseInto(result, 0, a, b);
+        detail::FullIntEngine::bitwiseInto(result, 0, a, b);
         return;
     }
 #endif
 #if FULLINT_GENERIC_KERNELS
-    FullIntEngine::bitwiseInto(result, 0, a, b);   // no object kernels here
+    detail::FullIntEngine::bitwiseInto(result, 0, a, b);   // no object kernels here
 #else
-    if (Fullint64AndObjWIN(&result, &a, &b) != 0) FullIntEngine::bitwiseInto(result, 0, a, b);
+    if (Fullint64AndObjWIN(&result, &a, &b) != 0) detail::FullIntEngine::bitwiseInto(result, 0, a, b);
 #endif
 }
-inline void Or(FullInt& result, const FullInt& a, const FullInt& b) { FullIntEngine::bitwiseInto(result, 1, a, b); }
-inline void Xor(FullInt& result, const FullInt& a, const FullInt& b) { FullIntEngine::bitwiseInto(result, 2, a, b); }
+inline void Or(FullInt& result, const FullInt& a, const FullInt& b) { detail::FullIntEngine::bitwiseInto(result, 1, a, b); }
+inline void Xor(FullInt& result, const FullInt& a, const FullInt& b) { detail::FullIntEngine::bitwiseInto(result, 2, a, b); }
 // truncating, as / and %
-inline void Divide(FullInt& result, const FullInt& a, const FullInt& b) { FullIntEngine::divRemInto(&result, nullptr, a, b); }
-inline void Remainder(FullInt& result, const FullInt& a, const FullInt& b) { FullIntEngine::divRemInto(nullptr, &result, a, b); }
+inline void Divide(FullInt& result, const FullInt& a, const FullInt& b) { detail::FullIntEngine::divRemInto(&result, nullptr, a, b); }
+inline void Remainder(FullInt& result, const FullInt& a, const FullInt& b) { detail::FullIntEngine::divRemInto(nullptr, &result, a, b); }
 // quotient and remainder in one division (different numbers; either may be an operand)
 inline void DivRem(FullInt& quotient, FullInt& remainder, const FullInt& a, const FullInt& b)
 {
     if (&quotient == &remainder) throw std::invalid_argument("The quotient and the remainder must be different numbers.");
-    FullIntEngine::divRemInto(&quotient, &remainder, a, b);
+    detail::FullIntEngine::divRemInto(&quotient, &remainder, a, b);
 }
 // one word: result = a · w (result may be a)
-inline void Multiply(FullInt& result, const FullInt& a, uint64_t w) { FullIntEngine::multWordInto(result, a, w); }
+inline void Multiply(FullInt& result, const FullInt& a, uint64_t w) { detail::FullIntEngine::multWordInto(result, a, w); }
 // a signed factor (a negative int would otherwise turn into 2^64 - |w|): the general product when negative
 template <class T, std::enable_if_t<std::is_integral_v<T> && std::is_signed_v<T>, int> = 0>
 inline void Multiply(FullInt& result, const FullInt& a, T w)
 {
-    if (w >= 0) FullIntEngine::multWordInto(result, a, uint64_t(w));
+    if (w >= 0) detail::FullIntEngine::multWordInto(result, a, uint64_t(w));
     else Multiply(result, a, FullInt(static_cast<long long>(w)));
 }
 // one word: quotient = a / d truncated toward zero (the sign of a; quotient may be &a, or null for
 // the remainder alone), the remainder's magnitude |a| mod d returned; std::domain_error for d = 0
-inline uint64_t DivRem(FullInt* quotient, const FullInt& a, uint64_t d) { return FullIntEngine::divRemWordInto(quotient, a, d); }
+inline uint64_t DivRem(FullInt* quotient, const FullInt& a, uint64_t d) { return detail::FullIntEngine::divRemWordInto(quotient, a, d); }
 // a signed divisor: std::out_of_range when negative (it would otherwise turn into 2^64 - |d|)
 template <class T, std::enable_if_t<std::is_integral_v<T> && std::is_signed_v<T>, int> = 0>
 inline uint64_t DivRem(FullInt* quotient, const FullInt& a, T d)
 {
     if (d < 0) throw std::out_of_range("The divisor must be non-negative.");
-    return FullIntEngine::divRemWordInto(quotient, a, uint64_t(d));
+    return detail::FullIntEngine::divRemWordInto(quotient, a, uint64_t(d));
 }
 
 // compound assignment: in place where the operation allows it (+, - in a's own buffer)
-inline FullInt& operator+=(FullInt& a, const FullInt& b) { FullIntEngine::addInto(a, a, b, false); return a; }
-inline FullInt& operator-=(FullInt& a, const FullInt& b) { FullIntEngine::addInto(a, a, b, true); return a; }
-inline FullInt& operator*=(FullInt& a, const FullInt& b) { FullIntEngine::multInto(a, a, b); return a; }
+inline FullInt& operator+=(FullInt& a, const FullInt& b) { detail::FullIntEngine::addInto(a, a, b, false); return a; }
+inline FullInt& operator-=(FullInt& a, const FullInt& b) { detail::FullIntEngine::addInto(a, a, b, true); return a; }
+inline FullInt& operator*=(FullInt& a, const FullInt& b) { detail::FullIntEngine::multInto(a, a, b); return a; }
 inline FullInt& operator/=(FullInt& a, const FullInt& b) { return a = a / b; }
 inline FullInt& operator%=(FullInt& a, const FullInt& b) { return a = a % b; }
-inline FullInt& operator&=(FullInt& a, const FullInt& b) { FullIntEngine::bitwiseInto(a, 0, a, b); return a; }
-inline FullInt& operator|=(FullInt& a, const FullInt& b) { FullIntEngine::bitwiseInto(a, 1, a, b); return a; }
-inline FullInt& operator^=(FullInt& a, const FullInt& b) { FullIntEngine::bitwiseInto(a, 2, a, b); return a; }
+inline FullInt& operator&=(FullInt& a, const FullInt& b) { detail::FullIntEngine::bitwiseInto(a, 0, a, b); return a; }
+inline FullInt& operator|=(FullInt& a, const FullInt& b) { detail::FullIntEngine::bitwiseInto(a, 1, a, b); return a; }
+inline FullInt& operator^=(FullInt& a, const FullInt& b) { detail::FullIntEngine::bitwiseInto(a, 2, a, b); return a; }
 inline FullInt& operator<<=(FullInt& a, int shift) { return a = a << shift; }
 inline FullInt& operator>>=(FullInt& a, int shift) { return a = a >> shift; }
 inline FullInt& operator++(FullInt& a) { return a += FullInt(1); }
@@ -752,16 +762,16 @@ inline bool operator==(const FullInt& a, const FullInt& b) noexcept
 }
 inline std::strong_ordering operator<=>(const FullInt& a, const FullInt& b) noexcept
 {
-    return FullIntEngine::Compare(a, b) <=> 0;
+    return detail::FullIntEngine::Compare(a, b) <=> 0;
 }
 
 // exponent >= 0 (std::out_of_range otherwise)
-inline FullInt Pow(const FullInt& value, int exponent) { return FullIntEngine::pow(value, FullInt(exponent)); }
-inline FullInt Abs(const FullInt& value) { return FullIntEngine::abs(value); }
+inline FullInt Pow(const FullInt& value, int exponent) { return detail::FullIntEngine::pow(value, FullInt(exponent)); }
+inline FullInt Abs(const FullInt& value) { return detail::FullIntEngine::abs(value); }
 // the truncated quotient and the remainder (the sign of the dividend), as / and %
 inline FullInt DivRem(const FullInt& dividend, const FullInt& divisor, FullInt& remainder)
 {
-    return FullIntEngine::div(dividend, divisor, remainder);
+    return detail::FullIntEngine::div(dividend, divisor, remainder);
 }
 
 // rounded division and the powers of 10 (src/Rounding.cpp, as C# FullInt.Rounding.cs):
@@ -779,8 +789,8 @@ void DivRemByPow10(FullInt& quotient, FullInt& remainder, const FullInt& value, 
 
 // as C#: Max / Min / Clamp / CopySign / the magnitudes return values (copies); Clamp throws
 // std::invalid_argument for min > max
-inline FullInt Max(const FullInt& a, const FullInt& b) { return FullIntEngine::Compare(a, b) >= 0 ? a : b; }
-inline FullInt Min(const FullInt& a, const FullInt& b) { return FullIntEngine::Compare(a, b) <= 0 ? a : b; }
+inline FullInt Max(const FullInt& a, const FullInt& b) { return detail::FullIntEngine::Compare(a, b) >= 0 ? a : b; }
+inline FullInt Min(const FullInt& a, const FullInt& b) { return detail::FullIntEngine::Compare(a, b) <= 0 ? a : b; }
 FullInt Clamp(const FullInt& value, const FullInt& min, const FullInt& max);
 FullInt CopySign(const FullInt& value, const FullInt& sign);   // a zero sign counts as positive
 FullInt MaxMagnitude(const FullInt& x, const FullInt& y);      // equal magnitudes: the positive one
@@ -814,7 +824,7 @@ FullInt ModPow(const FullInt& value, const FullInt& exponent, const FullInt& mod
 // in [0, |modulus|); std::domain_error for modulus 0 or no inverse (TryModInverse: false)
 FullInt ModInverse(const FullInt& value, const FullInt& modulus);
 bool TryModInverse(const FullInt& value, const FullInt& modulus, FullInt& result);
-int JacobiSymbol(const FullInt& a, const FullInt& n);   // std::invalid_argument unless n is odd and positive
+int JacobiSymbol(const FullInt& a, const FullInt& n);   // std::out_of_range unless n is odd and positive
 FullInt Factorial(int n);                               // std::out_of_range for n < 0
 FullInt Binomial(const FullInt& n, int k);              // 0 for k < 0 or k > n; std::out_of_range for n < 0
 bool IsProbablePrime(const FullInt& value, int rounds = 0);

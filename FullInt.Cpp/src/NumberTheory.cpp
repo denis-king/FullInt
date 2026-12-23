@@ -440,7 +440,7 @@ void Pack(std::vector<FullInt>& leaves, uint64_t& acc, uint64_t factor)
 
 int JacobiSymbol(const FullInt& a, const FullInt& n)
 {
-    if (n.IsNegative() || n.IsZero() || n.IsEven()) throw std::invalid_argument("n must be odd and positive.");
+    if (n.IsNegative() || n.IsZero() || n.IsEven()) throw std::out_of_range("n must be odd and positive.");
     return Jacobi(a, n);
 }
 

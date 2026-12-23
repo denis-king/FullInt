@@ -35,7 +35,9 @@ struct Cpu
 
     static int Detect() noexcept
     {
+#ifdef _MSC_VER
 #pragma warning(suppress : 4996)   // getenv: read once at start-up
+#endif
         const char* forced = std::getenv("FULLINT_CPU");
         if (forced != nullptr && std::strcmp(forced, "baseline") == 0) return 0;
 #if FULLINT_X64
@@ -73,7 +75,9 @@ struct Cpu
 
     static bool DetectArmNarrow() noexcept
     {
+#ifdef _MSC_VER
 #pragma warning(suppress : 4996)   // getenv: read once
+#endif
         const char* forced = std::getenv("FULLINT_ARM_CORE");
         if (forced != nullptr) return std::strcmp(forced, "narrow") == 0;
 #if FULLINT_ARM64

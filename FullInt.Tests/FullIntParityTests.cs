@@ -108,6 +108,38 @@ namespace FullNumerics.Tests
             Assert.ThrowsException<ArgumentNullException>(() => new FullInt((byte[])null!));
         }
 
+#if NET8_0_OR_GREATER   // against the modern BigInteger (.NET Framework's names its generic-math-era overloads differently)
+        [TestMethod]
+        public void ParameterNames_AsBigInteger()
+        {
+            // a call with named arguments that compiles against BigInteger compiles against FullInt:
+            // every public method with BigInteger's name and parameter types has its parameter names
+            Type Map(Type t) =>
+                t == typeof(FullInt) ? typeof(BigInteger)
+                : t.IsByRef && t.GetElementType() == typeof(FullInt) ? typeof(BigInteger).MakeByRefType()
+                : t;
+            var flags = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly;
+            var wrong = new System.Collections.Generic.List<string>();
+            int compared = 0;
+            foreach (var m in typeof(FullInt).GetMethods(flags))
+            {
+                if (m.Name.StartsWith("op_", StringComparison.Ordinal)) continue;   // operators take no named arguments
+                var ps = m.GetParameters();
+                var types = Array.ConvertAll(ps, p => Map(p.ParameterType));
+                var b = Array.Find(typeof(BigInteger).GetMethods(flags), c =>
+                    c.Name == m.Name && c.IsStatic == m.IsStatic && c.ReturnType == Map(m.ReturnType) &&
+                    System.Linq.Enumerable.SequenceEqual(Array.ConvertAll(c.GetParameters(), p => p.ParameterType), types));
+                if (b == null) continue;
+                compared++;
+                var bp = b.GetParameters();
+                for (int i = 0; i < ps.Length; i++)
+                    if (ps[i].Name != bp[i].Name) wrong.Add($"{m.Name}: {ps[i].Name} (BigInteger: {bp[i].Name})");
+            }
+            Assert.IsTrue(compared > 50, $"compared {compared}");
+            Assert.AreEqual(0, wrong.Count, string.Join("; ", wrong));
+        }
+#endif
+
         [TestMethod]
         public void Log_AgreesWithBigInteger()
         {

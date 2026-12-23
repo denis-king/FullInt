@@ -33,9 +33,9 @@ namespace FullNumerics
         /// 0 or F / 1). "N", "F", "C", "P", "E" as for the other integer types. Any other string is a
         /// custom format ("#,##0"), formatted by BigInteger.
         /// </summary>
-        public string ToString(string? format, IFormatProvider? formatProvider)
+        public string ToString(string? format, IFormatProvider? provider)
         {
-            var nfi = NumberFormatInfo.GetInstance(formatProvider);
+            var nfi = NumberFormatInfo.GetInstance(provider);
             if (string.IsNullOrEmpty(format)) return FormatDecimal(nfi, -1);
             if (!IsStandardFormat(format!, out char kind, out int precision))
                 return ((BigInteger)this).ToString(format, nfi);
@@ -289,7 +289,7 @@ namespace FullNumerics
         public static FullInt Parse(string value, NumberStyles style) => Parse(NotNull(value).AsSpan(), style, null);
         public static FullInt Parse(string value, IFormatProvider? provider) => Parse(NotNull(value).AsSpan(), NumberStyles.Integer, provider);
         public static FullInt Parse(string value, NumberStyles style, IFormatProvider? provider) => Parse(NotNull(value).AsSpan(), style, provider);
-        public static FullInt Parse(ReadOnlySpan<char> value, IFormatProvider? provider) => Parse(value, NumberStyles.Integer, provider);
+        public static FullInt Parse(ReadOnlySpan<char> s, IFormatProvider? provider) => Parse(s, NumberStyles.Integer, provider);
 
         private static string NotNull(string value) => value ?? throw new ArgumentNullException(nameof(value));
 
@@ -311,8 +311,8 @@ namespace FullNumerics
 
         public static bool TryParse(string? value, out FullInt result) => TryParse(value.AsSpan(), NumberStyles.Integer, null, out result);
         public static bool TryParse(ReadOnlySpan<char> value, out FullInt result) => TryParse(value, NumberStyles.Integer, null, out result);
-        public static bool TryParse(string? value, IFormatProvider? provider, out FullInt result) => TryParse(value.AsSpan(), NumberStyles.Integer, provider, out result);
-        public static bool TryParse(ReadOnlySpan<char> value, IFormatProvider? provider, out FullInt result) => TryParse(value, NumberStyles.Integer, provider, out result);
+        public static bool TryParse(string? s, IFormatProvider? provider, out FullInt result) => TryParse(s.AsSpan(), NumberStyles.Integer, provider, out result);
+        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider? provider, out FullInt result) => TryParse(s, NumberStyles.Integer, provider, out result);
         public static bool TryParse(string? value, NumberStyles style, IFormatProvider? provider, out FullInt result) => TryParse(value.AsSpan(), style, provider, out result);
 
         /// <inheritdoc cref="Parse(ReadOnlySpan{char}, NumberStyles, IFormatProvider?)"/>

@@ -33,6 +33,7 @@ namespace FullNumerics
         /// </summary>
         public static FullInt Divide(FullInt dividend, FullInt divisor, RoundingMode mode)
         {
+            ThrowIfNull(dividend, nameof(dividend)); ThrowIfNull(divisor, nameof(divisor));
             var r = new FullInt(0);
             _engine.divideRoundedInto(r, dividend, divisor, mode);
             return r;
@@ -40,11 +41,12 @@ namespace FullNumerics
 
         /// <summary>result = dividend / divisor rounded by mode; result may be an operand.</summary>
         public static void Divide(FullInt result, FullInt dividend, FullInt divisor, RoundingMode mode)
-            => _engine.divideRoundedInto(result, dividend, divisor, mode);
+            { ThrowIfNull(result, nameof(result)); ThrowIfNull(dividend, nameof(dividend)); ThrowIfNull(divisor, nameof(divisor)); _engine.divideRoundedInto(result, dividend, divisor, mode); }
 
         /// <summary>value · 10^exponent; ArgumentOutOfRangeException for a negative exponent.</summary>
         public static FullInt MultiplyByPow10(FullInt value, int exponent)
         {
+            ThrowIfNull(value, nameof(value));
             var r = new FullInt(0);
             _engine.multiplyByPow10Into(r, value, exponent);
             return r;
@@ -52,11 +54,12 @@ namespace FullNumerics
 
         /// <summary>result = value · 10^exponent; result may be value.</summary>
         public static void MultiplyByPow10(FullInt result, FullInt value, int exponent)
-            => _engine.multiplyByPow10Into(result, value, exponent);
+            { ThrowIfNull(result, nameof(result)); ThrowIfNull(value, nameof(value)); _engine.multiplyByPow10Into(result, value, exponent); }
 
         /// <summary>value / 10^exponent rounded by mode; ArgumentOutOfRangeException for a negative exponent.</summary>
         public static FullInt DivideByPow10(FullInt value, int exponent, RoundingMode mode)
         {
+            ThrowIfNull(value, nameof(value));
             var r = new FullInt(0);
             _engine.divideByPow10Into(r, value, exponent, mode);
             return r;
@@ -64,7 +67,7 @@ namespace FullNumerics
 
         /// <summary>result = value / 10^exponent rounded by mode; result may be value.</summary>
         public static void DivideByPow10(FullInt result, FullInt value, int exponent, RoundingMode mode)
-            => _engine.divideByPow10Into(result, value, exponent, mode);
+            { ThrowIfNull(result, nameof(result)); ThrowIfNull(value, nameof(value)); _engine.divideByPow10Into(result, value, exponent, mode); }
 
         /// <summary>
         /// The quotient by 10^exponent truncated toward zero and the remainder (the sign of value),
@@ -72,6 +75,7 @@ namespace FullNumerics
         /// </summary>
         public static (FullInt Quotient, FullInt Remainder) DivRemByPow10(FullInt value, int exponent)
         {
+            ThrowIfNull(value, nameof(value));
             FullInt q = new FullInt(0), r = new FullInt(0);
             _engine.divRemByPow10Into(q, r, value, exponent);
             return (q, r);
@@ -83,8 +87,7 @@ namespace FullNumerics
         /// </summary>
         public static void DivRemByPow10(FullInt quotient, FullInt remainder, FullInt value, int exponent)
         {
-            if (quotient is null) throw new ArgumentNullException(nameof(quotient));
-            if (remainder is null) throw new ArgumentNullException(nameof(remainder));
+            ThrowIfNull(quotient, nameof(quotient)); ThrowIfNull(remainder, nameof(remainder)); ThrowIfNull(value, nameof(value));
             _engine.divRemByPow10Into(quotient, remainder, value, exponent);
         }
     }
