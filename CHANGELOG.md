@@ -6,7 +6,18 @@ Release. Within a section: **Breaking changes** first (before 1.0.0 allowed in a
 it only in a new major version, an API first marked `[Obsolete]` in a minor one), then Added,
 Changed, Fixed, and a line for each of .NET and C++ ("no changes" when it has none).
 
-## Unreleased
+## 1.0.0-preview.3
+
+The third preview: the API settled for 1.0. Number theory in both languages (GCD and the extended
+GCD with the half gcd, `ModPow` with an assembly Montgomery kernel, integer roots, Baillie-PSW
+primality, the Jacobi symbol, factorials and binomials), the decimal-scaling primitives FullDecimal
+is built on (`RoundingMode`, the powers of 10, the decimal digit count, the one-word operations),
+and the changes of the December audit: the API decisions that could not be made after 1.0 (below,
+"Breaking changes"), the fixes, the tests at the shipped thresholds and under threads. Against GMP
+(C++, x64; GMP's time = 1): GCD 1.0-1.4x from 8 words (0.86-0.96 at 16 384), `ModPow` 1.05x at 2
+words, the extended GCD 1.6-1.9x up to 128 words and 0.8-1.3x beyond, the Jacobi symbol 1.1-1.5x
+from 4 words; against
+`BigInteger` (.NET 10) `ModPow` 4.5-14x faster at 2-8 words, GCD 5x at 4096.
 
 ### Breaking changes
 

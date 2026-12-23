@@ -12,7 +12,7 @@ project(FullInt VERSION 1.0.0 LANGUAGES CXX)
 # the pre-release part of this version ("" for a release): PROJECT_VERSION and it make the version
 # of CHANGELOG.md's "## <version>", the NuGet package's (FullInt.Core.csproj) and the one a tuning
 # profile records - the publish workflow checks that the three agree
-set(FULLINT_VERSION_SUFFIX "-preview.2")
+set(FULLINT_VERSION_SUFFIX "-preview.3")
 # include/fullnumerics/Version.h carries the same numbers for the compiler
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/fullnumerics/Version.h" _fullint_v REGEX "^#define FULLINT_VERSION_(MAJOR|MINOR|PATCH) ")
 string(REGEX REPLACE ".*MAJOR ([0-9]+).*MINOR ([0-9]+).*PATCH ([0-9]+).*" "\\1.\\2.\\3" _fullint_v "${_fullint_v}")

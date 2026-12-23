@@ -116,7 +116,7 @@ struct Tuning
     // library uses the same file (each library its own section).
     static std::string DefaultProfilePath();
 
-    // This library's version, as a profile's section records it ("1.0.0-preview.2": CMake's project
+    // This library's version, as a profile's section records it ("1.0.0-preview.3": CMake's project
     // version and FULLINT_VERSION_SUFFIX): the first-run tuning (EnsureProfile,
     // EnsureProfileInBackground, FULLINT_PROFILE=auto / background) tunes again when the section
     // is another version's - the thresholds move with the algorithms. An explicit Load takes any

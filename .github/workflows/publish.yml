@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'The version: 1.0.0-preview.2 (a preview) or 1.0.0 (a release)'
+        description: 'The version: 1.0.0-preview.3 (a preview) or 1.0.0 (a release)'
         required: true
         type: string
       nuget:
