@@ -64,6 +64,19 @@ namespace FullNumerics
                 if (el > er) right = Sticky(in right, er, in left, el, digits);
                 else if (er > el) left = Sticky(in left, el, in right, er, digits);
             }
+            else if (!left.IsZero || !right.IsZero)
+            {
+                // a zero operand: the sum is the other at the larger scale, which may add far more zeros
+                // than `digits` keeps; those are rounded away without being built
+                FullDecimal o = left.IsZero ? right : left;
+                long s = Math.Max(left.Scale, right.Scale);
+                if (o.Precision + (s - o.Scale) > digits)
+                {
+                    if (o.Precision > digits) return RoundToPrecision(o, digits, mode);
+                    int pad = digits - (int)o.Precision;
+                    return pad == 0 ? o : FromMantissa(FullInt.MultiplyByPow10(o.MantissaRef(), pad), CheckScale((long)o.Scale + pad), copy: false);
+                }
+            }
             return RoundToPrecision(left + right, digits, mode);
         }
 

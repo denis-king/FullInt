@@ -24,6 +24,10 @@ The first preview: the arithmetic of the type, C# and C++.
   `Log(8, 4) = 1.5`, `Pow(4, 0.5) = 2`).
 - `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Sinh`, `Cosh`, `Tanh`, `Asinh`, `Acosh`,
   `Atanh`, and the constants `Pi(digits)`, `E(digits)`: correctly rounded in every mode.
+- Extreme arguments answer at once or throw `OverflowException` before taking memory: exponents far
+  apart (`Atan2(1E+1000000000, 1)`), exact powers and logarithms of powers of ten, operands at the
+  scale limits, conversions far out of an integer type's range; a function's working precision is
+  bounded (an unrecognized exact case throws instead of running on).
 - Generic math on .NET 8: `INumber`, `ISignedNumber`, `IFloatingPoint` (constants at 19 digits),
   `CreateChecked` / `CreateSaturating` / `CreateTruncating`; `++` / `--`.
 - System.Text.Json on .NET 8: written as a string of the invariant text, read from a string or a

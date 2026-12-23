@@ -271,12 +271,13 @@ namespace FullNumerics
                     return x.IsNegative ? -RoundToPrecision(near, digits, NegateMode(mode, true)) : RoundToPrecision(near, digits, mode);
                 }
             }
+            if (f == Fn.Atan) return Atan2Core(in x, One, digits, mode);       // atan x = atan2(x, 1)
             long bits = StartBits(digits);
             while (true)
             {
                 if (TrigFixed(f, in x, bits, out FullInt a, out FullInt e, out long w, out long k) &&
                     TryRoundInterval(a, e, w, digits, mode, k, out FullDecimal r)) return r;
-                bits = NextBits(bits);
+                bits = NextBits(bits, digits);
             }
         }
 
@@ -300,10 +301,15 @@ namespace FullNumerics
             result = default;
             long ax = x.Precision - 1 - x.Scale;
             long grid = Math.Max(x.Scale, digits - ax + 1);
-            if (3 * ax + 3 > -grid - 2 || grid + 4 > MaxScale) return false;
-            var hair = new FullDecimal(0, 1, false, (int)(grid + 4));
+            if (3 * ax + 3 > -grid - 2) return false;
+            // near the scale limit the work moves t places up (rounding to significant digits does
+            // not depend on it) and the result t places back
+            long t = Math.Max(0, grid + 4 - MaxScale);
+            FullDecimal xs = t == 0 ? x : FromMantissa(x.MantissaRef(), (int)(x.Scale - t), copy: true);
+            var hair = new FullDecimal(0, 1, false, (int)(grid + 4 - t));
             bool up = above != x.IsNegative;                       // the value moves toward +∞
-            result = RoundToPrecision(up ? x + hair : x - hair, digits, mode);
+            FullDecimal r = RoundToPrecision(up ? xs + hair : xs - hair, digits, mode);
+            result = t == 0 ? r : FromMantissa(r.MantissaRef(), CheckScale(r.Scale + t), copy: true);
             return true;
         }
 
@@ -326,11 +332,11 @@ namespace FullNumerics
         // π·2^bits within 2 units; π/4 = 12·atan(1/49) + 32·atan(1/57) − 5·atan(1/239) + 12·atan(1/110443)
         private static FullInt PiFixed(long bits)
         {
-            CheckDigits(bits / 3);
+            CheckBits(bits);
             PiCache? c = s_pi;
             if (c is null || c.Bits < bits)
             {
-                long nb = Math.Max(bits, c is null ? 512 : c.Bits * 2);
+                long nb = Math.Max(bits, Math.Min(MaxWorkBits, c is null ? 512 : c.Bits * 2));
                 long w = nb + 2L * BitLength(nb) + 16;
                 FullInt a = AtanInverse(49, w), b = AtanInverse(57, w), cc = AtanInverse(239, w), d = AtanInverse(110443, w);
                 FullInt v = (a * 48 + b * 128 - cc * 20 + d * 48) >> (int)(w - nb);
@@ -367,7 +373,7 @@ namespace FullNumerics
             {
                 FullInt p = PiFixed(bits);
                 if (TryRoundInterval(negative ? -p : p, (FullInt)2, bits + halve, digits, mode, 0, out FullDecimal r)) return r;
-                bits = NextBits(bits);
+                bits = NextBits(bits, digits);
             }
         }
 
@@ -531,29 +537,93 @@ namespace FullNumerics
         {
             if (y.IsZero) return x.IsNegative ? PiCore(digits, mode, 0) : Zero;
             if (x.IsZero) return HalfPi(digits, mode, y.IsNegative);
-            // the exact ratio |y| / |x| · 2^W from the mantissas
-            long ay = y.Precision - 1 - y.Scale, ax = x.Precision - 1 - x.Scale;
-            long extra = !x.IsNegative && ay < ax ? (ax - ay) * 10 / 3 + 4 : 0;   // a tiny angle
+            // r = |y| / |x| = my·10^ds / mx with 10^(ar − 1) < r < 10^(ar + 1)
+            long ay = y.Precision - 1 - y.Scale, ax = x.Precision - 1 - x.Scale, ar = ay - ax;
+            long ds = (long)x.Scale - y.Scale;
+            FullInt my = FullInt.Abs(y.MantissaRef()), mx = FullInt.Abs(x.MantissaRef());
+            const double Log2Of10 = 3.3219280948873623;
             long bits = StartBits(digits);
+            if (!x.IsNegative && ar < 0)
+            {
+                // r a finite decimal (y = 1E-30000000, x = 1): atan r rounds as r moved a hair toward zero
+                // (the interval below would straddle r itself when r is a short decimal)
+                if (TryExactRatio(my, mx, ds, y.IsNegative, out FullDecimal exact) &&
+                    TryTinyOdd(in exact, digits, mode, above: false, out FullDecimal tiny)) return tiny;
+                // a tiny angle atan r = r·(1 − θ), 0 < θ < r²: while r² < 2^(−bits−10), the quotient my/mx
+                // to bits + 8 bits stands for r with the power of ten kept apart (never built)
+                while (-(ar + 1) * 2 * Log2Of10 >= bits + 10)
+                {
+                    long w = bits + 8 + mx.GetBitLength() - my.GetBitLength();
+                    CheckBits(Math.Abs(w));
+                    FullInt q = w >= 0 ? (my << (int)w) / mx : (my >> (int)-w) / mx;
+                    // q·2^(−w) ≤ my/mx < (q + 1)·2^(−w); θ moves it below by under q·2^(−bits−10) < 1 unit
+                    if (TryRoundInterval(y.IsNegative ? -q : q, (FullInt)2, w, digits, mode, ds, out FullDecimal r)) return r;
+                    bits = NextBits(bits, digits);
+                }
+            }
             while (true)
             {
-                long w = bits + extra + 16;
-                FullInt my = FullInt.Abs(y.MantissaRef()), mx = FullInt.Abs(x.MantissaRef());
-                long ds = (long)x.Scale - y.Scale;                  // |y|/|x| = my·10^ds / mx
-                if (ds >= 0) my = FullInt.MultiplyByPow10(my, (int)ds); else mx = FullInt.MultiplyByPow10(mx, (int)-ds);
-                bool ok = AtanRatio(my, FullInt.Zero, mx, FullInt.Zero, w, out FullInt a, out FullInt e);
-                if (ok)
+                long w = bits + 16;
+                FullInt a, e;
+                bool ok;
+                if ((ar - 1) * Log2Of10 >= w + 2)
                 {
-                    if (x.IsNegative)
+                    // r > 2^(w+2): atan r = π/2 − θ, 0 < θ < 1/r below a quarter unit (π − atan r = π/2 + θ)
+                    a = PiFixed(w) >> 1;
+                    e = (FullInt)2;
+                    ok = true;
+                }
+                else if (x.IsNegative && -(ar + 1) * Log2Of10 >= w + 2)
+                {
+                    // r < 2^(−w−2): π − atan r with atan r below a quarter unit
+                    a = PiFixed(w);
+                    e = (FullInt)3;
+                    ok = true;
+                }
+                else
+                {
+                    // here |ds| ≤ |ar| + the precisions, |ar| bounded by the bits: the powers of ten are small
+                    long extra = !x.IsNegative && ar < 0 ? -ar * 10 / 3 + 4 : 0;   // a tiny angle
+                    w += extra;
+                    CheckBits(w + Math.Abs(ds) * 10 / 3);
+                    FullInt ny = my, nx = mx;
+                    if (ds >= 0) ny = FullInt.MultiplyByPow10(ny, (int)ds); else nx = FullInt.MultiplyByPow10(nx, (int)-ds);
+                    ok = AtanRatio(ny, FullInt.Zero, nx, FullInt.Zero, w, out a, out e);
+                    if (ok && x.IsNegative)
                     {
                         a = PiFixed(w) - a;
                         e = e + 2;
                     }
+                }
+                if (ok)
+                {
                     if (y.IsNegative) a = -a;
                     if (TryRoundInterval(a, e, w, digits, mode, 0, out FullDecimal r)) return r;
                 }
-                bits = NextBits(bits);
+                bits = NextBits(bits, digits);
             }
+        }
+
+        // my·10^ds / mx as an exact decimal when it is one (the reduced denominator has only the
+        // factors 2 and 5); false otherwise or when it would be long
+        private static bool TryExactRatio(FullInt my, FullInt mx, long ds, bool negative, out FullDecimal result)
+        {
+            result = default;
+            FullInt g = FullInt.GreatestCommonDivisor(my, mx);
+            FullInt num = my / g, den = mx / g;
+            long i2 = (long)FullInt.TrailingZeroCount(den);
+            den >>= (int)i2;
+            long i5 = 0;
+            while (!den.IsOne && FullInt.DivRem(null, den, 5UL) == 0) { den = den / 5; i5++; }
+            if (!den.IsOne) return false;
+            long k = Math.Max(i2, i5);
+            if (k > 100_000) return false;
+            if (k > i2) num <<= (int)(k - i2);
+            if (k > i5) num *= FullInt.Pow(5, (int)(k - i5));
+            long scale = k - ds;
+            if (scale > MaxScale || scale < -MaxScale) return false;
+            result = FromMantissa(negative ? -num : num, (int)scale, copy: false);
+            return true;
         }
 
         // asin x = atan(x / √(1 − x²)), acos x = atan(√(1 − x²) / x) (π minus it for x < 0); 1 − x² is

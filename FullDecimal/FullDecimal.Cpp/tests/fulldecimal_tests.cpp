@@ -5,6 +5,7 @@
 #include <fullnumerics/FullDecimal.h>
 
 #include <bit>
+#include <chrono>
 #include <charconv>
 #include <cmath>
 #include <cstdio>
@@ -579,6 +580,72 @@ static void Vectors9c()
     std::printf("trig: %ld checks, %ld failures\n", g_checks - before, g_failures - failedBefore);
 }
 
+// the scenarios of the audit of 2026-12-23 (design §29.2, C# AuditScenarioTests): each answers fast
+// or throws std::overflow_error before allocating
+template <class F>
+static std::string Timed(const char* what, F f)
+{
+    auto t0 = std::chrono::steady_clock::now();
+    std::string r;
+    try { r = f().ToString(); }
+    catch (const std::overflow_error&) { r = "!Overflow"; }
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    Check(ms < 5000, std::string(what) + " took " + std::to_string(ms) + " ms");
+    return r;
+}
+
+static void AuditScenarios()
+{
+    using fullnumerics::RoundingMode;
+    auto P = [](const char* t) { return FullDecimal::Parse(t); };
+    FullDecimal one(1), three(3);
+    std::string halfPi = "1.570796326794896619";
+    // B1
+    Expect("Pow(1, 1/3)", Timed("B1a", [&] { return fullnumerics::Pow(one, one / three); }), "1", "B1");
+    Expect("Pow(1, 0.33..)", Timed("B1b", [&] { return fullnumerics::Pow(one, P("0.333333333333333333")); }), "1", "B1");
+    Expect("Pow(1.00, 0.5)", Timed("B1c", [&] { return fullnumerics::Pow(P("1.00"), P("0.5")); }), "1.0", "B1");
+    Expect("Pow(1, 1E+1e9)", Timed("B1d", [&] { return fullnumerics::Pow(one, P("1E+1000000000")); }), "1", "B1");
+    Expect("Pow(-1, odd)", Timed("B1e", [&] { return fullnumerics::Pow(FullDecimal(-1), P("12345678901234567891")); }), "-1", "B1");
+    // B2
+    Expect("Atan2 huge", Timed("B2a", [&] { return fullnumerics::Atan2(P("1E+1000000000"), one); }), halfPi, "B2");
+    Expect("Atan2 tiny", Timed("B2b", [&] { return fullnumerics::Atan2(P("1E-30000000"), one); }), "1.000000000000000000E-30000000", "B2");
+    Expect("Atan2 tiny Down", Timed("B2c", [&] { return fullnumerics::Atan2(P("1E-30000000"), one, 19, RoundingMode::Down); }), "9.999999999999999999E-30000001", "B2");
+    Expect("Atan2 -1 / big", Timed("B2d", [&] { return fullnumerics::Atan2(FullDecimal(-1), P("1E+1000000")); }), "-1.000000000000000000E-1000000", "B2");
+    Expect("Atan2 1 / -big", Timed("B2e", [&] { return fullnumerics::Atan2(one, P("-1E+1000000")); }), "3.141592653589793238", "B2");
+    Expect("Atan2 limits", Timed("B2f", [&] { return fullnumerics::Atan2(P("-1E-1073741760"), P("-1E+1073741760")); }), "-3.141592653589793238", "B2");
+    Expect("Atan huge", Timed("B2g", [&] { return fullnumerics::Atan(P("1E+1000000000")); }), halfPi, "B2");
+    Expect("Atan2 moderate", fullnumerics::Atan2(P("3E+30"), P("1E-10")).ToString(), fullnumerics::Atan(P("3E+40")).ToString(), "B2");
+    // I1, I2
+    Expect("Pow(100, 500000.5, 19)", Timed("I1a", [&] { return fullnumerics::Pow(FullDecimal(100), P("500000.5"), 19, RoundingMode::HalfEven); }), "1.000000000000000000E+1000001", "I1");
+    Expect("Pow(100, -500000.5)", Timed("I1b", [&] { return fullnumerics::Pow(FullDecimal(100), P("-500000.5")); }), "1E-1000001", "I1");
+    Expect("Pow(1E+1000000, 0.5)", Timed("I1c", [&] { return fullnumerics::Pow(P("1E+1000000"), P("0.5")); }), "1E+500000", "I1");
+    Expect("Log(1E+400000, 100)", Timed("I2a", [&] { return fullnumerics::Log(P("1E+400000"), FullDecimal(100)); }), "200000", "I2");
+    Expect("Log(1E+1e9, 100)", Timed("I2b", [&] { return fullnumerics::Log(P("1E+1000000000"), FullDecimal(100)); }), "500000000", "I2");
+    Expect("Log(0.0625, 4)", fullnumerics::Log(P("0.0625"), FullDecimal(4)).ToString(), "-2", "I2");
+    // I3
+    Expect("Pow(10000, huge.5)", Timed("I3a", [&] { return fullnumerics::Pow(FullDecimal(10000), P("1600000000000000000.5")); }), "!Overflow", "I3");
+    Expect("Pow(2, 1E+1000000, 5)", Timed("I3b", [&] { return fullnumerics::Pow(FullDecimal(2), P("1E+1000000"), 5, RoundingMode::HalfEven); }), "!Overflow", "I3");
+    Expect("Pow(2, 1E+700000000, 5)", Timed("I3c", [&] { return fullnumerics::Pow(FullDecimal(2), P("1E+700000000"), 5, RoundingMode::HalfEven); }), "!Overflow", "I3");
+    Expect("Pow(2, 1E-100000)", Timed("I3d", [&] { return fullnumerics::Pow(FullDecimal(2), P("1E-100000")); }), fullnumerics::Exp(P("1E-100000")).ToString(), "I3");
+    Expect("Pow(2, -1E-100000) Down", Timed("I3e", [&] { return fullnumerics::Pow(FullDecimal(2), P("-1E-100000"), 19, RoundingMode::Down); }), "0.9999999999999999999", "I3");
+    // I4
+    Expect("Sin at MaxScale", Timed("I4a", [&] { return fullnumerics::Sin(P("123E-1073741760"), 2, RoundingMode::HalfEven); }), "1.2E-1073741758", "I4");
+    Expect("Tan at MaxScale", Timed("I4b", [&] { return fullnumerics::Tan(P("123E-1073741760"), 2, RoundingMode::Up); }), "1.3E-1073741758", "I4");
+    Expect("Sin(1E+650000000)", Timed("I4c", [&] { return fullnumerics::Sin(P("1E+650000000")); }), "!Overflow", "I4");
+    // I7
+    Throws<std::overflow_error>([&] { (void)static_cast<int>(P("1E+10000000")); }, "I7 int");
+    Throws<std::overflow_error>([&] { (void)static_cast<uint64_t>(P("1E+1000000000")); }, "I7 uint64");
+    Check(static_cast<int>(P("5.9")) == 5, "I7 5.9");
+    // I12
+    Expect("1E+1000000 / 1", Timed("I12", [&] { return P("1E+1000000") / one; }), "1E+1000000", "I12");
+    // M2
+    Expect("Add far zero", Timed("M2", [&] { return fullnumerics::Add(P("1E+600000000"), P("0E-600000000"), 10, RoundingMode::HalfEven); }), "1.000000000E+600000000", "M2");
+    Expect("Add 1.5 0.00", fullnumerics::Add(P("1.5"), P("0.00"), 10, RoundingMode::HalfEven).ToString(), "1.50", "M2");
+    // M8
+    Expect("RootN(2, 5e7)", Timed("M8a", [&] { return fullnumerics::RootN(FullDecimal(2), 50000000); }), fullnumerics::Pow(FullDecimal(2), P("0.00000002")).ToString(), "M8");
+    Expect("RootN exact", Timed("M8b", [&] { return fullnumerics::RootN(fullnumerics::Pow(FullDecimal(2), 100000), 100000, 5, RoundingMode::HalfEven); }), "2", "M8");
+}
+
 int main()
 {
     Core();
@@ -592,6 +659,7 @@ int main()
     Vectors9b();
     Functions();
     Vectors9c();
+    AuditScenarios();
     std::printf("fulldecimal_tests: %ld checks, %ld failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

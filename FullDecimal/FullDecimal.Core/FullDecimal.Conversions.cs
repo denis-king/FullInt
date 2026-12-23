@@ -47,15 +47,25 @@ namespace FullNumerics
         /// <summary>The integer part (truncated toward zero), as a new FullInt.</summary>
         public static explicit operator FullInt(FullDecimal value) => value.TruncatedInteger();
 
-        public static explicit operator long(FullDecimal value) => (long)value.TruncatedInteger();
-        public static explicit operator ulong(FullDecimal value) => (ulong)value.TruncatedInteger();
-        public static explicit operator int(FullDecimal value) => (int)value.TruncatedInteger();
-        public static explicit operator uint(FullDecimal value) => (uint)value.TruncatedInteger();
-        public static explicit operator short(FullDecimal value) => (short)value.TruncatedInteger();
-        public static explicit operator ushort(FullDecimal value) => (ushort)value.TruncatedInteger();
-        public static explicit operator sbyte(FullDecimal value) => (sbyte)value.TruncatedInteger();
-        public static explicit operator byte(FullDecimal value) => (byte)value.TruncatedInteger();
-        public static explicit operator char(FullDecimal value) => (char)value.TruncatedInteger();
+        public static explicit operator long(FullDecimal value) => (long)value.TruncatedSmall();
+        public static explicit operator ulong(FullDecimal value) => (ulong)value.TruncatedSmall();
+        public static explicit operator int(FullDecimal value) => (int)value.TruncatedSmall();
+        public static explicit operator uint(FullDecimal value) => (uint)value.TruncatedSmall();
+        public static explicit operator short(FullDecimal value) => (short)value.TruncatedSmall();
+        public static explicit operator ushort(FullDecimal value) => (ushort)value.TruncatedSmall();
+        public static explicit operator sbyte(FullDecimal value) => (sbyte)value.TruncatedSmall();
+        public static explicit operator byte(FullDecimal value) => (byte)value.TruncatedSmall();
+        public static explicit operator char(FullDecimal value) => (char)value.TruncatedSmall();
+
+        // the integer part for a conversion to a type of at most 128 bits: 40 or more integer digits
+        // are out of range whatever the type, decided before 10^k is built
+        private FullInt TruncatedSmall()
+        {
+            if (IsAtLeast40IntegerDigits()) throw new OverflowException("FullDecimal: the value is out of the target type's range.");
+            return TruncatedInteger();
+        }
+
+        private bool IsAtLeast40IntegerDigits() => !IsZero && (long)Precision - 1 - Scale >= 39;
 
         // the integer part (toward zero) as a FullInt (OverflowException from FullInt's narrowing
         // conversions when out of the target's range)

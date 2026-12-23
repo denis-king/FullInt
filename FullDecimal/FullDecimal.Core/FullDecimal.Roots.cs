@@ -103,6 +103,13 @@ namespace FullNumerics
             // a huge value on the default path (many integer digits): an exact root first, which
             // needs only the value's own digits (9E+1000 gives 3E+500, not 501 computed digits)
             if (digits == 0 && n * (w + 1) > 2 * d + 64 && TryExactRoot(m, s, n, w, ideal, negative, out FullDecimal early)) return early;
+            // a large degree: the integer root below would take n·w digits (RootN(2, 50000000)); an
+            // inexact root comes from e^(ln|x| / n) instead, correctly rounded the same way
+            if ((long)n * (w + 1) > 4 * (d + w) + 4096)
+            {
+                if (digits > 0 && TryExactRootExplicit(m, s, n, digits, mode, ideal, negative, out FullDecimal exactRoot)) return exactRoot;
+                return RootByLog(Abs(x), n, (int)w, digits == 0 ? RoundingMode.HalfEven : mode, negative);
+            }
             CheckDigits(w + 1);
             // q = floor(root · 10^t) with w + 1 digits: N = |x| · 10^(n·t), cut to an integer
             long t = w - ar;
@@ -175,6 +182,48 @@ namespace FullNumerics
             }
             result = FromMantissa(negative ? -r0 : r0, CheckScale(sr), copy: false);
             return true;
+        }
+
+        // the explicit path's exact root for a large degree: kept toward the ideal scale while it has at
+        // most `digits` digits, rounded otherwise
+        private static bool TryExactRootExplicit(FullInt m, long s, int n, int digits, RoundingMode mode, long ideal, bool negative, out FullDecimal result)
+        {
+            result = default;
+            FullInt m0 = m;
+            long s0 = s;
+            StripZeros(ref m0, ref s0, long.MinValue / 2);
+            if (s0 % n != 0) return false;
+            var (r0, rem) = n == 2 ? FullInt.IntegerSqrtRem(m0) : FullInt.IntegerRootRem(m0, n);
+            if (!rem.IsZero) return false;
+            long sr = s0 / n, k = r0.GetDecimalDigitCount();
+            if (k > digits)
+            {
+                result = RoundToPrecision(FromMantissa(negative ? -r0 : r0, CheckScale(sr), copy: false), digits, mode);
+                return true;
+            }
+            long pad = Math.Min(ideal - sr, digits - k);
+            if (pad > 0)
+            {
+                r0 = FullInt.MultiplyByPow10(r0, (int)pad);
+                sr += pad;
+            }
+            result = FromMantissa(negative ? -r0 : r0, CheckScale(sr), copy: false);
+            return true;
+        }
+
+        // |x|^(1/n) = e^(ln|x| / n) by Ziv's loop (the root is inexact here), with the sign
+        private static FullDecimal RootByLog(in FullDecimal ax, int n, int digits, RoundingMode mode, bool negative)
+        {
+            CheckFunctionArguments(digits, mode);
+            long bits = StartBits(digits);
+            while (true)
+            {
+                LnFixed(in ax, bits + 12, out FullInt a, out FullInt e, out long w);
+                FullInt z = a / n, ez = e / n + 2;
+                ExpFixed(z, ez, w, bits, out FullInt p, out FullInt ep, out long wp, out long k);
+                if (TryRoundInterval(negative ? -p : p, ep, wp, digits, mode, k, out FullDecimal r)) return r;
+                bits = NextBits(bits, digits);
+            }
         }
 
         private static long FloorDiv(long a, long b) => a >= 0 ? a / b : -((-a + b - 1) / b);

@@ -1450,7 +1450,7 @@ cannot tell previews apart (FullInt's `Version.h`); M15 the macOS archive has no
 
 Order A → B → C → E; D runs alongside. C# first, the C++ mirror in the same commit.
 
-- **A. Termination and resources (B1, B2, I1-I4, I7, I12, M2, M5, M8 memory part).**
+- **A. Termination and resources (B1, B2, I1-I4, I7, I12, M2, M5, M8 memory part).** ✅ done (§29.5)
   - `Pow`: `x == 1` → 1 (exact, scale by the ideal-exponent rule) before `TryExactPow`; the length
     bound after stripping zeros; estimates in `long` with overflow checks; parity of a huge integral
     exponent from its last digit, not from 10^scale; tiny `y` through the `Exp` tiny path.
@@ -1500,3 +1500,56 @@ allocating; tests and vectors cover each class; C# and C++ agree on all of them;
 - **B5 (owner):** preview.3 visible on nuget.org; the cause of the last `Publish` failure.
 
 Moved to stage 11: M6, M7, M8 (speed part). Later: Q10, Q12, Q13b, Q14.
+
+### 29.5 Step A results (2026-12-23)
+
+Every scenario of §29.2 for step A answers in milliseconds or throws `OverflowException` at once,
+C# and C++ alike (`AuditScenarioTests`, `AuditScenarios()` in the C++ tests, each case under a time
+limit).
+
+- **Ziv's guard:** `NextBits(bits, digits)` throws once the precision passes 4·StartBits(digits) +
+  8192 bits (never above `MaxWorkBits` = 1.9·10^9); `CheckBits` bounds `ToFixed`, `LnFixed` and
+  `PiFixed` (whose cache doubling is capped) before any allocation.
+- **`Pow`:** `x == 1` exact before anything else (B1); `TryExactPow` rewritten on the prime
+  exponents x = P0·2^E2·5^E5 (no power of ten built; the factor 5 removed by doubling steps), the
+  result M·10^m reduced first, so a power of ten has one significant digit (I1); a lower and an upper
+  bound of its significant digits: the explicit path leaves a value with more than digits + 1 of them
+  to Ziv's loop (it can be neither exact nor a midpoint there), products in checked `long` (I3); the
+  parity of a huge integral exponent from its scale and last digit (I3); `PowZiv` first bounds
+  |y·ln x| from a 64-bit ln x: beyond the range at once, or so small that x^y rounds as 1 moved a
+  hair (`Pow(2, 1E-100000)` in microseconds instead of 13.5 s).
+- **`Log(x, b)`:** `TryExactLog` compares the stripped mantissas' powers and the scales (no scale
+  leaves its range), its work estimate counts a mantissa 1 as free (powers of ten), a negative p is
+  checked as mx^q·mb^|p| = 10^e, the integer part of the logarithm may be large (I2).
+- **Trigonometry:** `Atan` goes through `Atan2Core(x, 1)`; `Atan2Core` decides a tiny ratio with
+  its power of ten kept apart (as a `tenPower` of the interval), a finite-decimal tiny ratio through
+  `TryTinyOdd`, a huge ratio (or a tiny one with x < 0) as π/2 or π within a quarter unit, and only
+  then builds the powers of ten, which are small by then (B2); `TryTinyOdd` near `MaxScale` works t
+  places up and moves the result back (I4).
+- **Roots of a large degree** (n·(w + 1) > 4(d + w) + 4096): exact ones by the stripped mantissa's
+  integer root, inexact ones as e^(ln|x| / n) by Ziv's loop (M8: `RootN(2, 50000000)` in
+  milliseconds).
+- **`StripZeros`:** the zeros are at most the factors 2: one division takes them all when the value
+  is k·10^z, otherwise galloping steps up and halving steps down (I12: `1E+1000000 / 1` in
+  milliseconds); also `StripTrailingZeros` and the exact quotient in C++.
+- **Conversions:** 40 or more integer digits are out of range for every built-in integer type,
+  decided before the integer is built; `CreateSaturating` clamps, `CreateTruncating` gives 0 for a
+  multiple of 2^128 (I7).
+- **Rounded `Add` with a zero operand** rounds the other at the larger scale without building the
+  zeros (M2); `TryLog2Exact`'s prefilter is a ±2 window, the exact comparison decides (M5).
+- **I6 done here too:** the 19-digit constants of generic math are literals (a test checks them).
+- **Vectors (I15):** new sections at the end of `logb` (powers of ten with exponents 4·10^4, exact
+  logarithms with q = 1024, 625, 2048), `powf` (base 1 with q = 10^19, powers of ten, tiny
+  exponents), `root` (degrees 4500-7000, exact and inexact) and `trig` (`Atan2` and `Atan` with
+  exponent gaps 20 to 10^5, both signs of x); the earlier lines are unchanged. The references needed
+  two fixes: `logb_ref` finds candidates with q up to 2^20 from a 400-bit logarithm and bounds the
+  exact check by bits, `powf_ref` takes 1^y exactly (q = 10^19 is beyond `iroot`). A tiny ratio that
+  is a short decimal at a gap of 10^5 lies 10^−200000 from it, beyond the reference's bits: covered
+  by the scenario tests instead.
+- **Found on the way:** `TryRoundInterval` cannot decide a value just below a power of ten (the two
+  ends fall in neighbouring half units of different grids); an attempt to round both ends exactly
+  was dropped because it also decided exact values, which must reach their own detection (the scale
+  rules). The tiny `Atan2` ratio goes through `TryTinyOdd` instead.
+
+Tests: C# 83 on net8, 76 on net48; C++ 671,112 checks under MSVC and GCC 13; the libmpdec harness
+45,773 checks; all pass.

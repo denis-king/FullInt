@@ -635,12 +635,13 @@ def logb_ref(x, b, digits, mode):
     X, B = to_frac(x), to_frac(b)
     if X == 1:
         return (0, 0)
-    import math
-    approx = math.log(X.numerator / X.denominator) / math.log(B.numerator / B.denominator)
-    fr = Fraction(approx).limit_denominator(1000)
+    with gmpy2.context(gmpy2.get_context(), precision=400):
+        approx = gmpy2.log(to_mpq(x)) / gmpy2.log(to_mpq(b))
+    fr = Fraction(*approx.as_integer_ratio()).limit_denominator(1 << 20)
     p, q = fr.numerator, fr.denominator
-    if frac_to_decimal(Fraction(1, q)) is not None and abs(p) * max(len(str(B.numerator)), len(str(B.denominator))) < 20000 \
-            and q * max(len(str(X.numerator)), len(str(X.denominator))) < 20000:
+    size_x = max(X.numerator.bit_length(), X.denominator.bit_length())
+    size_b = max(B.numerator.bit_length(), B.denominator.bit_length())
+    if frac_to_decimal(Fraction(1, q)) is not None and abs(p) * size_b + q * size_x < 8_000_000:
         if X**q == B**p:
             m, s = frac_to_decimal(fr)
             m, s = strip_to(m, s, 0)
@@ -661,6 +662,11 @@ def powf_ref(x, y, digits, mode):
         return DBZ if Y < 0 else (0, int(ideal_f))
     a, q = Y.numerator, Y.denominator
     num, den = X.numerator, X.denominator
+    if X == 1:                                   # 1 to any power: exact (q may be 10^19, beyond iroot)
+        k = 1
+        limit = max(DEFAULT_DIGITS, k) if digits == 0 else digits
+        pad = max(0, min(int(ideal_f), limit - k))
+        return (10**pad, pad)
     if q <= max(num.bit_length(), den.bit_length(), 1) or (num == 1 and den == 1):
         rn, ok1 = gmpy2.iroot(gmpy2.mpz(num), q)
         rd, ok2 = gmpy2.iroot(gmpy2.mpz(den), q)
@@ -1608,6 +1614,10 @@ def gen_root():
         n = rnd.choice([2, 3, 5])
         x = large(rnd, 40, 600)
         cases(any_sign(rnd, (abs(x[0]), x[1]), n), n, rnd.choice([0, rnd.randint(1, 200)]))
+    out.section("audit 2026-12-23: large degrees (the root through e^(ln x / n)), exact and inexact")
+    for x, n, d in [((2, 0), 5000, 0), ((2, 0), 5000, 19), ((2, 0), 5000, 30), ((-3, 0), 5001, 25), ((12345, 2), 7000, 0),
+                    ((2**5000, 0), 5000, 0), ((2**5000, 0), 5000, 7), ((3**4500, 4500), 4500, 0), ((99, 0), 6000, 1)]:
+        cases(x, n, d)
     return out
 
 
@@ -1727,6 +1737,11 @@ def gen_logb():
         if to_frac(b) == 1:
             continue
         cases(x, b, rnd.choice([1, 2, 5, 19, 20, rnd.randint(1, 40)]))
+    out.section("audit 2026-12-23: powers of ten with large exponents, exact logarithms with q > 1000")
+    for x, b, d in [((1, -40000), (100, 0), 19), ((1, 40000), (1, -2), 19), ((1, -40000), (100, 0), 3),
+                    ((10, 0), (1, -40000), 19), ((2, 0), (2**1024, 0), 19), ((2**1024, 0), (2, 0), 3),
+                    ((5**625, 0), (5, 0), 19), ((3, 0), (3**2048, 0), 30), ((1, -401), (1000, 0), 5)]:
+        cases(x, b, d)
     return out
 
 
@@ -1772,6 +1787,14 @@ def gen_powf():
         x = (rand_mantissa(rnd, rnd.randint(1, 15)), rnd.randint(-5, 15))
         y = (signed(rnd, rand_mantissa(rnd, rnd.randint(1, 8))), rnd.randint(1, 6))
         cases(x, y, rnd.choice([0, 0, rnd.choice([1, 2, 5, 19, 20, rnd.randint(1, 40)])]))
+    out.section("audit 2026-12-23: base 1, powers of ten with large exponents, tiny exponents")
+    third = (3333333333333333333, 19)
+    for x, y, d in [((1, 0), third, 0), ((1, 0), third, 30), ((1, 0), (333333333333333333, 18), 0), ((100, 2), (5, 1), 0),
+                    ((1000, 3), third, 25), ((1, 0), (-7, 3), 5), ((100, 0), (50005, 1), 0), ((100, 0), (50005, 1), 19),
+                    ((100, 0), (-50005, 1), 0), ((1, -4000), (5, 1), 0), ((1, -4000), (5, 1), 7), ((1, 4000), (-25, 1), 0),
+                    ((10000, 0), (-12345, 4), 0), ((2, 0), (1, 3000), 0), ((2, 0), (-1, 3000), 19), ((5, 1), (-1, 3000), 19),
+                    ((3, 0), (7, 500), 30)]:
+        cases(x, y, d)
     return out
 
 
@@ -1840,6 +1863,20 @@ def gen_trig():
         y = (signed(rnd, rand_mantissa(rnd, rnd.randint(1, 15))), rnd.randint(-5, 15))
         x = (signed(rnd, rand_mantissa(rnd, rnd.randint(1, 15))), rnd.randint(-5, 15))
         cases("atan2", [y, x], rnd.choice([1, 5, 19, rnd.randint(1, 40)]))
+    out.section("audit 2026-12-23: atan2 and atan with exponent gaps up to 10^5 (tiny and huge ratios, both signs of x)")
+    for k in (20, 36, 40, 100, 1000, 100000):
+        for y, x in [((1, 0), (1, -k)), ((1, -k), (1, 0)), ((-1, 0), (-1, -k)), ((1, 0), (-1, -k)), ((3, 0), (7, -k)),
+                     ((-123, k), (45, 0)), ((7, 0), (-3, -k))]:
+            # a tiny ratio that is a short decimal lies 10^(-2k) from it: beyond the reference's bits at 10^5
+            if k > 1000 and (y, x) == ((1, 0), (1, -k)):
+                continue
+            for d in (1, 19, 30):
+                cases("atan2", [y, x], d)
+        for x in [(1, -k), (-1, -k), (1, k), (-37, k)]:
+            if k > 1000 and x[1] > 0:
+                continue
+            for d in (1, 19):
+                cases("atan", [x], d)
     return out
 
 

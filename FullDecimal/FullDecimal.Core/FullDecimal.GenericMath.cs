@@ -21,7 +21,10 @@ namespace FullNumerics
         static FullDecimal IAdditiveIdentity<FullDecimal, FullDecimal>.AdditiveIdentity => Zero;
         static FullDecimal IMultiplicativeIdentity<FullDecimal, FullDecimal>.MultiplicativeIdentity => One;
 
-        private static readonly FullDecimal s_e19 = E(DefaultDigits), s_pi19 = Pi(DefaultDigits), s_tau19 = RoundToPrecision(Pi(DefaultDigits + 2) * 2, DefaultDigits);
+        // literals (computing them in the type initializer cost the first use of the type up to 0.2 s);
+        // a test checks them against E(19), Pi(19) and 2π rounded
+        private static readonly FullDecimal s_e19 = new FullDecimal(2718281828459045235L, 18), s_pi19 = new FullDecimal(3141592653589793238L, 18),
+            s_tau19 = new FullDecimal(6283185307179586477L, 18);
         static FullDecimal IFloatingPointConstants<FullDecimal>.E => s_e19;
         static FullDecimal IFloatingPointConstants<FullDecimal>.Pi => s_pi19;
         static FullDecimal IFloatingPointConstants<FullDecimal>.Tau => s_tau19;
@@ -208,10 +211,18 @@ namespace FullNumerics
             }
             else if (typeof(TOther) == typeof(FullInt) || typeof(TOther) == typeof(BigInteger) || IsBuiltInInteger(typeof(TOther)))
             {
-                FullInt i = value.TruncatedInteger();
-                if (typeof(TOther) == typeof(FullInt)) r = i;
+                if (typeof(TOther) == typeof(FullInt)) r = value.TruncatedInteger();
                 else
                 {
+                    // 40 or more integer digits: out of range for every type here; saturating clamps on a
+                    // stand-in of the sign, truncating keeps the low bits (zero when the value is a
+                    // multiple of 2^128, as m·10^k with k ≥ 128), else the integer is as long as the value
+                    FullInt i;
+                    if (!value.IsAtLeast40IntegerDigits() || typeof(TOther) == typeof(BigInteger)) i = value.TruncatedInteger();
+                    else if (mode == Mode.Checked) throw new OverflowException("FullDecimal: the value is out of the target type's range.");
+                    else if (mode == Mode.Saturating) i = value.IsNegative ? -(FullInt.One << 200) : FullInt.One << 200;
+                    else if (value.Scale <= -128) i = FullInt.Zero;
+                    else i = value.TruncatedInteger();
                     result = mode == Mode.Checked ? TOther.CreateChecked(i) : mode == Mode.Saturating ? TOther.CreateSaturating(i) : TOther.CreateTruncating(i);
                     return true;
                 }

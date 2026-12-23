@@ -27,7 +27,28 @@ namespace FullNumerics
 
         private static long StartBits(int digits) => 10L * digits / 3 + 24;
 
-        private static long NextBits(long bits) => bits + bits / 2 + 32;
+        // the working precision of any function stays below this (shifts take an int, and the
+        // resource rule): beyond it OverflowException, before anything is allocated
+        private const long MaxWorkBits = 1_900_000_000;
+
+        private static void CheckBits(long bits)
+        {
+            if (bits > MaxWorkBits) ThrowWorkBits();
+        }
+
+        private static void ThrowWorkBits() =>
+            throw new OverflowException("FullDecimal: the function would need a working precision above the resource limit.");
+
+        // Ziv's next precision. A rounding that is not decided at 4× the start precision (plus 8192
+        // bits) means an exact case that was not recognized: OverflowException instead of growing
+        // forever (a true hard case needs that many extra digits with probability about 10^(−2500))
+        private static long NextBits(long bits, int digits)
+        {
+            long next = bits + bits / 2 + 32;
+            if (next > Math.Min(MaxWorkBits, 4 * StartBits(digits) + 8192))
+                throw new OverflowException("FullDecimal: the rounding could not be decided within the working precision limit.");
+            return next;
+        }
 
         // ================================================================ public API
 
@@ -167,13 +188,15 @@ namespace FullNumerics
                 FullInt z = ToFixed(in x, bz);
                 ExpFixed(z, FullInt.One, bz, bits, out FullInt p, out FullInt e, out long w, out long k);
                 if (TryRoundInterval(p, e, w, digits, mode, k, out FullDecimal r)) return r;
-                bits = NextBits(bits);
+                bits = NextBits(bits, digits);
             }
         }
 
         // trunc(x · 2^b): error < 1
         private static FullInt ToFixed(in FullDecimal x, long b)
         {
+            CheckBits(b);
+            if (x.Scale < 0) CheckBits(b + (x.Precision - (long)x.Scale) * 10 / 3);
             FullInt m = FullInt.Abs(x.MantissaRef());
             long s = x.Scale;
             FullInt f = s >= 0
@@ -259,7 +282,7 @@ namespace FullNumerics
             {
                 LnFixed(in x, bits + extra, out FullInt a, out FullInt e, out long w);
                 if (TryRoundInterval(a, e, w, digits, mode, 0, out FullDecimal r)) return r;
-                bits = NextBits(bits);
+                bits = NextBits(bits, digits);
             }
         }
 
@@ -278,7 +301,7 @@ namespace FullNumerics
                 // q = a / l with l ≥ 2: (E + |q|·El) / l + the truncation, El = 2
                 FullInt eq = (e + ((FullInt.Abs(q) >> W) + 1) * 2) / 2 + 2;
                 if (TryRoundInterval(q, eq, w, digits, mode, 0, out FullDecimal r)) return r;
-                bits = NextBits(bits);
+                bits = NextBits(bits, digits);
             }
         }
 
@@ -296,7 +319,7 @@ namespace FullNumerics
                 // l = ln2 > 2/3: (E + |q|·El) · 3/2 + the truncation
                 FullInt eq = (e + ((FullInt.Abs(q) >> W) + 1) * 2) * 3 / 2 + 2;
                 if (TryRoundInterval(q, eq, w, digits, mode, 0, out FullDecimal r)) return r;
-                bits = NextBits(bits);
+                bits = NextBits(bits, digits);
             }
         }
 
@@ -320,7 +343,7 @@ namespace FullNumerics
                 k = m.GetBitLength() - 1;
                 return true;
             }
-            if (s > 0 && m.GetDecimalDigitCount() == (long)Math.Floor(s * 0.69897000433601880479) + 1 && m == FullInt.Pow(5, s))
+            if (s > 0 && !m.IsEven && Math.Abs(m.GetDecimalDigitCount() - (s * 0.69897000433601880479 + 1)) < 2 && m == FullInt.Pow(5, s))
             {
                 k = -s;
                 return true;
@@ -352,7 +375,7 @@ namespace FullNumerics
                     if (TryRoundInterval(q, eq, w, digits, mode, 0, out FullDecimal r)) return r;
                     if (round == 1 && TryExactLog(in x, in b, q, w, digits, mode, out r)) return r;
                 }
-                bits = NextBits(bits);
+                bits = NextBits(bits, digits);
             }
         }
 
@@ -364,7 +387,8 @@ namespace FullNumerics
             bool negative = approx.IsNegative;
             FullInt num = FullInt.Abs(approx), den = FullInt.One << (int)w;
             FullDecimal xs = x.StripTrailingZeros(), bs = b.StripTrailingZeros();
-            long px = xs.Precision, pb = bs.Precision;
+            FullInt mx = FullInt.Abs(xs.MantissaRef()), mb = FullInt.Abs(bs.MantissaRef());
+            double lx = mx.IsOne ? 0 : Log10Upper(mx), lb = mb.IsOne ? 0 : Log10Upper(mb);
             long p0 = 0, q0 = 1, p1 = 1, q1 = 0;
             for (int i = 0; i < 64 && !den.IsZero; i++)
             {
@@ -374,7 +398,9 @@ namespace FullNumerics
                 FullInt rest = num - aq * den;
                 num = den;
                 den = rest;
-                if (ai > (1L << 21) || (ai != 0 && q1 > (1L << 21) / Math.Max(1, ai))) break;
+                // the integer part (i = 0) may be large (Log(1E+1000000000, 100) = 5E+8); later partial
+                // quotients only grow q
+                if ((i > 0 && ai > (1L << 21)) || (ai != 0 && q1 > (1L << 21) / Math.Max(1, ai))) break;
                 long p2 = ai * p1 + p0, q2 = ai * q1 + q0;
                 p0 = p1; q0 = q1; p1 = p2; q1 = q2;
                 if (q2 > (1L << 20)) break;
@@ -382,11 +408,27 @@ namespace FullNumerics
                 while (qq % 2 == 0) qq /= 2;
                 while (qq % 5 == 0) qq /= 5;
                 if (qq != 1 || p2 == 0) continue;
-                if (q2 * px + p2 * pb > 200_000) continue;
+                // the work: the digits of the two mantissa powers (1 for a mantissa 1, as 10^k)
+                if (q2 * lx + p2 * lb > 200_000) continue;
                 long sp = negative ? -p2 : p2;
-                // x^q = b^p (p ≥ 0) or x^q · b^(−p) = 1
-                FullDecimal lhs = PowExact(in xs, q2);
-                bool equal = sp >= 0 ? lhs == PowExact(in bs, sp) : lhs * PowExact(in bs, -sp) == One;
+                // x^q = b^p (p ≥ 0) or x^q · b^(−p) = 1, on the mantissas without trailing zeros (their
+                // powers have none either) and the scales, so no scale leaves its range
+                if (!TryMulLong(p2, bs.Scale, out long pScale)) continue;
+                long qScale = q2 * xs.Scale;                         // |q| ≤ 2^20
+                bool equal;
+                if (sp >= 0)
+                    equal = qScale == pScale && (mx.IsOne ? mb.IsOne : !mb.IsOne && FullInt.Pow(mx, (int)q2) == FullInt.Pow(mb, (int)sp));
+                else
+                {
+                    // x^q · b^|p| = 1: mx^q · mb^|p| = 10^(q·sx + |p|·sb) (the product may gain zeros)
+                    long e10 = qScale + pScale;
+                    equal = false;
+                    if (e10 >= 0 && e10 <= 400_000)
+                    {
+                        FullInt prod = (mx.IsOne ? FullInt.One : FullInt.Pow(mx, (int)q2)) * (mb.IsOne ? FullInt.One : FullInt.Pow(mb, (int)p2));
+                        equal = prod.GetDecimalDigitCount() == e10 + 1 && prod == FullInt.MultiplyByPow10(FullInt.One, (int)e10);
+                    }
+                }
                 if (!equal) continue;
                 // p/q as a decimal: q = 2^i·5^j, ×(10^n / q)
                 int n2 = 0, n5 = 0;
@@ -451,6 +493,7 @@ namespace FullNumerics
             int jdef = Math.Max(0, (int)(Math.Sqrt(babs) * 0.5));
             int kbits = BitLength(Math.Abs(bigK));
             w = babs + jdef + BitLength(babs) + kbits + 12;
+            CheckBits(w + (long)x.Precision * 10 / 3);
             int W = (int)w;
             FullInt y = FullInt.DivRemByPow10(m << (W - k), (int)pow10).Quotient;   // error < 1
             LnCore(y, W, jdef, out a, out e);
@@ -545,6 +588,7 @@ namespace FullNumerics
                 return new FullDecimal(0, 0, false, CheckScale(IdealPowScale(in ys, x.Scale)));
             }
             if (x.IsNegative) throw new ArgumentOutOfRangeException("value", "A negative value to a fractional power.");
+            if (IsOne(in x)) return FinishExactPow(FullInt.One, 0, in ys, x.Scale, digits, mode);
             if (TryExactPow(in x, in ys, digits, mode, out FullDecimal exact)) return exact;
             return PowZiv(in x, in ys, digits == 0 ? DefaultDigits : digits, digits == 0 ? RoundingMode.HalfEven : mode);
         }
@@ -565,19 +609,23 @@ namespace FullNumerics
             {
                 // ±10^(−s0) to the power n: the sign by n's parity, the scale n·s0
                 if (xs.Scale != 0) throw new OverflowException("FullDecimal: the scale of the power leaves the scale range.");
-                bool odd = !FullInt.MultiplyByPow10(ys.MantissaRef(), -ys.Scale).IsEven;
+                bool odd = IsOddIntegral(in ys);
                 return x.IsNegative && odd ? MinusOne : One;
             }
             // the default path computes the exact power (as Pow(x, int)): beyond the resource rule
             if (digits == 0) ThrowDigits(long.MaxValue);
             if (x.IsNegative)
             {
-                bool odd = !FullInt.MultiplyByPow10(ys.MantissaRef(), -ys.Scale).IsEven;
+                bool odd = IsOddIntegral(in ys);
                 FullDecimal r = PowZiv(Abs(x), in ys, digits, NegateMode(mode, odd));
                 return odd ? -r : r;
             }
             return PowZiv(in x, in ys, digits, mode);
         }
+
+        // an integral ys without trailing zeros (scale ≤ 0) is odd only at scale 0 with an odd mantissa:
+        // a factor 10^k (k > 0) makes it even, and 10^k is never built
+        private static bool IsOddIntegral(in FullDecimal ys) => ys.Scale == 0 && !ys.MantissaRef().IsEven;
 
         // the mode on |r| for a result −|r|: Floor and Ceiling swap
         private static RoundingMode NegateMode(RoundingMode mode, bool negative) =>
@@ -594,108 +642,140 @@ namespace FullNumerics
             return (long)i;
         }
 
-        // x^(a/q) for x = A/B in lowest terms (B = 2^bi·5^bj) is rational when A and B are q-th
-        // powers; a finite decimal when the denominator of the result has only the factors 2 and 5.
+        // x^(a/q) for x = P0 · 2^E2 · 5^E5 (P0 free of 2 and 5) is rational when P0 is a q-th power and q
+        // divides E2 and E5; a finite decimal when the denominator of the result has only the factors 2
+        // and 5. No power of ten is built (x = 1E+1000000 is 2^1000000 · 5^1000000).
         private static bool TryExactPow(in FullDecimal x, in FullDecimal ys, int digits, RoundingMode mode, out FullDecimal result)
         {
             result = default;
-            // y = a / q in lowest terms, q = 2^i·5^j
-            FullInt my = ys.MantissaRef();
-            long sy = ys.Scale;                                     // > 0
-            long i2 = sy - Math.Min(sy, (long)FullInt.TrailingZeroCount(FullInt.Abs(my)));
-            long v5 = 0;
-            FullInt t5 = FullInt.Abs(my);
-            while (v5 < sy && FullInt.DivRem(null, t5, 5UL) == 0) { t5 = t5 / 5; v5++; }
-            long i5 = sy - v5;
-            // x = A / B in lowest terms
-            FullDecimal xs = x.StripTrailingZeros();
-            FullInt m0 = xs.MantissaRef();
-            long s0 = xs.Scale, bi = 0, bj = 0;
-            FullInt bigA;
-            if (s0 <= 0) bigA = FullInt.MultiplyByPow10(m0, (int)-s0);
-            else
-            {
-                bi = s0; bj = s0;
-                bigA = m0;
-                if (m0.IsEven)
-                {
-                    long c = Math.Min(s0, (long)FullInt.TrailingZeroCount(m0));
-                    bigA = m0 >> (int)c;
-                    bi -= c;
-                }
-                else
-                {
-                    while (bj > 0 && FullInt.DivRem(null, bigA, 5UL) == 0) { bigA = bigA / 5; bj--; }
-                }
-            }
-            // q divides bi and bj, and A is a q-th power
+            // y = a / q in lowest terms, q = 2^i2 · 5^i5 (ys has no trailing zeros, scale > 0)
+            FullInt my = ys.MantissaRef(), amy = FullInt.Abs(my);
+            long sy = ys.Scale;
+            long t2 = Math.Min(sy, (long)FullInt.TrailingZeroCount(amy));
+            long t5 = Valuation5(amy, sy - 0, out _);
+            long i2 = sy - t2, i5 = sy - Math.Min(sy, t5);
             if (i2 > 62 || i5 > 26) return false;
-            long q = (1L << (int)i2);
+            long q = 1L << (int)i2;
             for (long t = 0; t < i5; t++) { if (q > long.MaxValue / 5) return false; q *= 5; }
-            if (bi % q != 0 || bj % q != 0) return false;
-            if (!bigA.IsOne && q > bigA.GetBitLength()) return false;
-            FullInt ra = bigA;
-            if (q > 1 && !bigA.IsOne)
-            {
-                var (root, rem) = FullInt.IntegerRootRem(bigA, (int)q);   // q ≤ bit length < 2^31
-                if (!rem.IsZero) return false;
-                ra = root;
-            }
-            long rbi = bi / q, rbj = bj / q;                        // RB = 2^rbi · 5^rbj
-            FullInt a = my / FullInt.Pow(2, (int)(sy - i2)) / FullInt.Pow(5, (int)(sy - i5));   // the numerator a = my·q/10^sy
+            FullInt a = (my >> (int)t2) / FullInt.Pow(5, (int)Math.Min(sy, t5));   // a = my·q / 10^sy, exact
             if (a.GetBitLength() > 62) return false;
             long al = (long)a;
-            // the value (RA / RB)^a: numerator and denominator 2^u·5^v
-            FullInt numer;
-            long u, v;
-            if (al > 0)
+            // x = P0 · 2^E2 · 5^E5
+            FullDecimal xs = x.StripTrailingZeros();
+            FullInt m0 = FullInt.Abs(xs.MantissaRef());
+            long s0 = xs.Scale;
+            long v2 = m0.IsEven ? (long)FullInt.TrailingZeroCount(m0) : 0;
+            FullInt p0 = m0 >> (int)v2;
+            long v5 = v2 > 0 ? 0 : Valuation5(p0, long.MaxValue, out p0);  // m0 has no factor 10
+            long bigE2 = v2 - s0, bigE5 = v5 - s0;
+            if (bigE2 % q != 0 || bigE5 % q != 0) return false;
+            if (!p0.IsOne && q > p0.GetBitLength()) return false;
+            FullInt bigP = p0;
+            if (q > 1 && !p0.IsOne)
             {
-                numer = ra;
-                u = rbi * al;
-                v = rbj * al;
+                var (root, rem) = FullInt.IntegerRootRem(p0, (int)q);   // q ≤ bit length < 2^31
+                if (!rem.IsZero) return false;
+                bigP = root;
             }
-            else
-            {
-                // (RB / RA)^|a|: RA must be 2^c·5^e
-                FullInt r = ra;
-                long c2 = (long)FullInt.TrailingZeroCount(r);
-                r >>= (int)c2;
-                long c5 = 0;
-                while (FullInt.DivRem(null, r, 5UL) == 0) { r = r / 5; c5++; }
-                if (!r.IsOne) return false;
-                numer = FullInt.Pow(2, (int)rbi) * FullInt.Pow(5, (int)rbj);
-                u = c2 * -al;
-                v = c5 * -al;
-            }
+            if (al < 0 && !bigP.IsOne) return false;               // a denominator with other primes
+            if (!TryMulLong(bigE2 / q, al, out long e2) || !TryMulLong(bigE5 / q, al, out long e5))
+                throw new OverflowException("FullDecimal: the power leaves the scale range.");
             long absA = Math.Abs(al);
-            long nd = Math.Max(u, v);
-            // the size: |a|·digits(numer) + the padding; a long exact value on the explicit path has more
-            // than digits + 1 digits, so the interval loop decides it
-            long estimate = absA * numer.GetDecimalDigitCount() + nd;
-            if (digits > 0 && estimate > Math.Max(2_000_000L, 4L * digits)) return false;
-            CheckDigits(estimate);
-            CheckScale(nd);
-            FullInt mant = FullInt.Pow(numer, (int)Math.Min(absA, int.MaxValue));
-            if (nd > u) mant *= FullInt.Pow(2, (int)(nd - u));
-            if (nd > v) mant *= FullInt.Pow(5, (int)(nd - v));
-            long sc = nd;
-            StripZeros(ref mant, ref sc, long.MinValue / 2);
+            // value = M · 10^m with M = P^|a| · 2^(e2 − m) · 5^(e5 − m) free of trailing zeros, m = min(e2, e5)
+            long m = Math.Min(e2, e5);
+            long d2 = e2 - m, d5 = e5 - m;                          // one of them is 0
+            double logP = bigP.IsOne ? 0 : Log10Upper(bigP);
+            // the significant digits of M: at least `lower`, at most `upper`
+            double lower = Math.Floor(absA * (bigP.IsOne ? 0 : (bigP.GetBitLength() - 1) * 0.30102999) + d2 * 0.30102999 + d5 * 0.69897);
+            double upper = absA * logP + d2 * 0.30103001 + d5 * 0.69897001 + 2;
+            // the explicit path: a value with more than digits + 1 significant digits is neither exact nor
+            // a midpoint at `digits`, so the interval loop decides it
+            if (digits > 0 && lower > digits + 1) return false;
+            if (upper > ResourceDigits) ThrowDigits(upper >= long.MaxValue ? long.MaxValue : (long)upper);
+            if (-(double)m > MaxScale + upper || -(double)m < -(MaxScale + upper))
+                throw new OverflowException("FullDecimal: the power leaves the scale range.");
+            FullInt mant = bigP.IsOne ? FullInt.One : FullInt.Pow(bigP, (int)absA);
+            CheckBits(d2);
+            if (d2 > 0) mant <<= (int)d2;
+            if (d5 > 0) mant *= FullInt.Pow(5, (int)d5);
+            result = FinishExactPow(mant, -m, in ys, x.Scale, digits, mode);
+            return true;
+        }
+
+        // an exact power M · 10^(−sc) (M without trailing zeros): rounded when longer than the precision,
+        // otherwise moved toward the ideal scale ceil(y · s) with zeros while it has at most the
+        // precision's digits (the default path: max(19, its own digits))
+        private static FullDecimal FinishExactPow(FullInt mant, long sc, in FullDecimal ys, long xScale, int digits, RoundingMode mode)
+        {
             long kd = mant.GetDecimalDigitCount();
-            long ideal = IdealPowScale(in ys, x.Scale);
             long limit = digits == 0 ? Math.Max(DefaultDigits, kd) : digits;
             if (kd > limit)
             {
-                result = RoundToPrecision(FromMantissa(mant, CheckScale(sc), copy: false), digits, mode);
-                return true;
+                return RoundShifted(mant, sc, digits, mode);       // sc may lie outside the scale range
             }
+            long ideal = IdealPowScale(in ys, xScale);
             long pad = Math.Min(ideal - sc, limit - kd);
             if (pad > 0)
             {
                 mant = FullInt.MultiplyByPow10(mant, (int)pad);
                 sc += pad;
             }
-            result = FromMantissa(mant, CheckScale(sc), copy: false);
+            return FromMantissa(mant, CheckScale(sc), copy: false);
+        }
+
+        // the exponent of 5 in v > 0, at most max, and v / 5^count: steps of 5^k with k doubling while
+        // they divide, halving when not (no division per single factor)
+        private static long Valuation5(FullInt v, long max, out FullInt rest)
+        {
+            rest = v;
+            if (max <= 0 || FullInt.DivRem(null, v, 5UL) != 0) return 0;
+            long count = 0, k = 1;
+            while (count < max)
+            {
+                long kk = Math.Min(k, max - count);
+                FullInt p5 = kk <= 27 ? new FullInt(Pow5[kk]) : FullInt.Pow(5, (int)kk);
+                var (qq, rr) = FullInt.DivRem(rest, p5);
+                if (rr.IsZero)
+                {
+                    rest = qq;
+                    count += kk;
+                    k = kk * 2;
+                }
+                else
+                {
+                    if (kk == 1) break;
+                    k = kk / 2;
+                }
+            }
+            return count;
+        }
+
+        private static readonly ulong[] Pow5 = MakePow5();
+
+        private static ulong[] MakePow5()
+        {
+            var t = new ulong[28];
+            t[0] = 1;
+            for (int i = 1; i < 28; i++) t[i] = t[i - 1] * 5;
+            return t;
+        }
+
+        private static bool TryMulLong(long a, long b, out long r)
+        {
+            r = 0;
+            if (a == 0 || b == 0) return true;
+            if (Math.Abs(a) > long.MaxValue / Math.Abs(b)) return false;
+            r = a * b;
             return true;
+        }
+
+        // an upper bound of log10(v) for v ≥ 1 from the top 53 bits
+        private static double Log10Upper(FullInt v)
+        {
+            long n = v.GetBitLength();
+            if (n <= 53) return Math.Log10((double)(ulong)v) + 1e-12;
+            double top = (double)(ulong)(v >> (int)(n - 53)) + 1;
+            return Math.Log10(top) + (n - 53) * 0.30102999566398120 + 1e-12;
         }
 
         // x^y = e^(y · ln x) for x > 0, correctly rounded (the exact cases are excluded)
@@ -703,6 +783,21 @@ namespace FullNumerics
         {
             long bits = StartBits(digits);
             long ay = y.Precision - 1 - y.Scale;                    // the adjusted exponent of y
+            {
+                // |z| = |y · ln x| from a 64-bit ln x: beyond the scale range, or so small that x^y rounds
+                // as 1 moved a hair (no precision spent on 10^(−ay))
+                LnFixed(in x, 64 + LnExtraBits(in x), out FullInt la, out FullInt le, out long lw);
+                FullInt lo = FullInt.Abs(la) - le, hi = FullInt.Abs(la) + le;
+                if (lo.Sign > 0)
+                {
+                    const double Log2Of10 = 3.3219280948873623;
+                    double zLow = ay * Log2Of10 + (lo.GetBitLength() - 1 - lw);          // log2 |z| ≥ zLow
+                    double zHigh = (ay + 1) * Log2Of10 + (hi.GetBitLength() - lw);      // log2 |z| < zHigh
+                    if (zLow > 33.3) throw new OverflowException("FullDecimal: the power leaves the scale range.");
+                    if (zHigh < -(digits + 3) * Log2Of10 - 1)
+                        return NearOne(digits, mode, below: y.IsNegative != la.IsNegative);
+                }
+            }
             long ybits = ay > 0 ? ay * 10 / 3 + 4 : 2;
             FullInt my = y.MantissaRef();
             long sy = y.Scale;
@@ -724,7 +819,7 @@ namespace FullNumerics
                     throw new OverflowException("FullDecimal: the power leaves the scale range.");
                 ExpFixed(z, ez, w, bits, out FullInt p, out FullInt ep, out long wp, out long k);
                 if (TryRoundInterval(p, ep, wp, digits, mode, k, out FullDecimal r)) return r;
-                bits = NextBits(bits);
+                bits = NextBits(bits, digits);
             }
         }
 
@@ -761,6 +856,16 @@ namespace FullNumerics
             }
             result = FromMantissa(negative ? -q : q, CheckScale(t10 - tenPower), copy: false);
             return true;
+        }
+
+        // m·10^(−scale) rounded to `digits` digits for a scale that may lie outside the range while the
+        // rounded value does not: the work moves t places (rounding to significant digits does not
+        // depend on it)
+        private static FullDecimal RoundShifted(FullInt m, long scale, int digits, RoundingMode mode)
+        {
+            long t = scale > MaxScale ? scale - MaxScale : scale < -MaxScale ? scale + MaxScale : 0;
+            FullDecimal r = RoundToPrecision(FromMantissa(m, (int)(scale - t), copy: false), digits, mode);
+            return t == 0 ? r : FromMantissa(r.MantissaRef(), CheckScale(r.Scale + t), copy: true);
         }
 
         // floor(a · 10^t / 2^b) for a ≥ 0

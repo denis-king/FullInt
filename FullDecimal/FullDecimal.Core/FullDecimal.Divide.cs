@@ -114,12 +114,52 @@ namespace FullNumerics
         // the trailing zeros of q removed while scale > minScale
         private static void StripZeros(ref FullInt q, ref long scale, long minScale)
         {
-            while (scale > minScale && FullInt.DivRem(null, q, 10UL) == 0)
+            if (scale <= minScale || q.IsZero || FullInt.DivRem(null, q, 10UL) != 0) return;
+            // the zeros are at most the factors 2: one division takes them all when q is k·10^z with
+            // z that large (10^1000000 at once); otherwise galloping steps up, then halving steps down
+            long room = scale - minScale;
+            long z = Math.Min((long)FullInt.TrailingZeroCount(FullInt.Abs(q)), room);
+            if (z > 19)
             {
-                int step = (int)Math.Min(19, scale - minScale);
-                while (step > 1 && FullInt.DivRem(null, q, Compact96.Pow10[step]) != 0) step--;
-                q = FullInt.DivRemByPow10(q, step).Quotient;
-                scale -= step;
+                var (qz, rz) = FullInt.DivRemByPow10(q, (int)z);
+                if (rz.IsZero)
+                {
+                    q = qz;
+                    scale -= z;
+                    return;
+                }
+            }
+            long step = 19, left = z;
+            while (left > 0)
+            {
+                long k = Math.Min(step, left);
+                FullInt rk;
+                FullInt qk;
+                if (k <= 19)
+                {
+                    if (FullInt.DivRem(null, q, Compact96.Pow10[(int)k]) != 0)
+                    {
+                        if (k == 1) break;
+                        step = k / 2;
+                        left = k - 1;
+                        continue;
+                    }
+                    qk = FullInt.DivRemByPow10(q, (int)k).Quotient;
+                }
+                else
+                {
+                    (qk, rk) = FullInt.DivRemByPow10(q, (int)k);
+                    if (!rk.IsZero)
+                    {
+                        step = k / 2;
+                        left = k - 1;
+                        continue;
+                    }
+                }
+                q = qk;
+                scale -= k;
+                left -= k;
+                step = k * 2;
             }
         }
 

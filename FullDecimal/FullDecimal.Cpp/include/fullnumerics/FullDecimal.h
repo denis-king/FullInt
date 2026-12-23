@@ -92,6 +92,8 @@ public:
         requires(!std::same_as<T, bool>)
     explicit operator T() const
     {
+        // 40 or more integer digits are out of range for any of these types: decided before 10^k is built
+        if (!IsZero() && Precision() - 1 - (int64_t)scale_ >= 39) throw std::overflow_error("FullDecimal: out of the target type's range");
         return static_cast<T>(TruncatedInteger());
     }
     FullInt TruncatedInteger() const;

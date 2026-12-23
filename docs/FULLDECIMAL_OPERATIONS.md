@@ -169,15 +169,20 @@ The length of a result is estimated from the exponents and the operands' lengths
 | `(FullInt)FullDecimal.Parse("1E+1000000000")` | `OverflowException` |
 | `FullDecimal.Divide(1, 3, 2_000_000_000)` | `OverflowException` |
 | `Round(1E-1000000000, 0)`, `Ceiling` of it | Fine: no power of 10 is built when every digit is dropped |
+| `Atan2(1E+1000000000, 1)`, `Atan(1E-30000000)`, `Pow(1, 1E+1000000000)`, `Log(1E+400000, 100)` | Fine: π/2, `1.000000000000000000E-30000000`, `1`, `200000` at once |
+| `Pow(2, 1E+1000000, 5)`, `Sin(1E+650000000)` | `OverflowException` at once (the result's exponent, the length of π) |
+| `(int)FullDecimal.Parse("1E+10000000")` | `OverflowException` at once (out of `int`'s range, decided before the integer is built); `int.CreateSaturating` of it is `int.MaxValue` |
 
 The rule guards the alignment of `+ −`, `×`, `Round` to more decimals, the integer part of a negative scale, `%` / `DivRem`, both divisions, and the plain digits of the formats `"F"`, `"N"`, `"C"`, `"P"` and custom formats (`1E+1073741760` with `"F0"` throws instead of building a billion digits). Comparison, the hash, `ToString()`, `Parse` and the binary conversions are bounded by the operands already.
+
+The functions (roots, `Exp`, the logarithms, `Pow`, trigonometry) work in binary fixed point at a precision that grows until the rounding is decided (design §26). That precision is bounded: at most 4× the start precision plus 8192 bits, and never above 1.9·10^9 bits. A rounding not decided within it means an exact case the library does not recognize; it throws `OverflowException` rather than running on (a true hard case needs that many extra digits with a probability of about 10^−2500). Huge and tiny arguments are decided from their exponents, not by building the powers of ten.
 
 ## Errors
 
 | Exception | When |
 |---|---|
 | `DivideByZeroException` | `/`, `Divide`, `%`, `Remainder`, `DivRem` by zero; `Pow(0, y)` for y < 0 |
-| `OverflowException` | A scale outside ±`MaxScale` (a product's scale, `Exp` of \|x\| beyond about 2.47·10^9, `new FullDecimal(m, scale)`, `Round` with such `decimals`, `Parse`); the resource rule; a conversion out of range (the integer types, `decimal`); NaN or an infinity converted from `double` / `float` |
+| `OverflowException` | A scale outside ±`MaxScale` (a product's scale, `Exp` of \|x\| beyond about 2.47·10^9, `new FullDecimal(m, scale)`, `Round` with such `decimals`, `Parse`); the resource rule; a function whose rounding is not decided within its working precision limit; a conversion out of range (the integer types, `decimal`); NaN or an infinity converted from `double` / `float` |
 | `ArgumentOutOfRangeException` | `digits` < 1; an undefined `RoundingMode` or `MidpointRounding`; an even root of a negative value; a root degree < 1; a logarithm of a value ≤ 0, a base ≤ 0 or 1; a negative value to a fractional power; `Asin` / `Acos` / `Acosh` / `Atanh` outside their domains |
 | `ArgumentNullException` | A `null` `FullInt` or string |
 | `ArgumentException` | `CompareTo(object)` with another type; `AllowHexSpecifier` / `AllowBinarySpecifier` or an undefined `NumberStyles` |
