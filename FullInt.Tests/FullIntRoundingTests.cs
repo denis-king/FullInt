@@ -224,8 +224,11 @@ namespace FullNumerics.Tests
                 FullInt.DivRemByPow10(q, r, a, 7);
                 FullInt.DivRemByPow10(q, r, a, 30);
             }
+            // a loop of one operation allocates nothing; its first call may replace a result's array
+            // once, when the operation before left one far longer (FullInt.WritableBuffer)
             void None(string what, Action op)
             {
+                op();
                 long before = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < 20; i++) op();
                 Assert.AreEqual(0L, GC.GetAllocatedBytesForCurrentThread() - before, $"bytes allocated by {what}");

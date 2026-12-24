@@ -49,12 +49,13 @@ namespace FullNumerics
         // is long enough, otherwise a new one (owned from now on)
         internal ulong[] WritableBuffer(int minLength, bool mustBeNew)
         {
-            // the own array when long enough, but not much longer: a result object reused after a
-            // longer result (a product into it, say) kept that array, and every shorter result after
-            // it paid for its length - the kernels clear the words above the value (an add of 1024
-            // words into r after a product into r: 2.3x). The slack keeps the usual word or two of
-            // difference between results in place; beyond it one new array of the right length.
-            if (_owned && !mustBeNew && _value.Length >= minLength && _value.Length <= minLength + 2 + (minLength >> 3)) return _value;
+            // the own array when long enough, unless far longer: a result object reused after a much
+            // longer result (a product of 16K words, then a sum of 2 words into it) would keep that
+            // array, and every result after it pays for its length (the kernels clear the words above
+            // the value). Up to 4x the length it stays - results of different lengths alternating in
+            // one object allocate nothing (the in-place API's promise); preview.4: clear only the
+            // words a longer result left.
+            if (_owned && !mustBeNew && _value.Length >= minLength && _value.Length <= 4 * minLength + 16) return _value;
             var fresh = new ulong[minLength];
             _value = fresh;
             _owned = true;
