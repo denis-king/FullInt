@@ -2232,9 +2232,14 @@ bool InverseHyperbolic(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, Ful
     int64_t extra;
     if (f == Fn::Acosh)
     {
-        FullDecimal om = x - FullDecimal(1);
-        int64_t e1 = om.Precision() - 1 - om.Scale();
-        extra = e1 < 0 ? -e1 * 10 / 6 + 4 : 0;
+        // x below 10 only: x - 1 of a huge x would be built exactly (audit M8); from 10 on the extra bits are 0
+        extra = 0;
+        if (x.Precision() - 1 - x.Scale() < 1)
+        {
+            FullDecimal om = x - FullDecimal(1);
+            int64_t e1 = om.Precision() - 1 - om.Scale();
+            extra = e1 < 0 ? -e1 * 10 / 6 + 4 : 0;
+        }
     }
     else extra = TinyBits(x);
     int64_t axe = x.Precision() - 1 - x.Scale();

@@ -746,9 +746,15 @@ namespace FullNumerics
             long extra;
             if (f == Fn.Acosh)
             {
-                FullDecimal om = x - One;
-                long e1 = om.Precision - 1 - om.Scale;
-                extra = e1 < 0 ? -e1 * 10 / 6 + 4 : 0;
+                // x below 10: x − 1 tells how near 1 it is; from 10 on the extra bits are 0 (and x − 1 of a
+                // huge x would be built exactly: audit M8)
+                extra = 0;
+                if (x.Precision - 1 - x.Scale < 1)
+                {
+                    FullDecimal om = x - One;
+                    long e1 = om.Precision - 1 - om.Scale;
+                    extra = e1 < 0 ? -e1 * 10 / 6 + 4 : 0;
+                }
             }
             else extra = TinyBits(in x);
             long axe = x.Precision - 1 - x.Scale;

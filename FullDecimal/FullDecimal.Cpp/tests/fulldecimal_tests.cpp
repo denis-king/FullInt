@@ -632,6 +632,8 @@ static void AuditScenarios()
     Expect("Atan2 limits", Timed("B2f", [&] { return fullnumerics::Atan2(P("-1E-1073741760"), P("-1E+1073741760")); }), "-3.141592653589793238", "B2");
     Expect("Atan huge", Timed("B2g", [&] { return fullnumerics::Atan(P("1E+1000000000")); }), halfPi, "B2");
     Expect("Atan2 moderate", fullnumerics::Atan2(P("3E+30"), P("1E-10")).ToString(), fullnumerics::Atan(P("3E+40")).ToString(), "B2");
+    // M8: Acosh of a huge argument without x - 1 built exactly
+    Expect("Acosh huge", Timed("M8a", [&] { return fullnumerics::Acosh(P("1E+100000000")); }), "230258509.9925517490", "M8");
     // I1, I2
     Expect("Pow(100, 500000.5, 19)", Timed("I1a", [&] { return fullnumerics::Pow(FullDecimal(100), P("500000.5"), 19, RoundingMode::HalfEven); }), "1.000000000000000000E+1000001", "I1");
     Expect("Pow(100, -500000.5)", Timed("I1b", [&] { return fullnumerics::Pow(FullDecimal(100), P("-500000.5")); }), "1E-1000001", "I1");

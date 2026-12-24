@@ -153,6 +153,9 @@ public class AuditScenarioTests
         // exact roots of a large degree stay exact
         Assert.AreEqual("2", S(Fast(() => FullDecimal.RootN(FullDecimal.Pow(2, 100_000), 100_000))));
         Assert.AreEqual("2", S(Fast(() => FullDecimal.RootN(FullDecimal.Pow(2, 100_000), 100_000, 5))));   // the ideal scale 0
+        // Acosh of a huge argument: ln(2x) without building x − 1 (4.6 s and 628 MB before)
+        Assert.AreEqual("230258509.9925517490", S(Fast(() => FullDecimal.Acosh(D("1E+100000000")), 1000)));
+        Assert.AreEqual(S(FullDecimal.Log(D("2E+100000000"), 30, RoundingMode.HalfEven)), S(Fast(() => FullDecimal.Acosh(D("1E+100000000"), 30, RoundingMode.HalfEven), 1000)));
     }
 
     [TestMethod]
