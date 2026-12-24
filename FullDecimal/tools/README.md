@@ -78,6 +78,7 @@ Clean room: libmpdec and MPFR are used through their outputs only.
 | `powf.txt` | `powf x y digits mode r` | `Pow(x, y)` with a fractional exponent: exact when the power is a finite decimal, else correctly rounded | 1020 | stage 9b |
 | `trig.txt` | `<function> <arguments> digits mode r` | the trigonometric and hyperbolic functions, their inverses, `Atan2`, `Pi`, `E`: correctly rounded in every mode | 7385 | stage 9c |
 | `double.txt` | `double <bits> r` | `(FullDecimal)double`: the shortest round trip, the scale of .NET's round-trip text | 2834 | stage 10.1 |
+| `bytes.txt` | `bytes x <hex>` | the binary form: zigzag varint scale, then the mantissa's two's complement bytes | 2295 | Q17 |
 
 The exact rule, the line shape and the references are in each file's header. Stage 10.1 added
 sections for the classes the audit found unreached (`# section: audit 2026-12-23: ...`): base 1,

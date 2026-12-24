@@ -543,9 +543,11 @@ Round; `gmpy2`; `allcr`).
 | Q12 | A convenience precision form in words | later |
 | Q13b | The function interfaces of generic math (`IRootFunctions`, `IPowerFunctions`, `IExponentialFunctions`, `ILogarithmicFunctions`, `ITrigonometricFunctions`, `IHyperbolicFunctions`): they also need `Hypot`, `ExpM1`, `Exp2`, `Exp10`, `LogP1`, `SinPi`, `SinCos`, … | later (extend-only) |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
-| Q17 | JSON on the netstandard2.0 build (net48, .NET 6/7): `JsonSerializer` writes the public properties and reads back 0 (audit I8). Documented in "Coming from decimal" (10.1 step E); whether to add a converter there is decided together with FullInt, which has the same gap | with FullInt 1.0 |
-| Q19 | Functions, formats and generic math in 0.1-preview (audit question 11). Proposed: yes; its condition (10.1 step A) is met | the owner, before 7.1 |
 | Q20 | Remove `FullDecimal.Prototype`. Proposed: at stage 11, when `FullDecimal.Benchmarks` takes over its libmpdec / ExtendedNumerics benchmarks; history keeps it | 11 |
+
+Closed by the owner after 10.1 (§29.10): **Q17** (serialization on every target: the JSON converter
+also on netstandard2.0 through the `System.Text.Json` package, and a stable binary form; FullInt is
+asked for the same JSON), **Q19** (functions, formats and generic math ship in 0.1-preview).
 
 Closed by 10.1 step C (§29.7): **Q18** (`DefaultDigits`, `MaxScale` are static properties in C#; C++
 keeps `static constexpr`).
@@ -1652,4 +1654,21 @@ Tests: C# 86 on net8, 78 on net48; C++ 673,959 checks under MSVC and GCC 13; all
   own, so the default root path, the exact fractional powers and logarithms have no second source
   for the scale; `log2`, `logb`, the inexact `powf` and the trigonometry come from the MPFR Ziv loop
   alone. A second reference stays a task for stage 11 or later.
+
+### 29.10 The owner's decisions after 10.1 (2026-12-24)
+
+- **Q19:** functions, formats and generic math ship in 0.1-preview.
+- **Q17, serialization on every target.** JSON for compatibility, a binary form for size; the text
+  (`ToString`) is the readable form. Hexadecimal does not suit a fraction (no point in hex).
+  - **JSON:** `FullDecimalJsonConverter` on every target framework; the netstandard2.0 build depends
+    on the `System.Text.Json` package (8.0.5), so .NET Framework, .NET 6 and 7 read and write the
+    same string of the invariant text as .NET 8.
+  - **Binary** (revises the stage 5 decision of no binary form, §23): `ToByteArray`,
+    `TryWriteBytes`, `GetByteCount` and a constructor from bytes (C++ `ToBytes`, `TryWriteBytes`,
+    `GetByteCount`, `FromBytes`): the scale as a zigzag LEB128 varint, then the mantissa as
+    `BigInteger.ToByteArray()` (two's complement, least significant first, the fewest bytes); `1.50`
+    is `04 96 00`. A stable format, fixed by `vectors/bytes.txt` (2295 cases) in C# and C++. Still no
+    `[Serializable]`.
+  - **FullInt** has the binary form already (its bytes are the mantissa's part here) and the same
+    JSON gap on netstandard2.0: the FullInt session is asked for the converter there too.
 

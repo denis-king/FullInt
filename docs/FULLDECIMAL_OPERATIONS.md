@@ -20,7 +20,7 @@ What stays the same: `FullDecimal` is an immutable struct with value semantics; 
 - **`Parse` accepts an exponent by default** (`NumberStyles.Number | NumberStyles.AllowExponent`; `decimal.Parse(string)` uses `NumberStyles.Number` and rejects `"1E+3"`). The scale is as written: `"1.50"` has scale 2, `"1E+3"` scale −3 (`decimal.Parse("1E+3", NumberStyles.Float)` is 1000 with scale 0).
 - **Text with more than 28–29 digits is exact** (`decimal.Parse` rounds it).
 - **Values outside `decimal`'s range print in scientific form:** a negative scale, or more than 28 zeros after the point (`"1E+3"`, `"1E-29"`). Every value `decimal` can hold prints as `decimal` prints it.
-- **JSON:** the `System.Text.Json` converter (`FullDecimalJsonConverter`, on the type: a string with the invariant text; reads a string or a number) is in the net8.0 build only. On the netstandard2.0 build (.NET Framework, .NET 6 and 7) the serializer writes the public properties (`Scale`, `Sign`, …) and reads such an object back as 0: register a converter of your own there, or serialize `ToString(CultureInfo.InvariantCulture)`.
+- **Serialization:** `System.Text.Json` writes a string of the invariant text (`"19.90"`, no digit lost in JavaScript) on every target framework; the netstandard2.0 build brings the `System.Text.Json` package. A compact [binary form](#binary-form) keeps value and scale. No `[Serializable]` (BinaryFormatter is obsolete).
 - **`Equals(object)` is true only for a `FullDecimal`** (a boxed `decimal` is not equal); `x == 1.5m`, `x < 2` work through the implicit conversions.
 
 ## Construction
@@ -201,11 +201,20 @@ The functions (`Exp`, the logarithms, `Pow` with a `FullDecimal` exponent, trigo
 - **Text:** the invariant form only: `ToString()`, `operator<<`, `Parse(std::string_view)`, `TryParse(text, result)` (white space, a sign, digits with a point, an exponent). No cultures, format strings or `NumberStyles`.
 - **Exceptions:** `std::domain_error` for a zero divisor and 0 to a negative power, `std::overflow_error` for the scale, the resource rule, NaN / infinity and integer conversions out of range, `std::out_of_range` for `digits` < 1, an undefined mode, a root degree < 1, an even root of a negative value, a logarithm of a value ≤ 0 or to a base ≤ 0 or 1 and a negative value to a fractional power, `std::invalid_argument` for invalid text.
 
-## Generic math and JSON (.NET 8 build)
+## Binary form
+
+| Member | Semantics |
+|---|---|
+| `x.ToByteArray()`, `x.TryWriteBytes(span, out written)`, `x.GetByteCount()` | The scale as a zigzag LEB128 varint ((scale << 1) ^ (scale >> 31), 7 bits a byte, least significant first; 1 to 5 bytes), then the mantissa as `FullInt.ToByteArray()` / `BigInteger.ToByteArray()` writes it (two's complement, least significant byte first, the fewest bytes). `1.50` is `04 96 00`, `-1E+3` is `05 FF`, `0.00` is `04 00`. `TryWriteBytes` writes nothing and returns false when the span is too short |
+| `new FullDecimal(ReadOnlySpan<byte>)`, `new FullDecimal(byte[])` | Reads it back, value and scale; extra sign bytes are accepted. `ArgumentException` for an input that is not one (empty, a broken varint, no mantissa byte), `OverflowException` for a scale outside ±`MaxScale` |
+
+The format is stable (fixed by `FullDecimal/vectors/bytes.txt`, the same in C++: `ToBytes`, `TryWriteBytes`, `GetByteCount`, `FromBytes`). The mantissa's length is what remains of the input: in a stream write the length first.
+
+## Generic math (.NET 8 build) and JSON
 
 - **Generic math:** `INumber<FullDecimal>`, `ISignedNumber<FullDecimal>`, `IFloatingPoint<FullDecimal>`, as `decimal`. `Radix` is 10; `IsInteger(1.00)` and `IsInteger(1E+3)` are true; the constants `E`, `Pi`, `Tau` of `IFloatingPointConstants` are the 19-digit values (other precisions: `FullDecimal.Pi(digits)`, `E(digits)`). `CreateChecked` / `CreateSaturating` / `CreateTruncating`: from integers, `Int128`, FullInt, BigInteger and `decimal` exactly, from `double` / `float` / `Half` the shortest decimal (NaN and infinities throw); to `Half` correctly rounded once (not through `double`); to integers the fraction is dropped first, then checked throws, saturating clamps, truncating wraps. The exponent of `IFloatingPoint` is −Scale, the significand \|Mantissa\|. The function interfaces (`IExponentialFunctions` and the like) are not implemented yet.
 - **`++` / `--`** (every target, C++ too) add or subtract 1 keeping the scale: `1.50` becomes `2.50`.
-- **JSON (`System.Text.Json`):** `FullDecimalJsonConverter` is on the type. A value is written as a JSON string of its invariant text (`"19.90"`, `"1E+3"`, the `+` escaped by the default encoder), as FullInt is, so JavaScript readers keep every digit; a string or a number is read with the scale as written. Dictionary keys work.
+- **JSON (`System.Text.Json`, every target framework; the netstandard2.0 build depends on the `System.Text.Json` package):** `FullDecimalJsonConverter` is on the type. A value is written as a JSON string of its invariant text (`"19.90"`, `"1E+3"`, the `+` escaped by the default encoder), as FullInt is, so JavaScript readers keep every digit; a string or a number is read with the scale as written. Dictionary keys work.
 
 ## Planned
 

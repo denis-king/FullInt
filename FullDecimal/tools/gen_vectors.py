@@ -1981,6 +1981,48 @@ def gen_double():
     return out
 
 
+def gen_bytes():
+    rnd = random.Random(f"{SEED}:bytes")
+    rule = ["the binary form (ToByteArray / TryWriteBytes, read back by the constructor; design Q17): the scale as a",
+            "zigzag LEB128 varint ((s << 1) ^ (s >> 31), 7 bits a byte, least significant first), then the mantissa in",
+            "two's complement, least significant byte first, the fewest bytes (as BigInteger.ToByteArray())"]
+    out = Out("bytes", rule, "bytes x <hex of the binary form>",
+              "Python integers (int.to_bytes, signed, the fewest bytes)", "stage 10.1")
+
+    def encode(m, scale):
+        z = ((scale << 1) ^ (scale >> 31)) & 0xFFFFFFFF
+        head = bytearray()
+        while z >= 0x80:
+            head.append((z & 0x7F) | 0x80)
+            z >>= 7
+        head.append(z)
+        n = (m if m >= 0 else ~m).bit_length() // 8 + 1
+        return bytes(head) + m.to_bytes(n, "little", signed=True)
+
+    def case(m, scale):
+        out.add(f"bytes {fmt((m, scale))} {encode(m, scale).hex()}")
+
+    out.section("hand-picked")
+    for m, s in [(0, 0), (0, 2), (0, -5), (150, 2), (-1, -3), (1, 0), (-1, 0), (127, 0), (128, 0), (-128, 0), (-129, 0),
+                 (255, 0), (256, 1), (-256, 1), (63, 63), (1, 64), (1, -64), (1, -65), (1, 8191), (1, -8192),
+                 (12345, SCALE_LIMIT), (-12345, -SCALE_LIMIT)]:
+        case(m, s)
+    out.section("the compact boundary and the sign bit at every byte length")
+    for k in list(range(1, 130)):
+        for d in (-1, 0, 1):
+            for sign in (1, -1):
+                case(sign * (2**k + d), rnd.randint(-40, 40))
+    out.section("random values up to 300 digits, random scales")
+    for i in range(1500):
+        digits = rnd.choice([rnd.randint(1, 30), rnd.randint(1, 60), rnd.randint(30, 300)])
+        m = rnd.randint(0, 10**digits)
+        if rnd.random() < 0.5:
+            m = -m
+        s = rnd.choice([rnd.randint(-30, 30), rnd.randint(-SCALE_LIMIT, SCALE_LIMIT)])
+        case(m, s)
+    return out
+
+
 GENERATORS = [
     ("add", lambda: gen_exact("add")),
     ("sub", lambda: gen_exact("sub")),
@@ -2003,6 +2045,7 @@ GENERATORS = [
     ("powf", gen_powf),
     ("trig", gen_trig),
     ("double", gen_double),
+    ("bytes", gen_bytes),
 ]
 
 

@@ -26,8 +26,8 @@ FullDecimal third = FullDecimal.Divide(1, 3, 50, RoundingMode.Down);   // 50 dig
 - **`Exp`, `Log`, `Log10`, `Log2`, `Log(x, base)`, `Pow(x, y)`** correctly rounded in every mode, exact
   where the result is exact (`Pow(4, 0.5)` is `2`); trigonometry, the inverse and hyperbolic
   functions, `Pi(digits)` and `E(digits)` the same way.
-- **Generic math** on .NET 8 (`INumber<T>`, `IFloatingPoint<T>`) and **System.Text.Json** (a string of
-  the invariant text: no digit lost in JavaScript).
+- **Generic math** on .NET 8 (`INumber<T>`, `IFloatingPoint<T>`); **System.Text.Json** on every target (a
+  string of the invariant text: no digit lost in JavaScript) and a compact **binary form** (`ToByteArray`).
 - **Trailing zeros are kept** (`1.50` stays `1.50`) and compare equal to the shorter form
   (`1.50 == 1.5`, the same hash).
 - **No NaN, no infinities, no negative zero.** Division by zero throws.

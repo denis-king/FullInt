@@ -20,8 +20,10 @@
 #include <concepts>
 #include <cstdint>
 #include <iosfwd>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #if FULLINT_VERSION < FULLINT_MAKE_VERSION(1, 0, 0)
 #error "FullDecimal needs FullInt 1.0 or later (RoundingMode, MultiplyByPow10, GetDecimalDigitCount)"
@@ -84,6 +86,16 @@ public:
     static FullDecimal FromFloat(float value);
     // the exact value of the double (0.1 gives 0.1000000000000000055511151231257827…)
     static FullDecimal FromDoubleExact(double value);
+
+    // The binary form (C#: ToByteArray, TryWriteBytes, the constructor from bytes; a stable format):
+    // the scale as a zigzag LEB128 varint, then the mantissa as FullInt::ToBytes gives it (two's
+    // complement, least significant first, the fewest bytes): 1.50 is 04 96 00. FromBytes throws
+    // std::invalid_argument for an input that is not one, std::overflow_error for a scale out of range.
+    static FullDecimal FromBytes(std::span<const uint8_t> bytes);
+    size_t GetByteCount() const;
+    std::vector<uint8_t> ToBytes() const;
+    // false (nothing written) when destination is too short
+    bool TryWriteBytes(std::span<uint8_t> destination, size_t& bytesWritten) const;
 
     // the integer part, truncated toward zero (C#: explicit conversions); the integer types throw
     // std::overflow_error when out of range

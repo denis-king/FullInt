@@ -166,41 +166,5 @@ public class GenericMathTests
         x--;
         Assert.AreEqual("0.50", x.ToString(Inv));
     }
-
-    private sealed class Order
-    {
-        public FullDecimal Price { get; set; }
-        public FullDecimal[] Lines { get; set; } = Array.Empty<FullDecimal>();
-        public Dictionary<FullDecimal, string> Rates { get; set; } = new();
-    }
-
-    [TestMethod]
-    public void Json()
-    {
-        var order = new Order { Price = D("19.90"), Lines = new[] { D("1E+3"), D("-0.000001"), D("123456789012345678901234567890.5") }, Rates = new() { [D("0.25")] = "quarter" } };
-        string json = JsonSerializer.Serialize(order);
-        Assert.AreEqual("{\"Price\":\"19.90\",\"Lines\":[\"1E\\u002B3\",\"0.000001\",\"123456789012345678901234567890.5\"],\"Rates\":{\"0.25\":\"quarter\"}}".Replace("\"0.000001\"", "\"-0.000001\""), json);
-        var back = JsonSerializer.Deserialize<Order>(json)!;
-        Assert.AreEqual("19.90", back.Price.ToString(Inv));
-        CollectionAssert.AreEqual(order.Lines.Select(v => v.ToString(Inv)).ToArray(), back.Lines.Select(v => v.ToString(Inv)).ToArray());
-        Assert.AreEqual("quarter", back.Rates[D("0.25")]);
-        // numbers are read too, with the scale as written
-        var n = JsonSerializer.Deserialize<Order>("{\"Price\":19.90,\"Lines\":[1e-3, -5, 0.10]}")!;
-        Assert.AreEqual("19.90", n.Price.ToString(Inv));
-        Assert.AreEqual("0.001|-5|0.10", string.Join("|", n.Lines.Select(v => v.ToString(Inv))));
-        Assert.ThrowsException<JsonException>(() => JsonSerializer.Deserialize<FullDecimal>("true"));
-        Assert.ThrowsException<JsonException>(() => JsonSerializer.Deserialize<FullDecimal>("\"12,5\""));
-        Assert.ThrowsException<JsonException>(() => JsonSerializer.Deserialize<FullDecimal>("\"abc\""));
-        // the round trip keeps value and scale for any value
-        var rnd = new Random(10002);
-        for (int i = 0; i < 2000; i++)
-        {
-            FullInt m = (FullInt)rnd.NextInt64() * rnd.NextInt64() * (rnd.Next(2) == 0 ? 1 : -1);
-            var v = new FullDecimal(m, rnd.Next(-2000, 2000));
-            var r = JsonSerializer.Deserialize<FullDecimal>(JsonSerializer.Serialize(v));
-            Assert.AreEqual(v.Mantissa, r.Mantissa);
-            Assert.AreEqual(v.Scale, r.Scale);
-        }
-    }
 }
 #endif

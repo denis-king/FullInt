@@ -1,4 +1,3 @@
-#if NET5_0_OR_GREATER
 using System;
 using System.Globalization;
 using System.Text;
@@ -7,7 +6,8 @@ using System.Text.Json.Serialization;
 
 namespace FullNumerics
 {
-    // System.Text.Json (design Q6, stage 10): as FullInt's converter, a FullDecimal is written as a
+    // System.Text.Json (design Q6, stage 10; on every target since Q17: the netstandard2.0 build takes
+    // the System.Text.Json package): as FullInt's converter, a FullDecimal is written as a
     // JSON string of its stable invariant text ("1.50", "1E+3"), so that readers with double numbers
     // (JavaScript) do not round it and the scale survives; a string or a number is read, with the
     // scale as written ("1.50" and 1.50 both give scale 2).
@@ -37,7 +37,7 @@ namespace FullNumerics
             {
                 text = reader.HasValueSequence
                     ? Encoding.UTF8.GetString(System.Buffers.BuffersExtensions.ToArray(reader.ValueSequence))
-                    : Encoding.UTF8.GetString(reader.ValueSpan);
+                    : Encoding.UTF8.GetString(reader.ValueSpan.ToArray());
             }
             else
             {
@@ -64,4 +64,3 @@ namespace FullNumerics
             writer.WritePropertyName(value.ToString(CultureInfo.InvariantCulture));
     }
 }
-#endif

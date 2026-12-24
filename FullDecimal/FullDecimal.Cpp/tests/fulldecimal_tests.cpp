@@ -684,6 +684,32 @@ int main()
         double d = std::bit_cast<double>(std::stoull(f[1], nullptr, 16));
         Expect("double", Show(FullDecimal::FromDouble(d)), f[2], line);
     }, 0);
+    // Q17: the binary form, fixed bytes in bytes.txt, read back too
+    RunFile("bytes", [](auto& f, auto& line) {
+        auto x = Num(f[1]);
+        static const char* hexd = "0123456789abcdef";
+        std::string hex;
+        for (uint8_t b : x.ToBytes()) { hex += hexd[b >> 4]; hex += hexd[b & 15]; }
+        Expect("bytes", hex, f[2], line);
+        std::vector<uint8_t> raw(f[2].size() / 2);
+        for (size_t i = 0; i < raw.size(); i++) raw[i] = (uint8_t)std::stoul(std::string(f[2].substr(2 * i, 2)), nullptr, 16);
+        Expect("bytes/read", Show(FullDecimal::FromBytes(raw)), std::string(f[1]), line);
+        size_t n = 0;
+        std::vector<uint8_t> small(raw.size() - 1);
+        Check(!x.TryWriteBytes(small, n) && n == 0, "bytes/short");
+    }, 1);
+    {
+        auto bad = [](std::vector<uint8_t> b, bool overflow) {
+            try { FullDecimal::FromBytes(b); Check(false, "bytes/invalid"); }
+            catch (const std::overflow_error&) { Check(overflow, "bytes/invalid kind"); }
+            catch (const std::invalid_argument&) { Check(!overflow, "bytes/invalid kind"); }
+        };
+        bad({}, false);
+        bad({0x04}, false);
+        bad({0x80, 0x80}, false);
+        bad({0xff, 0xff, 0xff, 0xff, 0xff, 0x01, 0x00}, false);
+        bad({0xfe, 0xff, 0xff, 0xff, 0x0f, 0x01}, true);
+    }
     std::printf("fulldecimal_tests: %ld checks, %ld failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

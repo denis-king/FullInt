@@ -6,7 +6,7 @@ The FullDecimal package (NuGet `FullDecimal`, C++ `FullDecimal::FullDecimal`, vc
 ## 0.1.0-preview.1
 
 The first preview, C# and C++: the arithmetic, rounding, the text of `decimal`, roots, powers, the
-exponential, logarithms and trigonometry correctly rounded, generic math and JSON on .NET 8.
+exponential, logarithms and trigonometry correctly rounded, generic math on .NET 8, JSON and a binary form.
 
 - The type: an integer mantissa and a decimal scale (±(2^30 − 64)); values up to 96 bits inside the
   struct, longer ones in FullInt; trailing zeros kept, equality and the hash by value; no NaN,
@@ -34,8 +34,12 @@ exponential, logarithms and trigonometry correctly rounded, generic math and JSO
   compile (it used to truncate the exponent to an int).
 - Generic math on .NET 8: `INumber`, `ISignedNumber`, `IFloatingPoint` (constants at 19 digits),
   `CreateChecked` / `CreateSaturating` / `CreateTruncating`; `++` / `--`.
-- System.Text.Json on .NET 8: written as a string of the invariant text, read from a string or a
-  number, the scale kept. The netstandard2.0 build (.NET Framework, .NET 6 and 7) has no converter.
+- System.Text.Json: written as a string of the invariant text, read from a string or a
+  number, the scale kept; on every target framework (the netstandard2.0 build depends on the
+  System.Text.Json package).
+- A stable binary form: `ToByteArray` / `TryWriteBytes` / `GetByteCount` and a constructor from bytes
+  (C++ `ToBytes` / `FromBytes`): the scale as a zigzag varint, then the mantissa's two's complement
+  bytes as `BigInteger.ToByteArray()`.
 - Conversions: implicit from the integer types, FullInt and `decimal`; explicit to them; to
   `double` / `float` correctly rounded; from them the shortest round-trip decimal, and
   `FromDoubleExact`.

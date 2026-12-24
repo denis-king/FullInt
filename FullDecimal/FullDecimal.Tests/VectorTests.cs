@@ -65,6 +65,14 @@ public class VectorTests
         r.Expect("double/own", Show(FullDecimal.ShortestRoundTrip(d, single: false)), p[2], line);
     }, numbers: 0);
 
+    [TestMethod]
+    public void Bytes() => RunFile("bytes", (p, line, r) =>
+    {
+        var x = Num(p[1]);
+        r.Expect("bytes", SerializationTests.Hex(x.ToByteArray()), p[2], line);
+        r.Expect("bytes/read", Show(new FullDecimal(SerializationTests.FromHex(p[2]))), p[1], line);
+    }, numbers: 1);
+
     private static void RunFile(string op, Action<string[], string, Report> check, int numbers = 2)
     {
         var report = new Report();

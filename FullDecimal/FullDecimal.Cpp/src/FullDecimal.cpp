@@ -22,6 +22,61 @@ int32_t FullDecimal::CheckScale(int64_t scale)
     return (int32_t)scale;
 }
 
+// ---------------------------------------------------------------- the binary form (C# FullDecimal.Bytes.cs)
+
+static uint32_t ZigZag(int32_t scale) { return ((uint32_t)scale << 1) ^ (uint32_t)(scale >> 31); }
+
+static size_t VarintLength(uint32_t z)
+{
+    size_t n = 1;
+    for (; z >= 0x80; z >>= 7) n++;
+    return n;
+}
+
+size_t FullDecimal::GetByteCount() const
+{
+    return VarintLength(ZigZag(scale_)) + mantissa_.GetByteCount();
+}
+
+bool FullDecimal::TryWriteBytes(std::span<uint8_t> destination, size_t& bytesWritten) const
+{
+    bytesWritten = 0;
+    if (destination.size() < GetByteCount()) return false;
+    uint32_t z = ZigZag(scale_);
+    size_t k = 0;
+    for (; z >= 0x80; z >>= 7) destination[k++] = (uint8_t)(z | 0x80);
+    destination[k++] = (uint8_t)z;
+    size_t n = 0;
+    mantissa_.TryWriteBytes(destination.subspan(k), n);
+    bytesWritten = k + n;
+    return true;
+}
+
+std::vector<uint8_t> FullDecimal::ToBytes() const
+{
+    std::vector<uint8_t> result(GetByteCount());
+    size_t n = 0;
+    TryWriteBytes(result, n);
+    return result;
+}
+
+FullDecimal FullDecimal::FromBytes(std::span<const uint8_t> bytes)
+{
+    const char* bad = "FullDecimal: the bytes are not a FullDecimal (a zigzag varint scale, then at least one mantissa byte)";
+    size_t k = 0;
+    uint64_t z = 0;
+    for (int shift = 0;; shift += 7)
+    {
+        if (k == bytes.size() || shift > 28) throw std::invalid_argument(bad);
+        uint8_t b = bytes[k++];
+        z |= (uint64_t)(b & 0x7F) << shift;
+        if (b < 0x80) break;
+    }
+    if (z > 0xFFFFFFFFull || k == bytes.size()) throw std::invalid_argument(bad);
+    int64_t scale = (int64_t)(z >> 1) ^ -(int64_t)(z & 1);
+    return FullDecimal(FullInt::FromBytes(bytes.subspan(k)), CheckScale(scale));
+}
+
 void FullDecimal::CheckDigits(int64_t estimate)
 {
     if (estimate > ResourceDigits)
