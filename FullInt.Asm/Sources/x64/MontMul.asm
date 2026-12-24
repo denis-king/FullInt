@@ -1,6 +1,20 @@
 default rel
 %include "abi.inc"
 CODE_SECTION_TAIL
+EXTERNK Fullint64MontMul3WIN_adx   ; MontMulSmall.asm
+EXTERNK Fullint64MontMul4WIN_adx
+EXTERNK Fullint64MontMul5WIN_adx
+EXTERNK Fullint64MontMul6WIN_adx
+EXTERNK Fullint64MontMul7WIN_adx
+EXTERNK Fullint64MontMul8WIN_adx
+EXTERNK Fullint64MontMul9WIN_adx
+EXTERNK Fullint64MontMul10WIN_adx
+EXTERNK Fullint64MontMul11WIN_adx
+EXTERNK Fullint64MontMul12WIN_adx
+EXTERNK Fullint64MontMul13WIN_adx
+EXTERNK Fullint64MontMul14WIN_adx
+EXTERNK Fullint64MontMul15WIN_adx
+EXTERNK Fullint64MontMul16WIN_adx
 
 ; =============================================================================
 ;  The Montgomery product: R = X·Y·β^-n mod M (β = 2^64), for ModPow and the Lucas test on short
@@ -23,6 +37,10 @@ CODE_SECTION_TAIL
 ;  Registers: rbx y_i, rbp q, rsi c1, rdi c2, r10 the x-sum, r11 j - n (1 - n .. -1), r12 X's end,
 ;  r13 M's end, r14 R's end (R holds t_0 .. t_(n-1)), r15 t_n, rcx Y (the current word), r8 Y's
 ;  end, r9 inv; [rsp] 1 - n.
+;
+;  BMI2 + ADX, 3 .. 16 words: straight code for each length (MontMulSmall.asm, written by
+;  FullInt.Asm/gen_mont_small.py; the sum in registers up to 8 words): no loop, no row set-up -
+;  Zen 3, a product's time against this loop: 4 words 0.58, 8 0.61, 12 0.68, 16 0.72.
 ;
 ;  BMI2 + ADX: two passes a word of Y, each a row with two carry chains (CF the previous high
 ;  word, OF the sum's word), loop control by lea / jrcxz only:
@@ -351,6 +369,13 @@ ENTRY Fullint64MontMulWIN_adx
 	cmp r8d, 2
 %endif
 	jle KREF(Fullint64MontMulWIN)  ; one or two words: the baseline body
+%ifdef FULLINT_WIN64
+	mov eax, dword [rsp + 40]
+%else
+	mov eax, r8d
+%endif
+	cmp eax, 16
+	jbe .small                  ; 3 .. 16 words: straight code (MontMulSmall.asm)
 	MONT_ENTER
 	sub rsp, 48                 ; [rsp] 0, [+8] row 1's start index, [+16] its entry, [+24] row 2's
 	                            ; start index, [+32] its entry, [+40] t_(n+1) between the rows
@@ -496,6 +521,30 @@ ENTRY Fullint64MontMulWIN_adx
 	lea r11, [r8 + 1]           ; 1 - n
 	MONT_FINAL
 	MONT_LEAVE
+
+	; 3 .. 16 words (eax): the straight bodies, the arguments untouched
+.small:
+	cmp eax, 4
+	jb KREF(Fullint64MontMul3WIN_adx)
+	je KREF(Fullint64MontMul4WIN_adx)
+	cmp eax, 6
+	jb KREF(Fullint64MontMul5WIN_adx)
+	je KREF(Fullint64MontMul6WIN_adx)
+	cmp eax, 8
+	jb KREF(Fullint64MontMul7WIN_adx)
+	je KREF(Fullint64MontMul8WIN_adx)
+	cmp eax, 10
+	jb KREF(Fullint64MontMul9WIN_adx)
+	je KREF(Fullint64MontMul10WIN_adx)
+	cmp eax, 12
+	jb KREF(Fullint64MontMul11WIN_adx)
+	je KREF(Fullint64MontMul12WIN_adx)
+	cmp eax, 14
+	jb KREF(Fullint64MontMul13WIN_adx)
+	je KREF(Fullint64MontMul14WIN_adx)
+	cmp eax, 15
+	je KREF(Fullint64MontMul15WIN_adx)
+	jmp KREF(Fullint64MontMul16WIN_adx)
 
 	; the entries into the groups of four (offsets from the table)
 .entry1:
