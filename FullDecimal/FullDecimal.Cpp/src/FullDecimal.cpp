@@ -87,8 +87,13 @@ void FullDecimal::CheckDigits(int64_t estimate)
 
 namespace {
 
+// an upper bound of the mantissa's digits from its words (19.27 a word): when even the bound stays
+// below the resource limit, the exact count (a conversion) is not needed
+int64_t DigitsAtMost(const FullDecimal& x) { return (int64_t)x.Mantissa().Length() * 1927 / 100 + 2; }
+
 void CheckAddDigits(const FullDecimal& a, const FullDecimal& b, int32_t s)
 {
+    if (std::max(DigitsAtMost(a) + (s - a.Scale()), DigitsAtMost(b) + (s - b.Scale())) + 1 <= FullDecimal::ResourceDigits) return;
     int64_t da = a.IsZero() ? 0 : a.Precision() + (s - a.Scale()), db = b.IsZero() ? 0 : b.Precision() + (s - b.Scale());
     FullDecimal::CheckDigits((da > db ? da : db) + 1);
 }
@@ -121,7 +126,7 @@ void Subtract(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 void Multiply(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 {
     int32_t s = FullDecimal::CheckScale((int64_t)a.Scale() + b.Scale());
-    FullDecimal::CheckDigits(a.Precision() + b.Precision());
+    if (DigitsAtMost(a) + DigitsAtMost(b) > FullDecimal::ResourceDigits) FullDecimal::CheckDigits(a.Precision() + b.Precision());
     result = FullDecimal(a.Mantissa() * b.Mantissa(), s);
 }
 
@@ -268,8 +273,29 @@ FullDecimal FullDecimal::StripTrailingZeros() const
 
 std::string FullDecimal::ToString() const
 {
-    std::string digits = Abs(mantissa_).ToString();
+    // the digits of the magnitude: one word into a buffer, longer through FullInt's text
+    char small[24];
+    std::string big;
+    std::string_view digits;
+    if (mantissa_.Length() == 1)
+    {
+        uint64_t v = mantissa_.Words()[0];
+        char* p = small + sizeof small;
+        do
+        {
+            *--p = (char)('0' + v % 10);
+            v /= 10;
+        } while (v != 0);
+        digits = std::string_view(p, (size_t)(small + sizeof small - p));
+    }
+    else
+    {
+        big = mantissa_.ToString();
+        digits = big;
+        if (!digits.empty() && digits[0] == '-') digits.remove_prefix(1);
+    }
     std::string out;
+    out.reserve(digits.size() + 32);
     if (mantissa_.IsNegative()) out += '-';
     int64_t scale = scale_;
     int64_t adjusted = (int64_t)digits.size() - 1 - scale;
@@ -281,9 +307,9 @@ std::string FullDecimal::ToString() const
     {
         if ((int64_t)digits.size() > scale)
         {
-            out.append(digits, 0, digits.size() - (size_t)scale);
+            out += digits.substr(0, digits.size() - (size_t)scale);
             out += '.';
-            out.append(digits, digits.size() - (size_t)scale, std::string::npos);
+            out += digits.substr(digits.size() - (size_t)scale);
         }
         else
         {
@@ -298,7 +324,7 @@ std::string FullDecimal::ToString() const
         if (digits.size() > 1)
         {
             out += '.';
-            out.append(digits, 1, std::string::npos);
+            out += digits.substr(1);
         }
         out += adjusted < 0 ? "E-" : "E+";
         out += std::to_string(adjusted < 0 ? -adjusted : adjusted);
@@ -355,6 +381,15 @@ ParseStatus ParseCore(std::string_view s, FullDecimal& result)
     int64_t scale = (int64_t)fracLen - exponent;
     if (huge || scale > FullDecimal::MaxScale || scale < -FullDecimal::MaxScale) return ParseStatus::Overflow;
 
+    if (intLen + fracLen <= 19)
+    {
+        // up to 19 digits: one word, no text copy
+        uint64_t v = 0;
+        for (size_t k = intStart; k < intEnd; k++) v = v * 10 + (uint64_t)(s[k] - '0');
+        for (size_t k = fracStart; k < fracEnd; k++) v = v * 10 + (uint64_t)(s[k] - '0');
+        result = FullDecimal(FullInt(negative && v != 0, std::span<const uint64_t>(&v, 1)), (int32_t)scale);
+        return ParseStatus::Ok;
+    }
     std::string digits;
     digits.reserve(intLen + fracLen);
     digits.append(s.substr(intStart, intLen));

@@ -1,0 +1,11 @@
+{
+  "name": "fulldecimal-cpp",
+  "version-string": "0.1.0",
+  "description": "FullDecimal C++ library: arbitrary-precision decimals on FullInt",
+  "features": {
+    "mpfr": {
+      "description": "MPFR (and GMP), a rival in the benchmark only",
+      "dependencies": [ "mpfr" ]
+    }
+  }
+}

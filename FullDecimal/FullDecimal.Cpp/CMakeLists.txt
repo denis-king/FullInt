@@ -29,6 +29,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(FULLDECIMAL_FIND_FULLINT "Use an installed FullInt (find_package) instead of the repository's" OFF)
+option(FULLDECIMAL_WITH_MPFR "Build the rivals benchmark against MPFR too (needs MPFR and GMP: vcpkg feature 'mpfr', or the system's)" OFF)
 option(FULLDECIMAL_INSTALL "Generate the install rules (needs FULLDECIMAL_FIND_FULLINT)" ${FULLDECIMAL_FIND_FULLINT})
 option(FULLDECIMAL_BUILD_TESTS "Build the tests, the libmpdec benchmark and harness" ${PROJECT_IS_TOP_LEVEL})
 
@@ -117,6 +118,23 @@ if(FULLDECIMAL_MPDEC_INCLUDE AND _mpdec_lib)
     if(WIN32)
         add_custom_command(TARGET fulldecimal_bench_mpdec POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_mpdec_dll}" "$<TARGET_FILE_DIR:fulldecimal_bench_mpdec>")
+    endif()
+
+    # stage 11: the library against libmpdec and (FULLDECIMAL_WITH_MPFR) MPFR
+    add_executable(fulldecimal_bench_rivals bench/fulldecimal_vs_rivals.cpp)
+    target_include_directories(fulldecimal_bench_rivals PRIVATE "${FULLDECIMAL_MPDEC_INCLUDE}")
+    target_link_libraries(fulldecimal_bench_rivals PRIVATE FullDecimal::FullDecimal "${_mpdec_lib}")
+    if(FULLDECIMAL_WITH_MPFR)
+        find_path(FULLDECIMAL_MPFR_INCLUDE mpfr.h REQUIRED)
+        find_library(FULLDECIMAL_MPFR_LIBRARY NAMES mpfr libmpfr REQUIRED)
+        find_library(FULLDECIMAL_GMP_LIBRARY NAMES gmp libgmp REQUIRED)
+        target_include_directories(fulldecimal_bench_rivals PRIVATE "${FULLDECIMAL_MPFR_INCLUDE}")
+        target_link_libraries(fulldecimal_bench_rivals PRIVATE "${FULLDECIMAL_MPFR_LIBRARY}" "${FULLDECIMAL_GMP_LIBRARY}")
+        target_compile_definitions(fulldecimal_bench_rivals PRIVATE FULLDECIMAL_WITH_MPFR)
+    endif()
+    if(WIN32)
+        add_custom_command(TARGET fulldecimal_bench_rivals POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_mpdec_dll}" "$<TARGET_FILE_DIR:fulldecimal_bench_rivals>")
     endif()
 
     # stage 2: the vector harness (FullDecimal/vectors recomputed with libmpdec from C++); a test

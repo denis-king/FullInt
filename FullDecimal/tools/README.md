@@ -157,3 +157,18 @@ the system paths.
   (`libmpdec-4.0.1.dll` + its import library; copied next to the executables).
 - Linux: `./configure --prefix=/usr/local --disable-cxx && make && sudo make install && sudo
   ldconfig` (Ubuntu 24.04 has no `libmpdec-dev`; `.github/workflows/fulldecimal.yml` does this).
+
+## MPFR for the C++ benchmark
+
+MPFR (LGPL) is a benchmark dependency only, never linked into FullDecimal. `fulldecimal_bench_rivals`
+takes it with `-DFULLDECIMAL_WITH_MPFR=ON`: on Windows through vcpkg's manifest feature `mpfr`
+(`FullDecimal.Cpp/vcpkg.json`, the baseline in `vcpkg-configuration.json`), for example
+
+```
+cmake -S FullDecimal/FullDecimal.Cpp -B out/build/x64-mpfr -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake -DVCPKG_MANIFEST_FEATURES=mpfr \
+  -DVCPKG_TARGET_TRIPLET=x64-windows-static-md-rel -DVCPKG_OVERLAY_TRIPLETS=<dir> -DFULLDECIMAL_WITH_MPFR=ON
+```
+
+with a release-only triplet (`VCPKG_BUILD_TYPE release`): MPFR's debug configure probes open
+"abort() has been called" dialogs that block the build. Linux: `libmpfr-dev`.

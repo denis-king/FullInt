@@ -1725,6 +1725,42 @@ a quiet machine.
   128-bit path would duplicate every function in two languages and is not planned.
 - Long `ToString` / `Parse` (§19): 0.4-0.8 of libmpdec from 1000 digits.
 
-**Next in stage 11:** the C++ side against libmpdec and MPFR (extend `bench/`), the published
-tables on a quiet machine (BenchmarkDotNet and the C++ bench), the small `decimal` gaps (the
-comparison of different scales, `Round`, the hash).
+**The C++ side** (`FullDecimal.Cpp/bench/fulldecimal_vs_rivals.cpp`, target
+`fulldecimal_bench_rivals`): the library itself against libmpdec and, with `FULLDECIMAL_WITH_MPFR`,
+MPFR 4.2.2 (vcpkg feature `mpfr`; results stay binary, the conversion to decimal is not timed).
+Before timing every result is compared: with libmpdec digit for digit, with MPFR computed with 64
+more bits and printed to the same D digits (a first check against MPFR's D + 2 digits cut at
+D − 2 reported a carry of FullDecimal's rounding as a mismatch: the check was wrong, not the
+value). One quick run, busy machine (ratio = the rival's time / FullDecimal's; above 1:
+FullDecimal faster):
+
+| op | libmpdec 19 / 100 / 1000 / 10⁴ digits | MPFR 19 / 100 / 1000 / 10⁴ digits |
+|---|---|---|
+| mul | 0.70 / 4.2 / 14 / 26 | 0.74 / 0.83 / 1.0 / 0.99 |
+| div | 2.0 / 2.0 / 6.2 / 24 | 0.33 / 0.61 / 0.54 / 0.56 |
+| sqrt | 10.5 / 10.7 / 101 / 364 | 0.26 / 0.30 / 0.30 / 0.37 |
+| exp | 2.6 / 5.5 / 115 / 303 | 0.45 / 0.54 / 0.53 / 0.30 |
+| ln | 9.5 / 11 / 166 / 881 | 0.65 / 0.73 / 0.44 / 0.23 |
+| log10 | 9.3 / 12 / 163 / 1350 | 1.37 / 1.47 / 0.89 / 0.42 |
+| pow(x, 2.5) | 9.7 / 19 / 166 / 610 | 0.48 / 0.62 / 0.50 / 0.27 |
+| sin | | 0.45 / 0.55 / 0.33 / 0.32 |
+| atan | | 1.26 / 2.14 / 0.78 / 0.35 |
+| tostr | 1.03 / 0.92 / 0.66 / 0.27 | |
+| parse | 1.54 / 1.42 / 1.52 / 0.70 | |
+
+Fixed on the way (C++): `ToString` without a copy of the mantissa (one word straight into a
+buffer), `Parse` of up to 19 digits without a text copy (0.57 → 1.03 and 0.62 → 1.54 of libmpdec
+at 19 digits); `+ − ×` no longer count the exact digits for the resource rule unless an upper bound
+from the words reaches the limit (`mul` at 19 digits 0.54 → 0.70; the same exceptions as before).
+
+**What the tables say for the next work:**
+- Against libmpdec FullDecimal is ahead except `mul` at 19 digits (C++ has no compact form) and long
+  `tostr` (FullInt's conversion, §19).
+- Against MPFR the gaps are `sqrt` (FullDecimal scales by 10^k around `IntegerSqrt`), the division
+  (the same around FullInt's division) and the functions at 10⁴ digits (0.23-0.42): MPFR switches to
+  asymptotically faster methods there; FullDecimal's Taylor series with halvings would need binary
+  splitting (the bit-burst method for `exp` / `ln` and the trigonometry) to follow.
+
+**Next in stage 11:** the published tables on a quiet machine (BenchmarkDotNet and the C++ bench);
+binary splitting for the functions at thousands of digits; `sqrt` and the division against MPFR; the
+small `decimal` gaps in .NET (the comparison of different scales, `Round`, the hash).
