@@ -543,7 +543,8 @@ Round; `gmpy2`; `allcr`).
 | Q12 | A convenience precision form in words | later |
 | Q13b | The function interfaces of generic math (`IRootFunctions`, `IPowerFunctions`, `IExponentialFunctions`, `ILogarithmicFunctions`, `ITrigonometricFunctions`, `IHyperbolicFunctions`): they also need `Hypot`, `ExpM1`, `Exp2`, `Exp10`, `LogP1`, `SinPi`, `SinCos`, … | later (extend-only) |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
-| Q20 | Remove `FullDecimal.Prototype`. Proposed: at stage 11, when `FullDecimal.Benchmarks` takes over its libmpdec / ExtendedNumerics benchmarks; history keeps it | 11 |
+
+Closed by stage 11 (§30): **Q20** (the prototype removed; `FullDecimal.Benchmarks` took over).
 
 Closed by the owner after 10.1 (§29.10): **Q17** (serialization on every target: the JSON converter
 also on netstandard2.0 through the `System.Text.Json` package, and a stable binary form; FullInt is
@@ -600,7 +601,7 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | | **Status 2026-12-23: done** (§25-§27): roots and powers, Exp / Log family / fractional Pow, trigonometry, inverse and hyperbolic functions, π and e, all correctly rounded in every mode, C# and C++ | | | |
 | **10** | Generic math (net8): `INumber` + `ISignedNumber`; `IFloatingPoint` with constants decided (Q13); JSON (Q6) | 7 | the FullInt generic-math test approach passes | 9 |
 | | **Status 2026-12-23: done** (§28) | | | |
-| **11** | Benchmarks and speed: .NET vs `decimal` and NuGet BigDecimal packages; C++ vs libmpdec and MPFR; speed work in FullInt first. From the audit: π by binary splitting (M6), the `"N2"` format cache (M7), `Acosh` / `RootN` of huge arguments (M8), the speed of the functions at 19 digits; `FullDecimal.Benchmarks` replaces the prototype (Q20) | 1b harness, 9, 10.1 | published tables in docs/benchmarks | 7.1 |
+| **11** 🔄 first part (§30) | Benchmarks and speed: .NET vs `decimal` and NuGet BigDecimal packages; C++ vs libmpdec and MPFR; speed work in FullInt first. From the audit: π by binary splitting (M6), the `"N2"` format cache (M7), `Acosh` / `RootN` of huge arguments (M8), the speed of the functions at 19 digits; `FullDecimal.Benchmarks` replaces the prototype (Q20) | 1b harness, 9, 10.1 | published tables in docs/benchmarks | 7.1 |
 | **12** | Stable FullDecimal after stable FullInt 1.0 | FullInt 1.0, 8-11 | released | — |
 | **13** | Later: Q10-Q14, fused kernels (×10^k + add), multithreading per the FullInt 1.x plans, FullFloat | — | — | — |
 
@@ -1672,3 +1673,58 @@ Tests: C# 86 on net8, 78 on net48; C++ 673,959 checks under MSVC and GCC 13; all
   - **FullInt** has the binary form already (its bytes are the mantissa's part here) and the same
     JSON gap on netstandard2.0: the FullInt session is asked for the converter there too.
 
+## 30. Stage 11, first part (2026-12-24)
+
+**The harness.** `FullDecimal/FullDecimal.Benchmarks` (net8.0, net48) replaces the stage 1a prototype
+(Q20: removed; it stays in git history). `quick [filter]` warms every case up (two passes with
+pauses), calibrates a batch of about 1 ms, runs 15 interleaved rounds and prints the minimum per case
+with the bytes allocated a call, one row per operation, one column per library: FullDecimal,
+`decimal`, libmpdec 4.0.1 (P/Invoke, results into a reused number), ExtendedNumerics.BigDecimal.
+`bdn` runs the same cases under BenchmarkDotNet. The machine was busy (about 56 % load from other
+sessions): the times below are ratios within one run, the bytes are exact; published tables wait for
+a quiet machine.
+
+**Where FullDecimal stands** (net8.0, one run; ratio = the rival's time / FullDecimal's):
+
+| | `decimal` | libmpdec | ExtendedNumerics |
+|---|---|---|---|
+| money `+ ×` (≤ 19 digits) | 0.9-1.0 | | |
+| money `/` | 1.3 | | |
+| money `ToString()`, `"F2"` | 1.6, 1.1-1.3 | | |
+| money `a < c`, `Round(p, 2)`, the hash | 0.6-0.9 (2-4 ns behind) | | |
+| `+` at 76 to 4864 digits | | 0.7-2.9 | 5-1100 |
+| `×` at 76 to 4864 digits | | 1.4-49 | 11-84 |
+| `Divide(a, b, n)` at 76 to 4864 digits | | 2.3-13 | 91-10000 |
+| `Round(a, 2)` of a long value | | 0.05-0.22 (the binary mantissa divides by 10^k; libmpdec cuts digits) | |
+| `ToString()` at 1216 / 4864 digits | | 0.76 / 0.42 (FullInt's conversion) | 4.8-9.3 |
+| `Sqrt`, `Exp`, `Log`, `Log10`, `Pow` at 19 digits | | 7.4, 1.3, 5.8, 5.2, 5.8 | |
+| the same at 100 digits | | 6.4, 2.9, 7.2, 9.0, 12 | |
+| the same at 1000 digits | | 85, 98, 130, 136, 139 | |
+
+**Done:**
+- **M6, π by the Chudnovsky series with binary splitting** (`FullDecimal.Core/Series/Chudnovsky.cs`,
+  C++ in `FullDecimal.cpp`): π·2^w within 2 units (the √10005 and the quotient floored, 32 guard
+  bits). 10^5 digits 70 ms instead of 4.8 s, 10^6 digits 0.47 s (10^4: 24 ms against 211 ms). The
+  former Machin-like series stays as a test: both agree within 4 units from 1 to 100,003 bits, in
+  C# and C++.
+- **M7, `"N2"` and the text:** the group sizes of a read-only `NumberFormatInfo` cached (the
+  property copies its array each call), one repeated group size without a list of cuts, a thread's
+  digit buffer for compact values and a thread's `StringBuilder` for short results. Allocations:
+  `"N2"` 64 B (as `decimal`; about seven objects before), `ToString()` 64 B (272 B before, `decimal`
+  64 B). `"N2"` went from 0.65 to about 0.95 of `decimal`'s speed.
+- **The argument reduction of the functions measured** (the number of halvings j against the
+  Taylor terms, interleaved in one process at 19, 100, 1000 and 5000 digits): `Exp` j = 1.2·√bits
+  (was 0.6: 8-20 % faster at every size), `Atan` j = 0.3·√w (was 0.4: 7-10 % faster); `Log` and
+  `Sin` / `Cos` were at their best (0.5). The error bounds take j as a parameter, so correctness does
+  not depend on the choice; C# and C++ use the same values.
+
+**What is FullInt's, not FullDecimal's:**
+- At 19 digits a function spends its time in about 140 FullInt operations on 2-3 words (about
+  50 ns each with an allocation): `Exp(x, 19)` 4-5 µs, 11 KB. Faster small values are item 2 of
+  FullInt's plan (small values without the heap, `SuppressGCTransition`); a FullDecimal-only
+  128-bit path would duplicate every function in two languages and is not planned.
+- Long `ToString` / `Parse` (§19): 0.4-0.8 of libmpdec from 1000 digits.
+
+**Next in stage 11:** the C++ side against libmpdec and MPFR (extend `bench/`), the published
+tables on a quiet machine (BenchmarkDotNet and the C++ bench), the small `decimal` gaps (the
+comparison of different scales, `Round`, the hash).

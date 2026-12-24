@@ -77,29 +77,64 @@ namespace FullNumerics
         // "G" without a precision: the bounded form above with the culture's signs and separator
         private string FormatDefault(NumberFormatInfo nfi, char exponentChar)
         {
-            string digits = MagnitudeDigits();
+            // the digits of the magnitude: a compact value up to 2^64 in the thread's buffer (no string)
+            string? big = null;
+            char[] buf;
+            int length;
+            if (_big is null && _hi == 0)
+            {
+                buf = t_digits ??= new char[40];
+                ulong v = _lo;
+                int p = 20;
+                do
+                {
+                    ulong q = v / 10;
+                    buf[--p] = (char)('0' + (int)(v - q * 10));
+                    v = q;
+                } while (v != 0);
+                length = 20 - p;
+                if (p != 0) Array.Copy(buf, p, buf, 0, length);
+            }
+            else
+            {
+                big = MagnitudeDigits();
+                buf = Array.Empty<char>();
+                length = big.Length;
+            }
             int scale = Scale;
             bool negative = IsNegative;
-            if (scale == 0 && !negative) return digits;
-            var sb = new StringBuilder(digits.Length + 16);
+            if (scale == 0 && !negative) return big ?? new string(buf, 0, length);
+            var sb = Builder(length + 16L);
+            void Digits(int start, int count)
+            {
+                if (big is not null) sb.Append(big, start, count);
+                else sb.Append(buf, start, count);
+            }
             if (negative) sb.Append(nfi.NegativeSign);
-            long adjusted = digits.Length - 1L - scale;
+            long adjusted = length - 1L - scale;
             if (scale >= 0 && adjusted >= -28)
             {
-                if (scale == 0) sb.Append(digits);
-                else if (digits.Length > scale)
+                if (scale == 0) Digits(0, length);
+                else if (length > scale)
                 {
-                    sb.Append(digits, 0, digits.Length - scale).Append(nfi.NumberDecimalSeparator).Append(digits, digits.Length - scale, scale);
+                    Digits(0, length - scale);
+                    sb.Append(nfi.NumberDecimalSeparator);
+                    Digits(length - scale, scale);
                 }
                 else
                 {
-                    sb.Append('0').Append(nfi.NumberDecimalSeparator).Append('0', scale - digits.Length).Append(digits);
+                    sb.Append('0').Append(nfi.NumberDecimalSeparator).Append('0', scale - length);
+                    Digits(0, length);
                 }
             }
             else
             {
-                sb.Append(digits[0]);
-                if (digits.Length > 1) sb.Append(nfi.NumberDecimalSeparator).Append(digits, 1, digits.Length - 1);
+                Digits(0, 1);
+                if (length > 1)
+                {
+                    sb.Append(nfi.NumberDecimalSeparator);
+                    Digits(1, length - 1);
+                }
                 sb.Append(exponentChar).Append(adjusted < 0 ? nfi.NegativeSign : nfi.PositiveSign)
                   .Append((adjusted < 0 ? -adjusted : adjusted).ToString(CultureInfo.InvariantCulture));
             }

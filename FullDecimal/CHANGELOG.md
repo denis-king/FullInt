@@ -25,6 +25,7 @@ exponential, logarithms and trigonometry correctly rounded, generic math on .NET
   `Log(8, 4) = 1.5`, `Pow(4, 0.5) = 2`).
 - `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`, `Atan2`, `Sinh`, `Cosh`, `Tanh`, `Asinh`, `Acosh`,
   `Atanh`, and the constants `Pi(digits)`, `E(digits)`: correctly rounded in every mode.
+  π by the Chudnovsky series with binary splitting (10^5 digits in about 70 ms, 10^6 in 0.5 s).
 - Extreme arguments answer at once or throw `OverflowException` before taking memory: exponents far
   apart (`Atan2(1E+1000000000, 1)`), exact powers and logarithms of powers of ten, operands at the
   scale limits, conversions far out of an integer type's range; a function's working precision is

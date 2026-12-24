@@ -1210,7 +1210,8 @@ void ExpFixed(const FullInt& z, const FullInt& ez, int64_t bz, int64_t bits, Ful
     FullInt r = Rescale(z, bz, b1) - l10 * FullInt(k);
     FullInt er = RescaleUp(ez, bz, b1) + One() + FullInt(2 * ak);
 
-    int j = std::max(4, (int)(std::sqrt((double)bits) * 0.6));
+    // more halvings than terms pay: a term costs a product and a division (C# ExpFixed; stage 11)
+    int j = std::max(4, (int)(std::sqrt((double)bits) * 1.2));
     w = bits + 2LL * j + 40;
     int W = (int)w;
     FullInt one = One() << W;
@@ -1879,7 +1880,48 @@ FullInt AtanInverse(uint64_t q, int64_t w)
     return sum;
 }
 
-// pi * 2^bits within 2 units; pi/4 = 12 atan(1/49) + 32 atan(1/57) - 5 atan(1/239) + 12 atan(1/110443)
+// pi by the Chudnovsky series and binary splitting (C# Series/Chudnovsky.cs):
+//   pi = 426880 sqrt(10005) Q(0, N) / T(0, N); p(k) = -(6k-5)(2k-1)(6k-1), q(k) = k^3 640320^3 / 24,
+//   a(k) = 13591409 + 545140134 k; merged P = P1 P2, Q = Q1 Q2, T = T1 Q2 + P1 T2
+static void ChudnovskySplit(int64_t a, int64_t b, bool needP, FullInt& p, FullInt& q, FullInt& t)
+{
+    if (b - a == 1)
+    {
+        if (a == 0)
+        {
+            p = FullInt(1);
+            q = FullInt(1);
+            t = FullInt(13591409);
+            return;
+        }
+        p = -(FullInt(6 * a - 5) * FullInt(2 * a - 1) * FullInt(6 * a - 1));
+        q = FullInt(a) * FullInt(a) * FullInt(a) * FullInt(10939058860032000LL);
+        t = p * FullInt(13591409 + 545140134 * a);
+        return;
+    }
+    int64_t m = (a + b) / 2;
+    FullInt p1, q1, t1, p2, q2, t2;
+    ChudnovskySplit(a, m, true, p1, q1, t1);
+    ChudnovskySplit(m, b, needP, p2, q2, t2);
+    p = needP ? p1 * p2 : FullInt();
+    q = q1 * q2;
+    t = t1 * q2 + p1 * t2;
+}
+
+// pi * 2^w within 2 units (below by at most 2)
+FullInt ChudnovskyPiFixed(int64_t w)
+{
+    const int guard = 32;
+    int64_t g = w + guard;
+    int64_t terms = (int64_t)(g * 0.30103 / 14.18) + 2;
+    FullInt p, q, t;
+    ChudnovskySplit(0, terms, false, p, q, t);
+    FullInt s = IntegerSqrt(FullInt(10005) << (int)(2 * g));
+    FullInt r = s * q * FullInt(426880) / t;
+    return r >> guard;
+}
+
+// pi * 2^bits within 2 units; cached, the cache at least doubled when it grows
 FullInt PiFixed(int64_t bits)
 {
     CheckBits(bits);
@@ -1891,14 +1933,19 @@ FullInt PiFixed(int64_t bits)
     if (!c || c->first < bits)
     {
         int64_t nb = std::max<int64_t>(bits, std::min<int64_t>(MaxWorkBits, c ? c->first * 2 : 512));
-        int64_t w = nb + 2LL * BitLength64(nb) + 16;
-        FullInt a = AtanInverse(49, w), b = AtanInverse(57, w), cc = AtanInverse(239, w), d = AtanInverse(110443, w);
-        FullInt v = (a * FullInt(48) + b * FullInt(128) - cc * FullInt(20) + d * FullInt(48)) >> (int)(w - nb);
-        c = std::make_shared<const std::pair<int64_t, FullInt>>(nb, v);
+        c = std::make_shared<const std::pair<int64_t, FullInt>>(nb, ChudnovskyPiFixed(nb));
         std::lock_guard<std::mutex> lock(g_piMutex);
         if (!g_pi || g_pi->first < nb) g_pi = c;
     }
     return c->second >> (int)(c->first - bits);
+}
+
+// the former pi (Machin-like), for the tests: pi * 2^bits within 2 units
+FullInt MachinPiFixed(int64_t bits)
+{
+    int64_t w = bits + 2LL * BitLength64(bits) + 16;
+    FullInt a = AtanInverse(49, w), b = AtanInverse(57, w), cc = AtanInverse(239, w), d = AtanInverse(110443, w);
+    return (a * FullInt(48) + b * FullInt(128) - cc * FullInt(20) + d * FullInt(48)) >> (int)(w - bits);
 }
 
 FullDecimal PiCore(int32_t digits, RoundingMode mode, int halve, bool negative = false)
@@ -1961,7 +2008,7 @@ bool AtanRatio(const FullInt& num, const FullInt& en, const FullInt& den, const 
     FullInt t = (p << W) / q;
     FullInt et = ((ep + ((t >> W) + One()) * eq) << W) / qq + One();
     FullInt one = One() << W;
-    int j = (t >> (W - 6)).IsZero() ? 0 : std::max(2, (int)(std::sqrt((double)w) * 0.4));
+    int j = (t >> (W - 6)).IsZero() ? 0 : std::max(2, (int)(std::sqrt((double)w) * 0.3));   // 0.3 sqrt(w) measured best (stage 11)
     for (int i = 0; i < j; i++)
     {
         FullInt root = IntegerSqrt((one + ((t * t) >> W)) << W);
@@ -2391,4 +2438,10 @@ FullDecimal Atan2(const FullDecimal& y, const FullDecimal& x, int32_t digits, Ro
     return Atan2Core(y, x, digits, mode);
 }
 
+
+// for the tests only (declared there): the two computations of pi * 2^bits
+namespace detail {
+FullInt PiFixedChudnovsky(int64_t bits) { return ChudnovskyPiFixed(bits); }
+FullInt PiFixedMachin(int64_t bits) { return MachinPiFixed(bits); }
+}  // namespace detail
 }  // namespace fullnumerics

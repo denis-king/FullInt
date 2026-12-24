@@ -5,8 +5,7 @@ files are committed, so the harnesses need no Python:
 - C++: `FullDecimal.Cpp/tests/vectors_mpdec.cpp` (target `fulldecimal_vectors_mpdec`, CTest
   `vectors_mpdec`) recomputes every case with libmpdec from C++; `FullDecimal.Cpp/tests/
   fulldecimal_tests.cpp` (CTest `fulldecimal_tests`) checks C++ FullDecimal on the operations it has;
-- C#: `FullDecimal.Tests` (`VectorTests`) checks FullDecimal on every file; the prototype's mode
-  `vectors` still runs its own on the files of stages 4-7.
+- C#: `FullDecimal.Tests` (`VectorTests`) checks FullDecimal on every file.
 
 ## Running
 
@@ -28,7 +27,7 @@ Every case is computed twice: by the reference (Python `decimal`; exact integer 
 for the roots and the integer power; Python `fractions` for exact powers and logarithms; MPFR in a
 Ziv loop on exact rational bounds for the functions) and by a second, independent procedure where
 one exists: a naive implementation of the design's rules on Python integers (`ref_*` in the script;
-`ref_div` is a line-by-line port of `FullDecimal.Prototype/Reference.cs`), `decimal` for the
+`ref_div` is a line-by-line port of the stage 1a prototype's `Reference.cs`, in git history), `decimal` for the
 half-even functions it has (`exp`, `ln`, `log10`, `sqrt`, `power`), or MPFR within half an ulp for
 the cases `decimal` decides. A disagreement is printed and the script exits with code 1; no case is
 dropped. The `produced by` header line of each file names its references.
@@ -98,7 +97,7 @@ scales; negative scales; scale differences above 19 (up to 400); large values (4
 the extreme scales ±(2^30 − 64) where the operation stays bounded. Every scale, operand and
 result, is within ±(2^30 − 64).
 
-`div` adds: the samples of `Checks.Samples()` in the prototype (asserted to reproduce exactly),
+`div` adds: the samples of `Checks.Samples()` of the stage 1a prototype (asserted to reproduce exactly),
 negated; A1 quotients with 19 to 200 integer digits; rounding carries (`999..9.5 / 1`, quotients
 just below 10^k); ties at the 20th digit and `.5` past 19 integer digits; exact quotients at the
 ideal scale; small money shapes; division by zero. `divd`, `round`, `roundsig` run every operand

@@ -9,6 +9,21 @@ namespace FullNumerics.DecimalTests;
 [TestClass]
 public class TrigonometryTests
 {
+    // stage 11: π by the Chudnovsky series and binary splitting against the former Machin-like
+    // series, both within 2 units of π·2^bits, so they differ by at most 4 (sizes across the
+    // multiplication thresholds)
+    [TestMethod]
+    public void PiChudnovskyAgreesWithMachin()
+    {
+        foreach (long bits in new long[] { 1, 2, 3, 10, 64, 100, 512, 1000, 4096, 10000, 33219, 65536, 100003 })
+        {
+            FullInt d = FullDecimal.ChudnovskyPiFixed(bits) - FullDecimal.MachinPiFixed(bits);
+            Assert.IsTrue(FullInt.Abs(d) <= 4, $"bits {bits}: {d}");
+        }
+        // a long π rounded down to a shorter one: the same as the shorter one (two cache sizes)
+        Assert.AreEqual(FullDecimal.Pi(5000), FullDecimal.RoundToPrecision(FullDecimal.Pi(20000), 5000, RoundingMode.HalfEven));
+    }
+
     private static FullDecimal D(string s) => FullDecimal.Parse(s, CultureInfo.InvariantCulture);
 
     private static string S(FullDecimal x) => x.ToString(CultureInfo.InvariantCulture);

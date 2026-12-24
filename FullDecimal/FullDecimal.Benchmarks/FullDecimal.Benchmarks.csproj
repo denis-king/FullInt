@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Stage 11 of docs/FULLDECIMAL_DESIGN.md: FullDecimal against System.Decimal, libmpdec (the engine
+    of Python's decimal, native, through P/Invoke) and ExtendedNumerics.BigDecimal (managed). The
+    rivals are used here only: FullDecimal itself never references them.
+    Usage: dotnet run -c Release -f net8.0 (two dashes) quick [filter...] | bdn [BenchmarkDotNet args]
+    quick: every case warmed up, then interleaved rounds, the minimum per case (for a busy machine:
+    compare cases of one run, not runs).
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworks>net8.0;net48</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <Optimize>true</Optimize>
+    <RootNamespace>FullNumerics.DecimalBenchmarks</RootNamespace>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" Version="0.14.0" />
+    <PackageReference Include="ExtendedNumerics.BigDecimal" Version="3004.0.1.330" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="System.Numerics" />
+  </ItemGroup>
+
+  <!-- libmpdec 4.0.1 (BSD), built from source into out/thirdparty (FullDecimal/tools/README.md) -->
+  <PropertyGroup>
+    <LibMpdecDir>$(MSBuildThisFileDirectory)..\..\out\thirdparty\mpdecimal-src\mpdecimal-4.0.1\libmpdec\</LibMpdecDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0' And Exists('$(LibMpdecDir)libmpdec-4.0.1.dll')">
+    <None Include="$(LibMpdecDir)libmpdec-4.0.1.dll" CopyToOutputDirectory="PreserveNewest" Link="libmpdec-4.0.1.dll" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FullDecimal.Core\FullDecimal.Core.csproj" />
+  </ItemGroup>
+
+</Project>

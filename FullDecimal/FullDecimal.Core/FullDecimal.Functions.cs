@@ -236,7 +236,9 @@ namespace FullNumerics
             // |Δr| in units of 2^(−b1): the rescaled error, the floor, ln10's error 2 per unit of k
             FullInt er = RescaleUp(ez, bz, b1) + FullInt.One + 2 * ak;
 
-            int j = Math.Max(4, (int)(Math.Sqrt(bits) * 0.6));
+            // j halvings: a Taylor term costs a product and a division, a squaring a product only,
+            // so more halvings than terms pay (1.2·√bits measured best from 19 to 5000 digits, stage 11)
+            int j = Math.Max(4, (int)(Math.Sqrt(bits) * 1.2));
             w = bits + 2L * j + 40;
             int W = (int)w;
             FullInt one = FullInt.One << W;

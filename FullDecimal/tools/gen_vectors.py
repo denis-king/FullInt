@@ -4,7 +4,7 @@
 Writes deterministic vector files into FullDecimal/vectors/. Every case is produced by a reference
 (Python's `decimal` module, i.e. libmpdec; exact integer arithmetic on gmpy2 where `decimal` cannot)
 and verified by an independent naive implementation of the design's rules on Python integers (a port
-of FullDecimal.Prototype/Reference.cs, extended to the other operations and modes). Any disagreement
+of the stage 1a prototype's Reference.cs (removed at stage 11, in git history), extended to the other operations and modes). Any disagreement
 stops the run with exit code 1: nothing is dropped silently.
 
 Usage:  python gen_vectors.py [--out DIR] [--check]
@@ -1194,7 +1194,7 @@ def gen_exact(op):
     return out
 
 
-SAMPLES = [  # Checks.Samples() in FullDecimal.Prototype/Checks.cs: dividend, divisor, expected
+SAMPLES = [  # Checks.Samples() of the stage 1a prototype (in git history): dividend, divisor, expected
     ("1", "3", "0.3333333333333333333"),
     ("2", "3", "0.6666666666666666667"),
     ("10", "4", "2.5"),

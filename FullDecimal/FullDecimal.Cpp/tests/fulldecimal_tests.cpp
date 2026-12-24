@@ -47,6 +47,11 @@ static void Throws(F f, const std::string& where)
 }
 
 // "<signed mantissa>e<exponent>", exponent = -scale
+namespace fullnumerics::detail {
+FullInt PiFixedChudnovsky(int64_t bits);
+FullInt PiFixedMachin(int64_t bits);
+}
+
 static FullDecimal Num(const std::string& token)
 {
     size_t e = token.find('e');
@@ -684,6 +689,12 @@ int main()
         double d = std::bit_cast<double>(std::stoull(f[1], nullptr, 16));
         Expect("double", Show(FullDecimal::FromDouble(d)), f[2], line);
     }, 0);
+    // stage 11: pi by the Chudnovsky series against the former Machin-like series (both within 2 units)
+    for (int64_t bits : {1, 2, 3, 10, 64, 100, 512, 1000, 4096, 10000, 33219, 65536, 100003})
+    {
+        FullInt d = fullnumerics::detail::PiFixedChudnovsky(bits) - fullnumerics::detail::PiFixedMachin(bits);
+        Check(Abs(d) <= FullInt(4), "pi chudnovsky " + std::to_string(bits));
+    }
     // Q17: the binary form, fixed bytes in bytes.txt, read back too
     RunFile("bytes", [](auto& f, auto& line) {
         auto x = Num(f[1]);

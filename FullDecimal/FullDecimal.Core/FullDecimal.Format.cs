@@ -21,9 +21,50 @@ namespace FullNumerics
             public bool Negative;
         }
 
+        // the digits of a compact value up to 2^64 (a thread's buffer: formatting runs no user code,
+        // so one call at a time per thread; RoundDigits writes at most one digit in place)
+        [ThreadStatic] private static char[]? t_digits;
+
+        // the group sizes of a read-only NumberFormatInfo (the property copies its array each time;
+        // a writable one is read each time, as it may change)
+        private sealed class GroupSizes
+        {
+            public readonly NumberFormatInfo Info;
+            public readonly int[] Number, Currency, Percent;
+
+            public GroupSizes(NumberFormatInfo nfi)
+            {
+                Info = nfi;
+                Number = nfi.NumberGroupSizes;
+                Currency = nfi.CurrencyGroupSizes;
+                Percent = nfi.PercentGroupSizes;
+            }
+        }
+
+        private static volatile GroupSizes? s_groupSizes;
+
+        // a thread's StringBuilder for short results (as .NET's StringBuilderCache)
+        [ThreadStatic] private static StringBuilder? t_builder;
+
+        private static StringBuilder Builder(long capacity)
+        {
+            if (capacity > 360) return new StringBuilder((int)Math.Min(capacity, int.MaxValue / 2));
+            var sb = t_builder ??= new StringBuilder(360);
+            sb.Clear();
+            return sb;
+        }
+
+        private static int[] Sizes(NumberFormatInfo nfi, char kind)
+        {
+            if (!nfi.IsReadOnly) return kind == 'N' ? nfi.NumberGroupSizes : kind == 'C' ? nfi.CurrencyGroupSizes : nfi.PercentGroupSizes;
+            var g = s_groupSizes;
+            if (g is null || !ReferenceEquals(g.Info, nfi)) s_groupSizes = g = new GroupSizes(nfi);
+            return kind == 'N' ? g.Number : kind == 'C' ? g.Currency : g.Percent;
+        }
+
         private DigitBuffer ToDigitBuffer()
         {
-            if (IsZero) return new DigitBuffer { Digits = new char[1], Count = 0, Position = -(long)Scale };
+            if (IsZero) return new DigitBuffer { Digits = t_digits ??= new char[40], Count = 0, Position = -(long)Scale };
             char[] digits;
             if (_big is null && _hi == 0)
             {
@@ -36,7 +77,9 @@ namespace FullNumerics
                     tmp[--p] = (char)('0' + (int)(v - q * 10));
                     v = q;
                 } while (v != 0);
-                digits = tmp.Slice(p).ToArray();
+                digits = t_digits ??= new char[40];
+                tmp.Slice(p).CopyTo(digits);
+                return new DigitBuffer { Digits = digits, Count = 20 - p, Position = 20 - p - (long)Scale, Negative = IsNegative };
             }
             else digits = MagnitudeDigits().ToCharArray();
             return new DigitBuffer { Digits = digits, Count = digits.Length, Position = digits.Length - (long)Scale, Negative = IsNegative };
@@ -111,7 +154,7 @@ namespace FullNumerics
             var b = ToDigitBuffer();
             int maxDigits = precision > 0 ? precision : Math.Max(29, b.Count);
             RoundDigits(ref b, maxDigits);
-            var sb = new StringBuilder(b.Count + 16);
+            var sb = Builder(b.Count + 16L);
             if (b.Negative) sb.Append(nfi.NegativeSign);
             long digPos = b.Position;
             bool scientific = false;
@@ -147,7 +190,7 @@ namespace FullNumerics
             int p = precision >= 0 ? precision : 6;
             var b = ToDigitBuffer();
             RoundDigits(ref b, p + 1L);
-            var sb = new StringBuilder(p + 16);
+            var sb = Builder(p + 16L);
             if (b.Negative) sb.Append(nfi.NegativeSign);
             int k = 0;
             sb.Append(b.Count > 0 ? b.Digits[k++] : '0');
@@ -204,15 +247,15 @@ namespace FullNumerics
                     break;
                 case 'N':
                     decimals = precision >= 0 ? precision : nfi.NumberDecimalDigits;
-                    sizes = nfi.NumberGroupSizes; group = nfi.NumberGroupSeparator; separator = nfi.NumberDecimalSeparator;
+                    sizes = Sizes(nfi, 'N'); group = nfi.NumberGroupSeparator; separator = nfi.NumberDecimalSeparator;
                     break;
                 case 'C':
                     decimals = precision >= 0 ? precision : nfi.CurrencyDecimalDigits;
-                    sizes = nfi.CurrencyGroupSizes; group = nfi.CurrencyGroupSeparator; separator = nfi.CurrencyDecimalSeparator;
+                    sizes = Sizes(nfi, 'C'); group = nfi.CurrencyGroupSeparator; separator = nfi.CurrencyDecimalSeparator;
                     break;
                 default:
                     decimals = precision >= 0 ? precision : nfi.PercentDecimalDigits;
-                    sizes = nfi.PercentGroupSizes; group = nfi.PercentGroupSeparator; separator = nfi.PercentDecimalSeparator;
+                    sizes = Sizes(nfi, 'P'); group = nfi.PercentGroupSeparator; separator = nfi.PercentDecimalSeparator;
                     break;
             }
             var b = ToDigitBuffer();
@@ -228,7 +271,7 @@ namespace FullNumerics
                 'C' => negative ? NegativeCurrency[nfi.CurrencyNegativePattern] : PositiveCurrency[nfi.CurrencyPositivePattern],
                 _ => negative ? NegativePercent[nfi.PercentNegativePattern] : PositivePercent[nfi.PercentPositivePattern],
             };
-            var sb = new StringBuilder((int)Math.Min(Math.Max(b.Position, 1) * 2 + decimals + 16, int.MaxValue / 2));
+            var sb = Builder(Math.Max(b.Position, 1) * 2 + decimals + 16);
             foreach (char c in pattern)
             {
                 switch (c)
@@ -255,6 +298,19 @@ namespace FullNumerics
                 if (sizes == null || sizes.Length == 0 || group.Length == 0 || sizes[0] <= 0 || n <= sizes[0])
                 {
                     sb.Append(b.Digits, 0, have).Append('0', n - have);
+                }
+                else if (sizes.Length == 1)
+                {
+                    // one size, repeated: the first group takes the rest
+                    int size = sizes[0];
+                    int first = n % size == 0 ? size : n % size;
+                    for (int from = 0, to = first; from < n; from = to, to += size)
+                    {
+                        int realEnd = Math.Min(to, have);
+                        if (realEnd > from) sb.Append(b.Digits, from, realEnd - from);
+                        if (to > Math.Max(from, have)) sb.Append('0', to - Math.Max(from, have));
+                        if (to < n) sb.Append(group);
+                    }
                 }
                 else
                 {
@@ -470,7 +526,7 @@ namespace FullNumerics
                 separatorIndex = separators.Count - 1;
             }
 
-            var sb = new StringBuilder(format.Length + b.Count + 16);
+            var sb = Builder((long)format.Length + b.Count + 16);
             if (b.Negative && section == 0 && b.Position != 0) sb.Append(nfi.NegativeSign);
             bool decimalWritten = false;
             int k = 0;

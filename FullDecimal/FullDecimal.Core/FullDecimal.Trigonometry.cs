@@ -329,7 +329,8 @@ namespace FullNumerics
 
         private static volatile PiCache? s_pi;
 
-        // π·2^bits within 2 units; π/4 = 12·atan(1/49) + 32·atan(1/57) − 5·atan(1/239) + 12·atan(1/110443)
+        // π·2^bits within 2 units (the Chudnovsky series, Series/Chudnovsky.cs); cached, the cache at
+        // least doubled when it grows
         private static FullInt PiFixed(long bits)
         {
             CheckBits(bits);
@@ -337,14 +338,22 @@ namespace FullNumerics
             if (c is null || c.Bits < bits)
             {
                 long nb = Math.Max(bits, Math.Min(MaxWorkBits, c is null ? 512 : c.Bits * 2));
-                long w = nb + 2L * BitLength(nb) + 16;
-                FullInt a = AtanInverse(49, w), b = AtanInverse(57, w), cc = AtanInverse(239, w), d = AtanInverse(110443, w);
-                FullInt v = (a * 48 + b * 128 - cc * 20 + d * 48) >> (int)(w - nb);
-                c = new PiCache(nb, v);
+                c = new PiCache(nb, Chudnovsky.PiFixed(nb));
                 s_pi = c;
             }
             return c.Value >> (int)(c.Bits - bits);
         }
+
+        // The former π (Machin-like, quadratic), kept for the tests as a second computation:
+        // π·2^bits within 2 units; π/4 = 12·atan(1/49) + 32·atan(1/57) − 5·atan(1/239) + 12·atan(1/110443)
+        internal static FullInt MachinPiFixed(long bits)
+        {
+            long w = bits + 2L * BitLength(bits) + 16;
+            FullInt a = AtanInverse(49, w), b = AtanInverse(57, w), cc = AtanInverse(239, w), d = AtanInverse(110443, w);
+            return (a * 48 + b * 128 - cc * 20 + d * 48) >> (int)(w - bits);
+        }
+
+        internal static FullInt ChudnovskyPiFixed(long bits) => Chudnovsky.PiFixed(bits);
 
         // atan(1/q)·2^w = Σ (−1)^k 2^w / ((2k+1)·q^(2k+1)), within 2.1 units per term
         private static FullInt AtanInverse(ulong q, long w)
@@ -502,7 +511,7 @@ namespace FullNumerics
             FullInt t = (p << W) / q;                                // in [0, 1]
             FullInt et = ((ep + ((t >> W) + 1) * eq) << W) / qq + 1;
             FullInt one = FullInt.One << W;
-            int j = (t >> (W - 6)).IsZero ? 0 : Math.Max(2, (int)(Math.Sqrt(w) * 0.4));
+            int j = (t >> (W - 6)).IsZero ? 0 : Math.Max(2, (int)(Math.Sqrt(w) * 0.3));   // 0.3·√w measured best (stage 11)
             for (int i = 0; i < j; i++)
             {
                 FullInt root = FullInt.IntegerSqrt((one + ((t * t) >> W)) << W);
