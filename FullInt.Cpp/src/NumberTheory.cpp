@@ -8,13 +8,15 @@
 // to base 2, a strong Lucas test with Selfridge's parameters (P = 1, Q = (1 - D) / 4, the first D
 // of 5, -7, 9, ... with (D/n) = -1; a square rejected first); below 2^64 Miller-Rabin to the seven
 // bases that decide every word (Sinclair's set) instead; rounds add strong
-// tests to bases from a xorshift generator seeded by the value. NextProbablePrime: the residues
-// modulo the small primes moved along by the step, the test only where none is 0. Factorial and
+// tests to bases from a xorshift generator seeded by the value. NextProbablePrime and
+// PrevProbablePrime: a window of candidates sieved at once by the primes below a bound that grows
+// with the value, the test (without its trial division) only on what the sieve leaves. Factorial and
 // Binomial: balanced product trees over words packed while the product fits; n! with its factors
 // 2 taken out and put back by one shift.
 #include <fullnumerics/FullInt.h>
 #include <fullnumerics/FullHelper.h>
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <stdexcept>
@@ -28,6 +30,7 @@ namespace detail
 {
 extern int ModPowRedcFrom;                     // ModPow.cpp
 extern int JacobiHalfFrom;                     // Gcd.cpp
+FullInt PrimeSearch(const FullInt& c, int dir);
 }  // namespace detail
 using detail::ModPowRedcFrom;
 using detail::JacobiHalfFrom;
@@ -450,6 +453,82 @@ bool IsProbablePrime(const FullInt& value, int rounds)
     return ProbablePrime(value, rounds);
 }
 
+namespace
+{
+FullInt Walk(FullInt c, int step)   // odd c, short: the test each odd number
+{
+    while (!ProbablePrime(c, 0)) c += FullInt(2 * step);
+    return c;
+}
+
+// the odd primes below 2^16 (the prime search's sieve)
+const std::vector<uint32_t>& SievePrimes()
+{
+    static const std::vector<uint32_t> primes = [] {
+        std::vector<bool> composite(size_t(1) << 16);
+        std::vector<uint32_t> list;
+        for (size_t i = 3; i < composite.size(); i += 2)
+        {
+            if (composite[i]) continue;
+            list.push_back(static_cast<uint32_t>(i));
+            for (size_t j = i * i; j < composite.size(); j += 2 * i) composite[j] = true;
+        }
+        return list;
+    }();
+    return primes;
+}
+
+// ProbablePrime(n, 0) for an n > 1000 without a factor below 1000
+bool AfterSieve(const FullInt& n)
+{
+    if (n.Length() == 1) return IsPrimeWord(LowWord(n));
+    return StrongProbable(n, FullInt(2)) && !IsPerfectSquare(n) && StrongLucas(n);
+}
+}  // namespace
+
+// From an odd c >= 2^20: the first probable prime c + 2j·dir, j = 0, 1, ... A window of j is sieved
+// at once by the odd primes below a bound (q marks every q-th j from the first with c + 2j·dir ≡ 0
+// mod q: j ≡ -dir·c / 2, 1/2 = (q + 1) / 2); only unmarked j reach the test, without its trial
+// division. The bound grows with c (32·bits to 2^16, 1000 up to two words): a longer c makes each test dearer, a
+// further sieve leaves fewer (about 2e^-γ / ln bound of the odd numbers). The window: about
+// three times the expected gap.
+FullInt detail::PrimeSearch(const FullInt& c, int dir)
+{
+    const auto& odd = SievePrimes();
+    int64_t bits = c.GetBitLength();
+    int64_t bound = bits <= 128 ? 1000 : std::min<int64_t>(int64_t(1) << 16, 32 * bits);   // short: the test is cheap
+    size_t count = static_cast<size_t>(std::lower_bound(odd.begin(), odd.end(), static_cast<uint32_t>(bound)) - odd.begin());
+    std::vector<uint64_t> residues(count);
+    for (size_t i = 0; i < count;)
+    {
+        size_t j = i;
+        uint64_t prod = 1;
+        while (j < count && prod <= UINT64_MAX / odd[j]) prod *= odd[j++];
+        uint64_t m = DivRem(nullptr, c, prod);
+        for (; i < j; i++) residues[i] = m % odd[i];
+    }
+    size_t window = static_cast<size_t>(std::min<int64_t>(8192, std::max<int64_t>(128, c.GetBitLength())));
+    std::vector<uint8_t> hit(window);
+    for (uint64_t j0 = 0;; j0 += window)
+    {
+        std::fill(hit.begin(), hit.end(), uint8_t(0));
+        for (size_t i = 0; i < count; i++)
+        {
+            uint64_t q = odd[i];
+            uint64_t first = (dir > 0 ? (q - residues[i]) % q : residues[i]) * ((q + 1) / 2) % q;
+            for (uint64_t j = (first + q - j0 % q) % q; j < window; j += q) hit[j] = 1;
+        }
+        for (size_t j = 0; j < window; j++)
+        {
+            if (hit[j]) continue;
+            FullInt offset(2 * (j0 + j));
+            FullInt candidate = dir > 0 ? c + offset : c - offset;
+            if (candidate.GetBitLength() <= 20) return Walk(candidate, dir);   // below 2^20 going down
+            if (AfterSieve(candidate)) return candidate;
+        }
+    }
+}
+
 FullInt NextProbablePrime(const FullInt& value)
 {
     if (value < FullInt(2)) return FullInt(2);
@@ -459,36 +538,7 @@ FullInt NextProbablePrime(const FullInt& value)
         if (c == FullInt(2)) return c;
         c += 1;
     }
-    if (c.GetBitLength() <= 20)
-    {
-        while (!ProbablePrime(c, 0)) c += 2;
-        return c;
-    }
-    std::vector<uint64_t> odd, residues;
-    for (const auto& group : Groups())
-    {
-        uint64_t prod = 1;
-        for (uint64_t q : group) prod *= q;
-        uint64_t m = DivRem(nullptr, c, prod);
-        for (uint64_t q : group)
-        {
-            odd.push_back(q);
-            residues.push_back(m % q);
-        }
-    }
-    for (uint64_t offset = 0;; offset += 2)
-    {
-        bool composite = false;
-        for (size_t i = 0; i < odd.size(); i++)
-            if ((residues[i] + offset) % odd[i] == 0)
-            {
-                composite = true;
-                break;
-            }
-        if (composite) continue;
-        FullInt candidate = c + FullInt(offset);
-        if (ProbablePrime(candidate, 0)) return candidate;
-    }
+    return c.GetBitLength() <= 20 ? Walk(c, 1) : detail::PrimeSearch(c, 1);
 }
 
 FullInt Factorial(int n)

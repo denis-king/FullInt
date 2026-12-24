@@ -428,8 +428,7 @@ namespace FullNumerics
             if (value == 3) return new FullInt(2);
             var c = value - 1;
             if (c.IsEven) c -= 1;
-            while (!IsProbablePrime(c, 0)) c -= 2;
-            return c;
+            return c.MagnitudeBitLength() <= 21 ? Walk(c, -1) : Search(c, -1);
         }
 
         internal static FullInt Next(FullInt value)
@@ -437,32 +436,78 @@ namespace FullNumerics
             if (value < 2) return new FullInt(2);
             var c = value + 1;
             if (c.IsEven) { if (c == 2) return c; c += 1; }
-            if (c.MagnitudeBitLength() <= 20)
+            return c.MagnitudeBitLength() <= 20 ? Walk(c, 1) : Search(c, 1);
+        }
+
+        private static FullInt Walk(FullInt c, int step)   // odd c, short: the test each odd number
+        {
+            while (!IsProbablePrime(c, 0)) c += 2 * step;
+            return c;
+        }
+
+        // the odd primes below 2^16 (the prime search's sieve)
+        private static readonly uint[] SievePrimes = MakeSievePrimes();
+
+        private static uint[] MakeSievePrimes()
+        {
+            var composite = new bool[1 << 16];
+            var list = new System.Collections.Generic.List<uint>();
+            for (int i = 3; i < composite.Length; i += 2)
             {
-                while (!IsProbablePrime(c, 0)) c += 2;
-                return c;
+                if (composite[i]) continue;
+                list.Add((uint)i);
+                for (long j = (long)i * i; j < composite.Length; j += 2 * i) composite[j] = true;
             }
-            // the residues of c modulo the odd primes below 1000, moved along by the step: only
-            // candidates without a small factor reach the test
-            var odd = OddSmall;
-            var residues = new ulong[odd.Length];
-            int idx = 0;
-            foreach (var group in Groups)
+            return list.ToArray();
+        }
+
+        // From an odd c >= 2^20: the first probable prime c + 2j·dir, j = 0, 1, ... A window of j
+        // is sieved at once by the odd primes below a bound (q marks every q-th j from the first
+        // with c + 2j·dir ≡ 0 mod q: j ≡ -dir·c / 2, 1/2 = (q + 1) / 2); only unmarked j reach the
+        // test, without its trial division. The bound grows with c (32·bits to 2^16, 1000 up to two words): a
+        // longer c makes each test dearer, a further sieve leaves fewer (about 2e^-γ / ln bound of
+        // the odd numbers). The window: about three times the expected gap.
+        private static FullInt Search(FullInt c, int dir)
+        {
+            long bits = c.MagnitudeBitLength();
+            long bound = bits <= 128 ? 1000 : Math.Min(1L << 16, 32 * bits);   // short: the test is cheap
+            int count = Array.BinarySearch(SievePrimes, (uint)bound);
+            if (count < 0) count = ~count;
+            var odd = SievePrimes;
+            var residues = new ulong[count];
+            for (int i = 0; i < count;)
             {
+                int j = i;
                 ulong prod = 1;
-                foreach (var q in group) prod *= q;
+                while (j < count && prod <= ulong.MaxValue / odd[j]) prod *= odd[j++];
                 ulong m = FullInt.DivRem(null, c, prod);
-                foreach (var q in group) residues[idx++] = m % q;
+                for (; i < j; i++) residues[i] = m % odd[i];
             }
-            for (ulong offset = 0; ; offset += 2)
+            int window = (int)Math.Min(8192, Math.Max(128, c.MagnitudeBitLength()));
+            var hit = new bool[window];
+            for (ulong j0 = 0; ; j0 += (ulong)window)
             {
-                bool composite = false;
-                for (int i = 0; i < odd.Length; i++)
-                    if ((residues[i] + offset) % odd[i] == 0) { composite = true; break; }
-                if (composite) continue;
-                var candidate = c + offset;
-                if (IsProbablePrime(candidate, 0)) return candidate;
+                Array.Clear(hit, 0, window);
+                for (int i = 0; i < count; i++)
+                {
+                    ulong q = odd[i];
+                    ulong first = (dir > 0 ? (q - residues[i]) % q : residues[i]) * ((q + 1) / 2) % q;
+                    for (ulong j = (first + q - j0 % q) % q; j < (ulong)window; j += q) hit[j] = true;
+                }
+                for (int j = 0; j < window; j++)
+                {
+                    if (hit[j]) continue;
+                    ulong offset = 2 * (j0 + (ulong)j);
+                    var candidate = dir > 0 ? c + offset : c - offset;
+                    if (candidate.MagnitudeBitLength() <= 20) return Walk(candidate, dir);   // below 2^20 going down
+                    if (AfterSieve(candidate)) return candidate;
+                }
             }
         }
+
+        // IsProbablePrime(n, 0) for an n > 1000 without a factor below 1000
+        private static bool AfterSieve(FullInt n) =>
+            n.MagnitudeBitLength() <= 64 ? IsPrimeWord((ulong)n)
+                : StrongProbable(n, new FullInt(2)) && !SquareRoot.IsSquare(n) && StrongLucas(n);
     }
 }

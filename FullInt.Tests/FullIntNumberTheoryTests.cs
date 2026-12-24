@@ -786,11 +786,12 @@ namespace FullNumerics.Tests
                 while (!isPrime[want]) want--;
                 Assert.AreEqual(want, (int)FullInt.PrevProbablePrime(x), $"Prev({x})");
             }
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 80; i++)   // against stepping down
             {
-                var x = (FullInt)BigInteger.Abs(RandomBig(rnd, 2 + i)) + 10;
+                var x = (FullInt)BigInteger.Abs(RandomBig(rnd, 1 + i % 8)) + 10;
                 var p = FullInt.PrevProbablePrime(x);
-                Assert.IsTrue(p < x && FullInt.IsProbablePrime(p) && FullInt.NextProbablePrime(p) >= x, "Prev long");
+                Assert.IsTrue(p < x && FullInt.IsProbablePrime(p), "Prev long");
+                for (var c = p + 1; c < x; c += 1) Assert.IsFalse(FullInt.IsProbablePrime(c), $"{c} skipped going down");
             }
             Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.PrevProbablePrime(2));
             // Fibonacci and Lucas against the recurrences; F(2n) = F(n)·L(n) far out

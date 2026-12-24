@@ -14,6 +14,10 @@
 
 namespace fullnumerics
 {
+namespace detail
+{
+FullInt PrimeSearch(const FullInt& c, int dir);   // NumberTheory.cpp: the sieved prime search
+}
 
 namespace
 {
@@ -122,6 +126,7 @@ FullInt PrevProbablePrime(const FullInt& value)
     if (value == FullInt(3)) return FullInt(2);
     FullInt c = value - 1;
     if (c.IsEven()) c -= FullInt(1);
+    if (c.GetBitLength() > 21) return detail::PrimeSearch(c, -1);
     while (!IsProbablePrime(c)) c -= FullInt(2);
     return c;
 }
