@@ -52,6 +52,23 @@ Values whose mantissa fits 96 bits live inside the struct, without allocation: `
 with `decimal`, division and chains like `a / b * c` faster. Longer values use FullInt's assembly
 kernels and sub-quadratic algorithms.
 
+In C++ against libmpdec (the engine of Python's `decimal`): division 2-24×, roots 10-360×, `Exp`,
+`Log` and `Pow` 2.6-1350× faster from 19 to 10,000 digits; results equal digit for digit.
+
+## Compared with ExtendedNumerics.BigDecimal
+
+Checked against ExtendedNumerics.BigDecimal 3004.0.1.330 on .NET 8:
+
+- **Speed:** at 76 to 4864 digits FullDecimal's `+` is 5-1100×, `×` 11-84× and the division
+  90-10,000× faster (FullInt's kernels; BigDecimal computes on `BigInteger`).
+- **Precision per call, not per process:** `Divide(a, b, digits)` instead of the static
+  `BigDecimal.Precision`, so two libraries in one process do not change each other's results.
+- **Correctly rounded functions, exactly the digits asked for:** with `BigDecimal.Precision = 40`,
+  its `Arctan(0.7)` is right to 27 digits, and `Exp` / `Ln` return far more digits than asked;
+  FullDecimal's `Atan(x, 40)` gives 40 digits, every one correct, in the mode you choose.
+- **The scale is kept:** `1.50` stays `1.50` (BigDecimal normalizes it to `1.5`); seven rounding
+  modes; `decimal`'s formats and cultures; generic math, JSON and a binary form.
+
 A preview: the API may still change before 1.0. Design and changes:
 https://github.com/denis-king/FullInt/blob/master/docs/FULLDECIMAL_DESIGN.md,
 https://github.com/denis-king/FullInt/blob/master/FullDecimal/CHANGELOG.md
