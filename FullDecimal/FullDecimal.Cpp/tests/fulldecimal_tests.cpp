@@ -52,6 +52,7 @@ FullInt PiFixedChudnovsky(int64_t bits);
 FullInt PiFixedMachin(int64_t bits);
 FullDecimal ExpByPath(const FullDecimal& x, int32_t digits, fullnumerics::RoundingMode mode, int burst);
 FullDecimal LogByPath(const FullDecimal& x, int32_t digits, fullnumerics::RoundingMode mode, int newton);
+void SetTrigPath(int path);
 }
 
 static FullDecimal Num(const std::string& token)
@@ -726,6 +727,36 @@ int main()
                 FullDecimal t = fullnumerics::detail::LogByPath(x, digits, mode, 0), b = fullnumerics::detail::LogByPath(x, digits, mode, 1);
                 Expect("ln newton", Show(b), Show(t), std::string(a) + " to " + std::to_string(digits));
             }
+    }
+    // stage 11b: sin / cos / tan and atan by the bit-burst paths against the series, digit for digit
+    {
+        const char* args[] = {"1.2345678901234567890123", "-0.7", "0.0001234", "1E-30", "0.5", "-1", "0.999", "3.14159",
+                              "-1.5707963267948966192313216916397514420985", "100.5", "123456.789"};
+        using F = FullDecimal (*)(const FullDecimal&, int32_t, fullnumerics::RoundingMode);
+        struct Fn { const char* name; F f; bool unit; };
+        Fn fns[] = {
+            {"sin", [](const FullDecimal& x, int32_t d, fullnumerics::RoundingMode m) { return fullnumerics::Sin(x, d, m); }, false},
+            {"cos", [](const FullDecimal& x, int32_t d, fullnumerics::RoundingMode m) { return fullnumerics::Cos(x, d, m); }, false},
+            {"tan", [](const FullDecimal& x, int32_t d, fullnumerics::RoundingMode m) { return fullnumerics::Tan(x, d, m); }, false},
+            {"atan", [](const FullDecimal& x, int32_t d, fullnumerics::RoundingMode m) { return fullnumerics::Atan(x, d, m); }, false},
+            {"asin", [](const FullDecimal& x, int32_t d, fullnumerics::RoundingMode m) { return fullnumerics::Asin(x, d, m); }, true},
+            {"atan2", [](const FullDecimal& x, int32_t d, fullnumerics::RoundingMode m) { return fullnumerics::Atan2(x, FullDecimal::Parse("-0.3"), d, m); }, false},
+        };
+        int mi = 5;
+        for (int digits : {30, 400, 2000})
+            for (const Fn& fn : fns)
+                for (const char* a : args)
+                {
+                    FullDecimal x = FullDecimal::Parse(a);
+                    if (fn.unit && Abs(x) > FullDecimal(1)) continue;
+                    auto mode = (fullnumerics::RoundingMode)(mi++ % 7);
+                    fullnumerics::detail::SetTrigPath(1);
+                    FullDecimal t = fn.f(x, digits, mode);
+                    fullnumerics::detail::SetTrigPath(2);
+                    FullDecimal b = fn.f(x, digits, mode);
+                    fullnumerics::detail::SetTrigPath(0);
+                    Expect("trig bit-burst", Show(b), Show(t), std::string(fn.name) + "(" + a + ") to " + std::to_string(digits));
+                }
     }
     // Q17: the binary form, fixed bytes in bytes.txt, read back too
     RunFile("bytes", [](auto& f, auto& line) {

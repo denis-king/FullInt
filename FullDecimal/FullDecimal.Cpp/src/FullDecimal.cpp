@@ -1331,6 +1331,121 @@ FullInt BurstExp(const FullInt& r, int64_t b, int64_t w, int64_t& err)
     return acc;
 }
 
+// ---- cos and sin by the bit-burst method (C# BitBurst.SinCos)
+
+constexpr int BurstTrigHalvings = 8;          // measured (stage 11b)
+
+// sum_(n=a..b-1) prod_(k=a..n) num / ((2k)(2k+1) 2^s) = T / (Q 2^(s count))
+void BurstSinSplit(int64_t a, int64_t b, const FullInt& num, int s, bool needP, FullInt& pp, FullInt& qq, FullInt& t, int64_t& count)
+{
+    if (b - a == 1)
+    {
+        pp = num;
+        qq = FullInt(2 * a) * FullInt(2 * a + 1);
+        t = num;
+        count = 1;
+        return;
+    }
+    int64_t m = (a + b) / 2;
+    FullInt p1, q1, t1, p2, q2, t2;
+    int64_t c1, c2;
+    BurstSinSplit(a, m, num, s, true, p1, q1, t1, c1);
+    BurstSinSplit(m, b, num, s, needP, p2, q2, t2, c2);
+    pp = needP ? p1 * p2 : FullInt();
+    qq = q1 * q2;
+    t = ((t1 * q2) << (int)(s * c2)) + p1 * t2;
+    count = c1 + c2;
+}
+
+// cos x * 2^W (within 2.2 units) and sin x * 2^W (within 1.1) for x = p * 2^-q, log2|x| <= log2Bound:
+// sin by binary splitting, cos = sqrt(1 - sin^2)
+void BurstPieceSinCos(const FullInt& p, int q, int W, double log2Bound, FullInt& cos, FullInt& sin)
+{
+    FullInt one = One() << W;
+    if (p.IsZero())
+    {
+        cos = one;
+        sin = FullInt();
+        return;
+    }
+    FullInt num = -(p * p);
+    int s2 = 2 * q;
+    double lt = log2Bound;
+    int64_t n = 0;
+    while (true)
+    {
+        n++;
+        lt += 2 * log2Bound - std::log2((double)(2 * n)) - std::log2((double)(2 * n + 1));
+        if (lt < -(W + 6)) break;
+    }
+    int64_t ns = std::max<int64_t>(1, n - 1);
+    FullInt pp, qs, ts;
+    int64_t cs;
+    BurstSinSplit(1, ns + 1, num, s2, false, pp, qs, ts, cs);
+    FullInt denS = qs << (int)(s2 * cs);
+    sin = ((p * (denS + ts)) << W) / (denS << q);
+    cos = IntegerSqrt((one << W) - sin * sin);
+}
+
+// cos r * 2^w and sin r * 2^w for r = R * 2^-b, |r| <= 0.8, each within err units
+void BurstSinCos(const FullInt& r, int64_t b, int64_t w, FullInt& cos, FullInt& sin, int64_t& err)
+{
+    const int halvings = BurstTrigHalvings;
+    int W = (int)w;
+    int64_t bb = b + halvings;
+    FullInt c, s;
+    err = 0;
+    bool first = true;
+    int64_t done = halvings, size = BurstFirstBits;
+    FullInt rest = r;
+    while (true)
+    {
+        int64_t cut = std::min(done + size, bb);
+        FullInt p, remainder;
+        if (cut < bb)
+        {
+            int sh = (int)(bb - cut);
+            p = rest >> sh;
+            remainder = rest - (p << sh);
+        }
+        else
+        {
+            p = rest;
+        }
+        double log2Bound = first ? std::log2(0.82) - halvings : -(double)done;
+        FullInt ck, sk;
+        BurstPieceSinCos(p, (int)cut, W, log2Bound, ck, sk);
+        if (first)
+        {
+            c = ck;
+            s = sk;
+            err = 3;
+            first = false;
+        }
+        else
+        {
+            FullInt c2 = (c * ck - s * sk) >> W;
+            s = (s * ck + c * sk) >> W;
+            c = c2;
+            err = err + (err >> 6) + 1 + 4 + 1;
+        }
+        if (remainder.IsZero() || cut >= bb) break;
+        rest = remainder;
+        size = cut - halvings;
+        done = cut;
+    }
+    FullInt one = One() << W;
+    for (int i = 0; i < halvings; i++)
+    {
+        FullInt s2 = (s * c) >> (W - 1);
+        c = one - ((s * s) >> (W - 1));
+        s = s2;
+        err = ((err * 233) >> 6) + 3;
+    }
+    cos = c;
+    sin = s;
+}
+
 // e^z for z = Z * 2^-bz +- EZ * 2^-bz with about `bits` bits of relative precision:
 // e^z in [(P - E) * 2^-W, (P + E) * 2^-W] * 10^K (reduced by K ln10, halved j times, Taylor, squared)
 void ExpFixed(const FullInt& z, const FullInt& ez, int64_t bz, int64_t bits, FullInt& p, FullInt& e, int64_t& w, int64_t& k, int burst = -1)
@@ -2180,6 +2295,22 @@ int64_t TinyBits(const FullDecimal& x)
     return ax < 0 ? -ax * 10 / 3 + 4 : 0;
 }
 
+// the bit-burst paths of sin / cos and atan from this many bits (C# TrigBurstBits)
+constexpr int64_t TrigBurstBits = 6000;
+
+}  // namespace
+namespace detail {
+// for the tests: 0 by the threshold, 1 the series, 2 the bit-burst paths (per thread)
+thread_local int t_trigPath = 0;
+void SetTrigPath(int path) { t_trigPath = path; }
+}  // namespace detail
+namespace {
+using detail::t_trigPath;
+
+bool UseTrigBurst(int64_t bits) { return t_trigPath == 2 || (t_trigPath == 0 && bits >= TrigBurstBits); }
+void AtanSeries(FullInt t, int W, FullInt& a, FullInt& e);
+void AtanNewton(const FullInt& t, int W, FullInt& a, FullInt& e);
+
 // atan(num / den) for num, den >= 0 with errors en, ed (C# AtanRatio)
 bool AtanRatio(const FullInt& num, const FullInt& en, const FullInt& den, const FullInt& ed, int64_t w, FullInt& a, FullInt& e)
 {
@@ -2193,6 +2324,21 @@ bool AtanRatio(const FullInt& num, const FullInt& en, const FullInt& den, const 
     if (qq.Sign() <= 0) { a = FullInt(); e = One(); return false; }
     FullInt t = (p << W) / q;
     FullInt et = ((ep + ((t >> W) + One()) * eq) << W) / qq + One();
+    if (UseTrigBurst(w)) AtanNewton(t, W, a, e);
+    else AtanSeries(t, W, a, e);
+    e = e + et;
+    if (swap)
+    {
+        a = (PiFixed(w) >> 1) - a;
+        e = e + FullInt(2);
+    }
+    return true;
+}
+
+// atan t for t = T * 2^-W in [0, 1], T exact: halvings and Taylor (C# AtanSeries)
+void AtanSeries(FullInt t, int W, FullInt& a, FullInt& e)
+{
+    int64_t w = W;
     FullInt one = One() << W;
     int j = (t >> (W - 6)).IsZero() ? 0 : std::max(2, (int)(std::sqrt((double)w) * 0.3));   // 0.3 sqrt(w) measured best (stage 11)
     for (int i = 0; i < j; i++)
@@ -2215,14 +2361,36 @@ bool AtanRatio(const FullInt& num, const FullInt& en, const FullInt& den, const 
         n++;
     }
     a = sum << j;
-    e = (FullInt(2 * n + 12) << j) + et;
-    if (swap)
-    {
-        a = (PiFixed(w) >> 1) - a;
-        e = e + FullInt(2);
-    }
-    return true;
+    e = FullInt(2 * n + 12) << j;
 }
+
+// atan t for t = T * 2^-W in [0, 1], T exact, by one Newton step on tan a = t (C# AtanNewton):
+// atan t = a0 + atan z, z = (t cos a0 - sin a0) / (cos a0 + t sin a0)
+void AtanNewton(const FullInt& t, int W, FullInt& a, FullInt& e)
+{
+    int W0 = W / 2 + 32;
+    if (W0 >= W - 16)
+    {
+        AtanSeries(t, W, a, e);
+        return;
+    }
+    int sh = W - W0;
+    FullInt a0, e0;
+    if (t_trigPath == 0 && W0 >= TrigBurstBits) AtanNewton(t >> sh, W0, a0, e0);
+    else AtanSeries(t >> sh, W0, a0, e0);
+    FullInt e0w = (e0 + One()) << sh;
+    FullInt a0w = a0 << sh;
+    FullInt c, sn;
+    int64_t cerr;
+    BurstSinCos(a0w, W, W, c, sn, cerr);
+    FullInt num = ((t * c) >> W) - sn;
+    FullInt den = c + ((t * sn) >> W);
+    FullInt z = (num << W) / den;
+    a = a0w + z;
+    e = FullInt(3 * cerr + 3) + ((e0w * e0w) >> (W - 1)) + FullInt(2);
+}
+
+void SinCosSeries(const FullInt& r, int64_t b1, int64_t bits, int64_t tiny, FullInt& c, FullInt& s, FullInt& eSc, int64_t& w);
 
 // sin, cos, tan (C# SinCosTan)
 bool SinCosTan(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, FullInt& e, int64_t& w)
@@ -2245,8 +2413,37 @@ bool SinCosTan(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, FullInt& e,
         b1 += r.IsZero() ? b1 : bits + 24 - rb;
     }
     FullInt er = Abs(kq) * FullInt(2) + FullInt(2);
-    int j = std::max(4, (int)(std::sqrt((double)bits) * 0.5));
     int64_t tiny = std::max<int64_t>(0, b1 - r.GetBitLength());
+    FullInt s, c, eSc;
+    if (UseTrigBurst(bits))
+    {
+        w = bits + 48 + tiny;
+        int64_t cerr;
+        BurstSinCos(r, b1, w, c, s, cerr);
+        eSc = FullInt(cerr) + RescaleUp(er, b1, w) + One();
+    }
+    else
+    {
+        SinCosSeries(r, b1, bits, tiny, c, s, eSc, w);
+        eSc = eSc + RescaleUp(er, b1, w) + One();
+    }
+    int q = static_cast<int>(kq & FullInt(3));
+    FullInt sinX = q == 0 ? s : q == 1 ? c : q == 2 ? -s : -c;
+    FullInt cosX = q == 0 ? c : q == 1 ? -s : q == 2 ? -c : s;
+    if (f == Fn::Sin) { a = sinX; e = eSc; return true; }
+    if (f == Fn::Cos) { a = cosX; e = eSc; return true; }
+    FullInt den = Abs(cosX) - eSc;
+    if (den.Sign() <= 0) { a = FullInt(); e = One(); return false; }
+    int Wt = (int)w;
+    a = (sinX << Wt) / cosX;
+    e = ((eSc + ((Abs(a) >> Wt) + One()) * eSc) << Wt) / den + FullInt(2);
+    return true;
+}
+
+// cos r, sin r by halvings, Taylor and doublings (C# SinCosSeries)
+void SinCosSeries(const FullInt& r, int64_t b1, int64_t bits, int64_t tiny, FullInt& c, FullInt& s, FullInt& eSc, int64_t& w)
+{
+    int j = std::max(4, (int)(std::sqrt((double)bits) * 0.5));
     w = bits + 2LL * j + 40 + tiny;
     int W = (int)w;
     FullInt one = One() << W;
@@ -2254,7 +2451,9 @@ bool SinCosTan(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, FullInt& e,
     bool neg = y.IsNegative();
     FullInt ay = Abs(y);
     FullInt y2 = (ay * ay) >> W;
-    FullInt s = ay, c = one, ts = ay, tc = one;
+    s = ay;
+    c = one;
+    FullInt ts = ay, tc = one;
     int64_t n = 0;
     for (uint64_t i = 1;; i++)
     {
@@ -2272,18 +2471,7 @@ bool SinCosTan(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, FullInt& e,
         c = (c * c - s * s) >> W;
         s = s2;
     }
-    FullInt comp = (One() << (2 * j)) * FullInt(4 * n + 16);
-    FullInt eSc = comp + RescaleUp(er, b1, w) + One();
-    int q = static_cast<int>(kq & FullInt(3));
-    FullInt sinX = q == 0 ? s : q == 1 ? c : q == 2 ? -s : -c;
-    FullInt cosX = q == 0 ? c : q == 1 ? -s : q == 2 ? -c : s;
-    if (f == Fn::Sin) { a = sinX; e = eSc; return true; }
-    if (f == Fn::Cos) { a = cosX; e = eSc; return true; }
-    FullInt den = Abs(cosX) - eSc;
-    if (den.Sign() <= 0) { a = FullInt(); e = One(); return false; }
-    a = (sinX << W) / cosX;
-    e = ((eSc + ((Abs(a) >> W) + One()) * eSc) << W) / den + FullInt(2);
-    return true;
+    eSc = (One() << (2 * j)) * FullInt(4 * n + 16);
 }
 
 bool AsinAcos(Fn f, const FullDecimal& x, int64_t bits, FullInt& a, FullInt& e, int64_t& w)

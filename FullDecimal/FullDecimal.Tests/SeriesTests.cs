@@ -70,4 +70,47 @@ public class SeriesTests
             Assert.AreEqual(a.Scale, b.Scale);
         }
     }
+
+    // the trigonometric functions by the series (path 1) and by the bit-burst paths (path 2)
+    private static FullDecimal ByTrigPath(Func<FullDecimal> f, int path)
+    {
+        FullDecimal.t_trigPath = path;
+        try { return f(); }
+        finally { FullDecimal.t_trigPath = 0; }
+    }
+
+    [TestMethod]
+    public void TrigBitBurstAgreesWithSeries()
+    {
+        var rnd = new Random(1103);
+        string[] args = { "1.2345678901234567890123", "-0.7", "0.0001234", "1E-30", "0.5", "-1", "0.999", "3.14159",
+            "-1.5707963267948966192313216916397514420985", "100.5", "-57.25", "123456.789", "0.7853981633974483096156608458198757210493" };
+        var fns = new (string Name, Func<FullDecimal, int, RoundingMode, FullDecimal> F, bool Unit)[]
+        {
+            ("Sin", FullDecimal.Sin, false), ("Cos", FullDecimal.Cos, false), ("Tan", FullDecimal.Tan, false),
+            ("Atan", FullDecimal.Atan, false), ("Asin", FullDecimal.Asin, true), ("Acos", FullDecimal.Acos, true),
+            ("Atan2", (x, d, m) => FullDecimal.Atan2(x, D("-0.3"), d, m), false),
+        };
+        foreach (int digits in new[] { 30, 400, 2000 })
+            foreach (var fn in fns)
+                foreach (string s in args)
+                {
+                    var x = D(s);
+                    if (fn.Unit && FullDecimal.Abs(x) > FullDecimal.One) continue;
+                    var mode = Modes[rnd.Next(Modes.Length)];
+                    FullDecimal a = ByTrigPath(() => fn.F(x, digits, mode), 1), b = ByTrigPath(() => fn.F(x, digits, mode), 2);
+                    Assert.AreEqual(a.Mantissa, b.Mantissa, $"{fn.Name}({s}) to {digits} {mode}");
+                    Assert.AreEqual(a.Scale, b.Scale, $"{fn.Name}({s}) to {digits} {mode}");
+                }
+        for (int i = 0; i < 40; i++)
+        {
+            var x = new FullDecimal((FullInt)rnd.Next() * rnd.Next() * (rnd.Next(2) == 0 ? 1 : -1), rnd.Next(10, 30));
+            int digits = rnd.Next(1, 3) == 1 ? rnd.Next(1, 200) : rnd.Next(1800, 2600);
+            var fn = fns[rnd.Next(4)];
+            var mode = Modes[rnd.Next(Modes.Length)];
+            FullDecimal a = ByTrigPath(() => fn.F(x, digits, mode), 1), b = ByTrigPath(() => fn.F(x, digits, mode), 2);
+            Assert.AreEqual(a, b, $"{fn.Name}({x}) to {digits} {mode}");
+            Assert.AreEqual(a.Scale, b.Scale);
+        }
+    }
 }

@@ -452,8 +452,48 @@ namespace FullNumerics
                 b1 += r.IsZero ? b1 : bits + 24 - rb;
             }
             FullInt er = FullInt.Abs(kq) * 2 + 2;                    // the reduction's error, units 2^(−b1)
-            int j = Math.Max(4, (int)(Math.Sqrt(bits) * 0.5));
             long tiny = Math.Max(0, b1 - r.GetBitLength());          // −log2 |r|, about
+            FullInt s, c, eSc;
+            if (UseTrigBurst(bits))
+            {
+                // the bit-burst path (Series/BitBurst.cs): cos r, sin r within cerr units each
+                w = bits + 48 + tiny;
+                BitBurst.SinCos(r, b1, w, out c, out s, out long cerr);
+                eSc = (FullInt)cerr + RescaleUp(er, b1, w) + 1;
+            }
+            else
+            {
+                SinCosSeries(r, b1, bits, tiny, out c, out s, out eSc, out w);
+                eSc = eSc + RescaleUp(er, b1, w) + 1;               // the reduction's error
+            }
+            // the quadrant
+            int q = (int)(kq & 3);
+            FullInt sinX = q == 0 ? s : q == 1 ? c : q == 2 ? -s : -c;
+            FullInt cosX = q == 0 ? c : q == 1 ? -s : q == 2 ? -c : s;
+            if (f == Fn.Sin) { a = sinX; e = eSc; return true; }
+            if (f == Fn.Cos) { a = cosX; e = eSc; return true; }
+            // tan = sin / cos: (Es + |t|·Ec) / (|cos| − Ec) + the truncation
+            FullInt den = FullInt.Abs(cosX) - eSc;
+            if (den.Sign <= 0) { a = FullInt.Zero; e = FullInt.One; return false; }
+            int Wt = (int)w;
+            a = (sinX << Wt) / cosX;
+            e = ((eSc + ((FullInt.Abs(a) >> Wt) + 1) * eSc) << Wt) / den + 2;
+            return true;
+        }
+
+        // the bit-burst paths of sin / cos and atan from this many bits (about 1800 digits, measured,
+        // stage 11b); below them the series with halvings
+        internal const long TrigBurstBits = 6000;
+
+        // for the tests: 0 by the threshold, 1 the series, 2 the bit-burst paths (per thread)
+        [ThreadStatic] internal static int t_trigPath;
+
+        private static bool UseTrigBurst(long bits) => t_trigPath == 2 || (t_trigPath == 0 && bits >= TrigBurstBits);
+
+        // cos r, sin r by halvings, Taylor and doublings: r = R·2^(−b1), |r| ≤ π/4 + tiny
+        private static void SinCosSeries(FullInt r, long b1, long bits, long tiny, out FullInt c, out FullInt s, out FullInt eSc, out long w)
+        {
+            int j = Math.Max(4, (int)(Math.Sqrt(bits) * 0.5));
             w = bits + 2L * j + 40 + tiny;
             int W = (int)w;
             FullInt one = FullInt.One << W;
@@ -462,7 +502,9 @@ namespace FullNumerics
             bool neg = y.IsNegative;
             FullInt ay = FullInt.Abs(y);
             FullInt y2 = (ay * ay) >> W;
-            FullInt s = new FullInt(ay), c = new FullInt(one), ts = new FullInt(ay), tc = new FullInt(one);
+            s = new FullInt(ay);
+            c = new FullInt(one);
+            FullInt ts = new FullInt(ay), tc = new FullInt(one);
             long n = 0;
             for (ulong i = 1; ; i++)
             {
@@ -480,22 +522,8 @@ namespace FullNumerics
                 c = (c * c - s * s) >> W;
                 s = s2;
             }
-            // errors: 4^j·(the Taylor errors + 1), the reduction's error (both functions are 1-Lipschitz)
-            FullInt comp = (FullInt.One << (2 * j)) * (4L * n + 16);
-            FullInt eArg = RescaleUp(er, b1, w) + 1;
-            FullInt eSc = comp + eArg;
-            // the quadrant
-            int q = (int)(kq & 3);
-            FullInt sinX = q == 0 ? s : q == 1 ? c : q == 2 ? -s : -c;
-            FullInt cosX = q == 0 ? c : q == 1 ? -s : q == 2 ? -c : s;
-            if (f == Fn.Sin) { a = sinX; e = eSc; return true; }
-            if (f == Fn.Cos) { a = cosX; e = eSc; return true; }
-            // tan = sin / cos: (Es + |t|·Ec) / (|cos| − Ec) + the truncation
-            FullInt den = FullInt.Abs(cosX) - eSc;
-            if (den.Sign <= 0) { a = FullInt.Zero; e = FullInt.One; return false; }
-            a = (sinX << W) / cosX;
-            e = ((eSc + ((FullInt.Abs(a) >> W) + 1) * eSc) << W) / den + 2;
-            return true;
+            // errors: 4^j·(the Taylor errors + 1) (both functions are 1-Lipschitz)
+            eSc = (FullInt.One << (2 * j)) * (4L * n + 16);
         }
 
         // atan(t) for t = T·2^(−W) ≥ 0 given as a ratio num / den (both ≥ 0, errors en, ed): atan of the
@@ -510,6 +538,21 @@ namespace FullNumerics
             if (qq.Sign <= 0) { a = FullInt.Zero; e = FullInt.One; return false; }
             FullInt t = (p << W) / q;                                // in [0, 1]
             FullInt et = ((ep + ((t >> W) + 1) * eq) << W) / qq + 1;
+            if (UseTrigBurst(w)) AtanNewton(t, W, out a, out e);
+            else AtanSeries(t, W, out a, out e);
+            e = e + et;                                              // atan is 1-Lipschitz
+            if (swap)
+            {
+                a = (PiFixed(w) >> 1) - a;
+                e = e + 2;
+            }
+            return true;
+        }
+
+        // atan t for t = T·2^(−W) in [0, 1] (T exact): halvings and Taylor
+        private static void AtanSeries(FullInt t, int W, out FullInt a, out FullInt e)
+        {
+            long w = W;
             FullInt one = FullInt.One << W;
             int j = (t >> (W - 6)).IsZero ? 0 : Math.Max(2, (int)(Math.Sqrt(w) * 0.3));   // 0.3·√w measured best (stage 11)
             for (int i = 0; i < j; i++)
@@ -533,13 +576,35 @@ namespace FullNumerics
             }
             a = sum << j;
             e = (FullInt)(2 * n + 12) << j;
-            e = e + et;                                              // atan is 1-Lipschitz
-            if (swap)
+        }
+
+        // atan t for t = T·2^(−W) in [0, 1] (T exact) by one Newton step on tan a = t:
+        // a₀ = atan t to about W/2 + 32 bits (recursively), then
+        // atan t = a₀ + atan z, z = (t·cos a₀ − sin a₀) / (cos a₀ + t·sin a₀) (exact), atan z ≈ z.
+        // The error: cos / sin within cerr units (bit-burst) through the quotient (the denominator
+        // ≥ cos a₀ > 0.7), the floors, and |atan z − z| ≤ |z|³/3 < z² with |z| about a₀'s error.
+        private static void AtanNewton(FullInt t, int W, out FullInt a, out FullInt e)
+        {
+            int W0 = W / 2 + 32;
+            if (W0 >= W - 16)
             {
-                a = (PiFixed(w) >> 1) - a;
-                e = e + 2;
+                AtanSeries(t, W, out a, out e);
+                return;
             }
-            return true;
+            int sh = W - W0;
+            FullInt a0, e0;
+            // recursively while above the threshold (the tests' forced path: one step on the series)
+            if (t_trigPath == 0 && W0 >= TrigBurstBits) AtanNewton(t >> sh, W0, out a0, out e0);
+            else AtanSeries(t >> sh, W0, out a0, out e0);
+            FullInt e0w = (e0 + 1) << sh;                           // t >> sh within 1 unit at W0
+            FullInt a0w = a0 << sh;
+            BitBurst.SinCos(a0w, W, W, out FullInt c, out FullInt sn, out long cerr);
+            FullInt num = ((t * c) >> W) - sn;                      // within 2·cerr + 1
+            FullInt den = c + ((t * sn) >> W);                      // within 2·cerr + 1, > 0.7
+            FullInt z = (num << W) / den;
+            a = a0w + z;
+            // (2cerr + 1)/0.7 + |z|·(2cerr + 1)/0.7 + 1 + the cubic term
+            e = (FullInt)(3 * cerr + 3) + ((e0w * e0w) >> (W - 1)) + 2;
         }
 
         private static FullDecimal Atan2Core(in FullDecimal y, in FullDecimal x, int digits, RoundingMode mode)

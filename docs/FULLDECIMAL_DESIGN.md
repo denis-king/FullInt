@@ -1783,7 +1783,21 @@ a loaded machine): `ln` 0.55 at 10⁴ digits, 0.50 at 3·10⁴ (was 0.23); `log1
 0.42); `pow` 0.67-0.69 at 3000-10⁴ (was 0.40-0.60). Against libmpdec `ln` is 2000-2500× faster
 from 10⁴ digits. MPFR's remaining lead in `ln` is its own method (an AGM); a later step if needed.
 
-**Next in stage 11** (added to the plan, §11): **11b** the functions at thousands of digits by
-binary splitting; **11c** `sqrt` and the division against MPFR; **11d** the small `decimal` gaps in
+**11b, sin / cos and atan (2026-12-24):** `BitBurst.SinCos` (C# and C++): r halved 8 times, the same
+pieces as `exp`; each piece's sin by binary splitting (one division), its cos = √(1 − sin²) (well
+conditioned there: d cos / d sin = −tan of a tiny angle; cheaper than a second series); the pieces
+joined by the addition formulas, the angle doubled back by sin 2a = 2 sin a cos a, cos 2a = 1 − 2 sin²a
+(two products a step, the error at most 3.64× a step). `atan` by one Newton step on tan a = t:
+atan t = a₀ + atan z, z = (t·cos a₀ − sin a₀) / (cos a₀ + t·sin a₀), a₀ to W/2 + 32 bits recursively;
+`asin`, `acos`, `atan2` follow (they go through the same atan). From 6000 bits (`TrigBurstBits`).
+The series and the bit-burst paths agree digit for digit in every mode (tests in C# and C++; a
+per-thread test switch `t_trigPath` picks a path, as the function chain is long). In .NET against
+the series: `sin` 2.7-3.2× at 10⁴ digits, 5× at 3·10⁴; `atan` 1.7× / 2.3×; the core of sin / cos costs
+1.8× that of `exp`. Against MPFR (C++, a loaded machine): `sin` 0.60 at 3000 digits, 1.08 at 10⁴,
+0.82 at 3·10⁴; `atan` 0.62-0.63 from 3000 digits (was about 0.35). At 1000 digits (the series path)
+`sin` stays at 0.34 of MPFR: the small sizes are a later step. 11b is done.
+
+**Next in stage 11** (added to the plan, §11): ~~**11b** the functions at thousands of digits by
+binary splitting~~ (done, above); **11c** `sqrt` and the division against MPFR; **11d** the small `decimal` gaps in
 .NET; **11e** `mul` of short values in C++; the published tables on a quiet machine. For the
 FullInt session: long `ToString` / `Parse`.
