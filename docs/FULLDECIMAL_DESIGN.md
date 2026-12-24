@@ -1603,7 +1603,7 @@ Tests: C# 86 on net8, 78 on net48; C++ 673,959 checks under MSVC and GCC 13; all
   the check job compares with the input): FullDecimal 0.1.0-preview.1 now depends on
   FullInt 1.0.0-preview.3, checked by a local pack.
 - **I14, FullInt at its tag:** FullDecimal.Core.csproj takes the FullInt tree from `FullIntRoot`
-  (this repository by default); `archive.sh` from `FULLINT_ROOT`. The release's check job reports
+  (this repository by default); `archive.sh` from `FULLINT_TREE`. The release's check job reports
   whether the tag `v<FullInt version>` exists; the pack and the C++ archive jobs then run
   `.github/scripts/fullint-at-tag.sh`, which makes a worktree of that tag and builds against it, so a
   FullDecimal that uses more than the FullInt it depends on fails in CI, not at a user's. Before the
@@ -1617,4 +1617,11 @@ Tests: C# 86 on net8, 78 on net48; C++ 673,959 checks under MSVC and GCC 13; all
 - **Waiting for the owner:** the dry run of `fulldecimal-release.yml` (`publish: false`) on GitHub,
   and the Trusted Publishing policy for it on nuget.org (needed only to publish, which waits for
   FullInt 1.0.0-preview.3 on nuget.org anyway).
+- **The first dry run** (run 51582461531): every test configuration, the package and the C++ archives
+  for Linux x64 / arm64 and Windows x64 / x86 green; the macOS archive failed: libc++ offers
+  `std::to_chars` for floating point from macOS 13.3 only, and the archive targets 11.0. C++
+  `FromDouble` / `FromFloat` now use the same shortest search as C# on netstandard2.0
+  (`ShortestRoundTrip`, checked by `double.txt`), so the library needs nothing newer than FullInt.
+  The worktree variable is `FULLINT_TREE` (CMake reads `FULLINT_ROOT` for `find_package(FullInt)`,
+  policy CMP0144); `archive.sh` prints a failing step's output instead of discarding it.
 

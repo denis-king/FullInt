@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # FullDecimal's release builds against FullInt at its tag (audit I14): a worktree of v<version> in
-# $RUNNER_TEMP, exported as FULLINT_ROOT; without the tag (a dry run before FullInt's release) the
+# $RUNNER_TEMP, exported as FULLINT_TREE; without the tag (a dry run before FullInt's release) the
 # tree itself, with a warning.
 #   bash .github/scripts/fullint-at-tag.sh <FullInt version> <tag exists: true|false>
 set -euo pipefail
@@ -14,4 +14,4 @@ else
     root="$GITHUB_WORKSPACE"
     echo "::warning::FullInt v$version is not tagged yet: building against FullInt in the tree"
 fi
-echo "FULLINT_ROOT=$root" >> "$GITHUB_ENV"
+echo "FULLINT_TREE=$root" >> "$GITHUB_ENV"

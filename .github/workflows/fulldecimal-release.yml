@@ -124,7 +124,7 @@ jobs:
         # -p:Version would reach FullInt.Core through the project reference as well
         run: >
           dotnet pack FullDecimal/FullDecimal.Core -c Release -o out/nuget-fulldecimal
-          -p:FullIntRoot="$FULLINT_ROOT/" -p:FullDecimalReleaseNotesFile="$PWD/notes.md"
+          -p:FullIntRoot="$FULLINT_TREE/" -p:FullDecimalReleaseNotesFile="$PWD/notes.md"
       - name: The package's contents and its dependency
         run: |
           v=${{ inputs.version }}; fi=${{ needs.check.outputs.fullint }}
@@ -233,7 +233,7 @@ jobs:
           $w = "$env:RUNNER_TEMP/w".Replace('\', '/')
           $fi = "$w/fullint"; $p = "$w/$name"
           $gen = @('-G', 'Ninja Multi-Config')
-          Invoke-Checked { cmake -S "$env:FULLINT_ROOT/FullInt.Cpp" -B "$w/fi" @gen -DFULLINT_BUILD_TOOLS=OFF }
+          Invoke-Checked { cmake -S "$env:FULLINT_TREE/FullInt.Cpp" -B "$w/fi" @gen -DFULLINT_BUILD_TOOLS=OFF }
           foreach ($c in 'Debug', 'Release') {
             Invoke-Checked { cmake --build "$w/fi" --config $c --target fullint }
             Invoke-Checked { cmake --install "$w/fi" --config $c --prefix $fi }

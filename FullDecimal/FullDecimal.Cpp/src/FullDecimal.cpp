@@ -682,32 +682,34 @@ FullDecimal::operator float() const
 
 namespace {
 
-// the shortest round-trip digits (std::to_chars in scientific form: the closest of the shortest) with
-// C#'s scale rule: below 10^17 (10^9 for a float) an integer keeps its zeros, otherwise the digits keep
-// their own scale (C# ScaleOfShortest)
-FullDecimal FromShortestScientific(std::string_view sci, bool single)
+// the shortest digits d (no trailing zeros) with the leading digit at 10^e: below 10^17 (10^9 for a
+// float) an integer is written out (scale 0), otherwise the digits keep their scale (C# ScaleOfShortest)
+FullDecimal ScaleOfShortest(const FullDecimal& c, bool single)
 {
-    size_t e = sci.find('e');
-    std::string digits;
-    bool negative = false;
-    for (size_t i = 0; i < e; i++)
-    {
-        if (sci[i] == '-') negative = true;
-        else if (sci[i] != '.') digits += sci[i];
-    }
-    int exponent = std::stoi(std::string(sci.substr(e + 1)));
-    while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
-    int64_t n = (int64_t)digits.size();
-    int64_t scale = n - 1 - exponent;
-    FullInt m = FullInt::Parse(digits);
-    if (m.IsZero()) return FullDecimal();
+    FullDecimal d = c.StripTrailingZeros();
+    int64_t n = d.Precision(), e = n - 1 - d.Scale();
     int limit = single ? 9 : 17;
-    if (exponent >= 0 && exponent < limit && scale < 0)
+    if (e >= 0 && e < limit && d.Scale() < 0) return FullDecimal(MultiplyByPow10(d.Mantissa(), -d.Scale()), 0);
+    return d;
+}
+
+// the fewest significant digits that convert back, the closest of them (C# ShortestRoundTrip): the exact
+// value rounded to n digits, a neighbour tried, checked by the correctly rounded conversion; no
+// std::to_chars (libc++ has it for floating point from macOS 13.3 only)
+FullDecimal ShortestRoundTrip(double value, bool single)
+{
+    if (value == 0) return FullDecimal();
+    FullDecimal exact = FullDecimal::FromDoubleExact(value);
+    auto back = [&](const FullDecimal& x) { return single ? (float)x == (float)value : (double)x == value; };
+    for (int n = 1; n <= 17; n++)
     {
-        m = MultiplyByPow10(m, (int)-scale);
-        scale = 0;
+        FullDecimal c = RoundToPrecision(exact, n, RoundingMode::HalfEven);
+        if (back(c)) return ScaleOfShortest(c, single);
+        FullDecimal step(FullInt(1), c.Scale());
+        if (back(c + step)) return ScaleOfShortest(c + step, single);
+        if (back(c - step)) return ScaleOfShortest(c - step, single);
     }
-    return FullDecimal(negative ? -m : m, (int32_t)scale);
+    return exact;
 }
 
 }  // namespace
@@ -715,17 +717,13 @@ FullDecimal FromShortestScientific(std::string_view sci, bool single)
 FullDecimal FullDecimal::FromDouble(double value)
 {
     if (!std::isfinite(value)) throw std::overflow_error("FullDecimal: NaN and the infinities have no decimal value.");
-    char buf[64];
-    auto res = std::to_chars(buf, buf + sizeof buf, value, std::chars_format::scientific);   // the shortest round trip
-    return FromShortestScientific(std::string_view(buf, (size_t)(res.ptr - buf)), false);
+    return ShortestRoundTrip(value, false);
 }
 
 FullDecimal FullDecimal::FromFloat(float value)
 {
     if (!std::isfinite(value)) throw std::overflow_error("FullDecimal: NaN and the infinities have no decimal value.");
-    char buf[64];
-    auto res = std::to_chars(buf, buf + sizeof buf, value, std::chars_format::scientific);
-    return FromShortestScientific(std::string_view(buf, (size_t)(res.ptr - buf)), true);
+    return ShortestRoundTrip(value, true);
 }
 
 FullDecimal FullDecimal::FromDoubleExact(double value)
