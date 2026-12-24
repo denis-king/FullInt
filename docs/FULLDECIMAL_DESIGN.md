@@ -1762,6 +1762,17 @@ from the words reaches the limit (`mul` at 19 digits 0.54 → 0.70; the same exc
   asymptotically faster methods there; FullDecimal's Taylor series with halvings would need binary
   splitting (the bit-burst method for `exp` / `ln` and the trigonometry) to follow.
 
+**11b, exp (2026-12-24):** `exp` by the bit-burst method (`FullDecimal.Core/Series/BitBurst.cs`,
+C++ in `FullDecimal.cpp`): r divided by 2^16, cut into pieces of doubling length (16, 16, 32, … bits),
+each piece's Taylor series of p/2^q by binary splitting with one long division, the pieces
+multiplied and the product squared 16 times; the error counted in units (1.1 a piece, the products
+and squarings by the values' size). From about 1800 digits (6000 bits, the measured crossover;
+Taylor with halvings below). A first version took twice the terms (2^(−done) underflowed in
+`double` past 1074 bits): the bound is now a logarithm. Both paths agree digit for digit in every
+mode (tests in C# and C++, 30 to 4000 digits). Against the former path: 1.8× at 3000 digits, 3.6× at
+10⁴, 4.9× at 3·10⁴; against MPFR (C++): 1.21 at 3000 digits, 1.29 at 10⁴, 0.94 at 3·10⁴ (was 0.30 at
+10⁴). `pow` and `sinh` / `cosh` follow `exp`; `pow` (0.40-0.60) now waits for `ln`.
+
 **Next in stage 11** (added to the plan, §11): **11b** the functions at thousands of digits by
 binary splitting; **11c** `sqrt` and the division against MPFR; **11d** the small `decimal` gaps in
 .NET; **11e** `mul` of short values in C++; the published tables on a quiet machine. For the

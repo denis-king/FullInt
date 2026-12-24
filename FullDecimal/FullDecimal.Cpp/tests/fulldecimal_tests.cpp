@@ -50,6 +50,7 @@ static void Throws(F f, const std::string& where)
 namespace fullnumerics::detail {
 FullInt PiFixedChudnovsky(int64_t bits);
 FullInt PiFixedMachin(int64_t bits);
+FullDecimal ExpByPath(const FullDecimal& x, int32_t digits, fullnumerics::RoundingMode mode, int burst);
 }
 
 static FullDecimal Num(const std::string& token)
@@ -696,6 +697,20 @@ int main()
     {
         FullInt d = fullnumerics::detail::PiFixedChudnovsky(bits) - fullnumerics::detail::PiFixedMachin(bits);
         Check(Abs(d) <= FullInt(4), "pi chudnovsky " + std::to_string(bits));
+    }
+    // stage 11b: exp by the bit-burst method against Taylor, digit for digit, every mode
+    {
+        const char* args[] = {"1.2345678901234567890123", "-1.2345678901234567890123", "0.7", "-0.0001234", "100.5", "-57.25",
+                              "1E-30", "0.5", "2.302585092994045684017991454684", "-2.302585092994045684017991454684", "1", "-1"};
+        int mi = 0;
+        for (int digits : {30, 400, 2000, 4000})
+            for (const char* a : args)
+            {
+                FullDecimal x = FullDecimal::Parse(a);
+                auto mode = (fullnumerics::RoundingMode)(mi++ % 7);
+                FullDecimal t = fullnumerics::detail::ExpByPath(x, digits, mode, 0), b = fullnumerics::detail::ExpByPath(x, digits, mode, 1);
+                Expect("exp bit-burst", Show(b), Show(t), std::string(a) + " to " + std::to_string(digits));
+            }
     }
     // Q17: the binary form, fixed bytes in bytes.txt, read back too
     RunFile("bytes", [](auto& f, auto& line) {

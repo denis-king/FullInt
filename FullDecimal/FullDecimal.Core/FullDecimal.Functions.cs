@@ -169,7 +169,12 @@ namespace FullNumerics
 
         // ================================================================ Exp
 
-        private static FullDecimal ExpCore(in FullDecimal x, int digits, RoundingMode mode)
+        private static FullDecimal ExpCore(in FullDecimal x, int digits, RoundingMode mode) => ExpCore(in x, digits, mode, -1);
+
+        // for the tests: Exp by one path (0 Taylor, 1 bit-burst)
+        internal static FullDecimal ExpByPath(FullDecimal x, int digits, RoundingMode mode, int burst) => ExpCore(in x, digits, mode, burst);
+
+        private static FullDecimal ExpCore(in FullDecimal x, int digits, RoundingMode mode, int burst)
         {
             if (x.IsZero) return One;
             long ax = x.Precision - 1 - x.Scale;
@@ -187,7 +192,7 @@ namespace FullNumerics
             {
                 long bz = bits + 40;
                 FullInt z = ToFixed(in x, bz);
-                ExpFixed(z, FullInt.One, bz, bits, out FullInt p, out FullInt e, out long w, out long k);
+                ExpFixed(z, FullInt.One, bz, bits, burst, out FullInt p, out FullInt e, out long w, out long k);
                 if (TryRoundInterval(p, e, w, digits, mode, k, out FullDecimal r)) return r;
                 bits = NextBits(bits, digits);
             }
@@ -222,7 +227,14 @@ namespace FullNumerics
         // e^z for z = Z·2^(−bz) ± EZ·2^(−bz), with about `bits` bits of relative precision:
         // e^z ∈ [(P − E)·2^(−W), (P + E)·2^(−W)] · 10^K. The argument is reduced by K·ln10
         // (|r| ≤ 1.16), halved j times, summed by Taylor and squared back.
-        private static void ExpFixed(FullInt z, FullInt ez, long bz, long bits, out FullInt p, out FullInt e, out long w, out long k)
+        // the bit-burst path (Series/BitBurst.cs) from this many bits; below it Taylor with halvings
+        internal const long ExpBurstBits = 6000;   // about 1800 digits: measured crossover (stage 11b)
+
+        private static void ExpFixed(FullInt z, FullInt ez, long bz, long bits, out FullInt p, out FullInt e, out long w, out long k) =>
+            ExpFixed(z, ez, bz, bits, -1, out p, out e, out w, out k);
+
+        // burst: −1 by the threshold, 0 Taylor, 1 bit-burst (the tests compare both)
+        private static void ExpFixed(FullInt z, FullInt ez, long bz, long bits, int burst, out FullInt p, out FullInt e, out long w, out long k)
         {
             LogConstants(64, out _, out FullInt l64);
             FullInt az64 = FullInt.Abs(Rescale(z, bz, 64));
@@ -235,6 +247,22 @@ namespace FullNumerics
             FullInt r = Rescale(z, bz, b1) - l10 * k;
             // |Δr| in units of 2^(−b1): the rescaled error, the floor, ln10's error 2 per unit of k
             FullInt er = RescaleUp(ez, bz, b1) + FullInt.One + 2 * ak;
+
+            bool useBurst = burst == 1 || (burst < 0 && bits >= ExpBurstBits);
+            if (useBurst && 3 * b1 < int.MaxValue / 2)
+            {
+                // e^r·2^w within cerr units; the argument's error as below
+                w = bits + 40;
+                p = BitBurst.Exp(r, b1, w, out long cerr);
+                if (er.GetBitLength() > b1 - 24)
+                {
+                    e = p;
+                    return;
+                }
+                FullInt magB = (p >> (int)w) + 2;
+                e = (FullInt)cerr + magB * RescaleUp(er * 2, b1, w) + 2;
+                return;
+            }
 
             // j halvings: a Taylor term costs a product and a division, a squaring a product only,
             // so more halvings than terms pay (1.2·√bits measured best from 19 to 5000 digits, stage 11)

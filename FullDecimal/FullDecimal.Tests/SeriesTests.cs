@@ -1,0 +1,47 @@
+using System.Globalization;
+
+namespace FullNumerics.DecimalTests;
+
+/// <summary>
+/// Stage 11b: the binary-splitting paths of the functions against the former series. Both give
+/// correctly rounded results, so they must agree digit for digit, scale included, in every mode.
+/// </summary>
+[TestClass]
+public class SeriesTests
+{
+    private static FullDecimal D(string s) => FullDecimal.Parse(s, CultureInfo.InvariantCulture);
+
+    private static readonly string[] Arguments =
+    {
+        "1.2345678901234567890123", "-1.2345678901234567890123", "0.7", "-0.0001234", "100.5", "-57.25",
+        "1E-30", "0.5", "2.302585092994045684017991454684", "-2.302585092994045684017991454684", "1", "-1",
+        "0.6931471805599453094172321214581765680755", "123456.789",
+    };
+
+    private static readonly RoundingMode[] Modes = (RoundingMode[])Enum.GetValues(typeof(RoundingMode));
+
+    [TestMethod]
+    public void ExpBitBurstAgreesWithTaylor()
+    {
+        var rnd = new Random(1101);
+        foreach (int digits in new[] { 30, 400, 2000, 4000 })
+            foreach (string s in Arguments)
+            {
+                var x = D(s);
+                var mode = Modes[rnd.Next(Modes.Length)];
+                FullDecimal a = FullDecimal.ExpByPath(x, digits, mode, 0), b = FullDecimal.ExpByPath(x, digits, mode, 1);
+                Assert.AreEqual(a.Mantissa, b.Mantissa, $"Exp({s}) to {digits} {mode}");
+                Assert.AreEqual(a.Scale, b.Scale, $"Exp({s}) to {digits} {mode}");
+            }
+        // random arguments, both signs, up to 19 digits
+        for (int i = 0; i < 60; i++)
+        {
+            var x = new FullDecimal((FullInt)rnd.Next() * rnd.Next() * (rnd.Next(2) == 0 ? 1 : -1), rnd.Next(16, 30));   // |x| below 5000
+            int digits = rnd.Next(1, 3) == 1 ? rnd.Next(1, 200) : rnd.Next(1800, 3000);
+            var mode = Modes[rnd.Next(Modes.Length)];
+            FullDecimal a = FullDecimal.ExpByPath(x, digits, mode, 0), b = FullDecimal.ExpByPath(x, digits, mode, 1);
+            Assert.AreEqual(a, b, $"Exp({x}) to {digits} {mode}");
+            Assert.AreEqual(a.Scale, b.Scale);
+        }
+    }
+}

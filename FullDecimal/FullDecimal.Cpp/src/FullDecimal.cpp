@@ -1229,9 +1229,111 @@ bool TryRoundInterval(const FullInt& a, const FullInt& e, int64_t b, int32_t dig
 
 // ---- e^z
 
+// ---- e^r by the bit-burst method (C# Series/BitBurst.cs): r divided by 2^h, cut into pieces of
+// doubling length, Taylor's series of each piece p/2^q by binary splitting
+//   leaf n: P = p, Q = n, T = p; merged P = P1 P2, Q = Q1 Q2, T = T1 Q2 2^(q c2) + P1 T2;
+//   sum_{n=1..N} t_n = T / (Q 2^(q N)); the pieces multiplied, the product squared h times
+constexpr int BurstFirstBits = 16;
+constexpr int BurstHalvings = 16;              // measured (stage 11b)
+constexpr int64_t ExpBurstBits = 6000;         // about 1800 digits: the measured crossover with Taylor
+
+void BurstSplit(int64_t a, int64_t b, const FullInt& p, int q, bool needP, FullInt& pp, FullInt& qq, FullInt& t, int64_t& count)
+{
+    if (b - a == 1)
+    {
+        pp = p;
+        qq = FullInt(a);
+        t = p;
+        count = 1;
+        return;
+    }
+    int64_t m = (a + b) / 2;
+    FullInt p1, q1, t1, p2, q2, t2;
+    int64_t c1, c2;
+    BurstSplit(a, m, p, q, true, p1, q1, t1, c1);
+    BurstSplit(m, b, p, q, needP, p2, q2, t2, c2);
+    pp = needP ? p1 * p2 : FullInt();
+    qq = q1 * q2;
+    t = ((t1 * q2) << (int)((int64_t)q * c2)) + p1 * t2;
+    count = c1 + c2;
+}
+
+// e^(p 2^-q) 2^W within 1.1 units, log2 |p 2^-q| <= log2Bound <= log2 1.2
+FullInt BurstPiece(const FullInt& p, int q, int W, double log2Bound)
+{
+    FullInt one = One() << W;
+    if (p.IsZero()) return one;
+    double lt = 0;
+    int64_t n = 0;
+    while (true)
+    {
+        n++;
+        lt += log2Bound - std::log2((double)n);
+        if (lt < -(W + 6) && n >= 2) break;
+    }
+    int64_t terms = std::max<int64_t>(1, n - 1);
+    FullInt pp, qq, t;
+    int64_t count;
+    BurstSplit(1, terms + 1, p, q, false, pp, qq, t, count);
+    FullInt den = qq << (int)((int64_t)q * count);
+    return one + (t << W) / den;
+}
+
+// e^r 2^w for r = R 2^-b, |r| <= 1.2; error <= err units of 2^-w
+FullInt BurstExp(const FullInt& r, int64_t b, int64_t w, int64_t& err)
+{
+    const int halvings = BurstHalvings;
+    int W = (int)w;
+    int64_t bb = b + halvings;
+    FullInt acc;
+    err = 0;
+    bool first = true;
+    int64_t done = halvings, size = BurstFirstBits;
+    FullInt rest = r;
+    while (true)
+    {
+        int64_t cut = std::min(done + size, bb);
+        FullInt p, remainder;
+        if (cut < bb)
+        {
+            int sh = (int)(bb - cut);
+            p = rest >> sh;
+            remainder = rest - (p << sh);
+        }
+        else
+        {
+            p = rest;
+        }
+        double log2Bound = first ? std::log2(1.2) - halvings : -(double)done;
+        FullInt e = BurstPiece(p, (int)cut, W, log2Bound);
+        if (first)
+        {
+            acc = e;
+            err = 2;
+            first = false;
+        }
+        else
+        {
+            acc = (acc * e) >> W;
+            err = err + (err >> 6) + 1 + 4 + 1;
+        }
+        if (remainder.IsZero() || cut >= bb) break;
+        rest = remainder;
+        size = cut - halvings;
+        done = cut;
+    }
+    for (int i = 0; i < halvings; i++)
+    {
+        int64_t m = static_cast<int64_t>(acc >> (W - 8));
+        acc = (acc * acc) >> W;
+        err = ((2 * err * (m + 1)) >> 8) + 1 + 2;
+    }
+    return acc;
+}
+
 // e^z for z = Z * 2^-bz +- EZ * 2^-bz with about `bits` bits of relative precision:
 // e^z in [(P - E) * 2^-W, (P + E) * 2^-W] * 10^K (reduced by K ln10, halved j times, Taylor, squared)
-void ExpFixed(const FullInt& z, const FullInt& ez, int64_t bz, int64_t bits, FullInt& p, FullInt& e, int64_t& w, int64_t& k)
+void ExpFixed(const FullInt& z, const FullInt& ez, int64_t bz, int64_t bits, FullInt& p, FullInt& e, int64_t& w, int64_t& k, int burst = -1)
 {
     FullInt l64;
     LogConstants(64, nullptr, &l64);
@@ -1244,6 +1346,22 @@ void ExpFixed(const FullInt& z, const FullInt& ez, int64_t bz, int64_t bits, Ful
     LogConstants(b1, nullptr, &l10);
     FullInt r = Rescale(z, bz, b1) - l10 * FullInt(k);
     FullInt er = RescaleUp(ez, bz, b1) + One() + FullInt(2 * ak);
+
+    bool useBurst = burst == 1 || (burst < 0 && bits >= ExpBurstBits);
+    if (useBurst && 3 * b1 < INT32_MAX / 2)
+    {
+        w = bits + 40;
+        int64_t cerr;
+        p = BurstExp(r, b1, w, cerr);
+        if (er.GetBitLength() > b1 - 24)
+        {
+            e = p;
+            return;
+        }
+        FullInt magB = (p >> (int)w) + FullInt(2);
+        e = FullInt(cerr) + magB * RescaleUp(er * FullInt(2), b1, w) + FullInt(2);
+        return;
+    }
 
     // more halvings than terms pay: a term costs a product and a division (C# ExpFixed; stage 11)
     int j = std::max(4, (int)(std::sqrt((double)bits) * 1.2));
@@ -1391,7 +1509,7 @@ FullDecimal ExactInteger(int64_t k, int32_t digits, RoundingMode mode)
     return v.Precision() <= digits ? v : RoundToPrecision(v, digits, mode);
 }
 
-FullDecimal ExpCore(const FullDecimal& x, int32_t digits, RoundingMode mode)
+FullDecimal ExpCore(const FullDecimal& x, int32_t digits, RoundingMode mode, int burst = -1)
 {
     if (x.IsZero()) return FullDecimal(1);
     int64_t ax = x.Precision() - 1 - x.Scale();
@@ -1408,7 +1526,7 @@ FullDecimal ExpCore(const FullDecimal& x, int32_t digits, RoundingMode mode)
         int64_t bz = bits + 40;
         FullInt p, e;
         int64_t w, k;
-        ExpFixed(ToFixed(x, bz), One(), bz, bits, p, e, w, k);
+        ExpFixed(ToFixed(x, bz), One(), bz, bits, p, e, w, k, burst);
         FullDecimal r;
         if (TryRoundInterval(p, e, w, digits, mode, k, r)) return r;
         bits = NextBits(bits, digits);
@@ -2483,5 +2601,6 @@ FullDecimal Atan2(const FullDecimal& y, const FullDecimal& x, int32_t digits, Ro
 namespace detail {
 FullInt PiFixedChudnovsky(int64_t bits) { return ChudnovskyPiFixed(bits); }
 FullInt PiFixedMachin(int64_t bits) { return MachinPiFixed(bits); }
+FullDecimal ExpByPath(const FullDecimal& x, int32_t digits, RoundingMode mode, int burst) { return ExpCore(x, digits, mode, burst); }
 }  // namespace detail
 }  // namespace fullnumerics
