@@ -602,6 +602,7 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | **10** | Generic math (net8): `INumber` + `ISignedNumber`; `IFloatingPoint` with constants decided (Q13); JSON (Q6) | 7 | the FullInt generic-math test approach passes | 9 |
 | | **Status 2026-12-23: done** (§28) | | | |
 | **11** 🔄 first part (§30) | Benchmarks and speed: .NET vs `decimal` and NuGet BigDecimal packages; C++ vs libmpdec and MPFR; speed work in FullInt first. From the audit: π by binary splitting (M6), the `"N2"` format cache (M7), `Acosh` / `RootN` of huge arguments (M8), the speed of the functions at 19 digits; `FullDecimal.Benchmarks` replaces the prototype (Q20) | 1b harness, 9, 10.1 | published tables in docs/benchmarks | 7.1 |
+| | **Added 2026-12-24 (§30):** **11b** the functions at thousands of digits by binary splitting (`exp` by the bit-burst method, `ln` and `pow` from it, `sin` / `cos`, `atan`; `Series/`, shared with FullFloat later): against MPFR 0.23-0.42 at 10⁴ digits; **11c** `sqrt` and the division against MPFR (0.26-0.37, 0.33-0.6: the decimal scaling here, FullInt's division to the FullInt session); **11d** the small `decimal` gaps in .NET (the comparison of different scales, `Round`, the hash: 0.6-0.9); **11e** `mul` of short values in C++ (0.7 of libmpdec / MPFR, no compact form); for the FullInt session: long `ToString` / `Parse` (0.27-0.66 of libmpdec). Still open from the first list: M8 (`Acosh` / `RootN` of huge arguments), the published tables. None of these is needed for 0.1-preview | | | |
 | **12** | Stable FullDecimal after stable FullInt 1.0 | FullInt 1.0, 8-11 | released | — |
 | **13** | Later: Q10-Q14, fused kernels (×10^k + add), multithreading per the FullInt 1.x plans, FullFloat | — | — | — |
 
@@ -1761,6 +1762,7 @@ from the words reaches the limit (`mul` at 19 digits 0.54 → 0.70; the same exc
   asymptotically faster methods there; FullDecimal's Taylor series with halvings would need binary
   splitting (the bit-burst method for `exp` / `ln` and the trigonometry) to follow.
 
-**Next in stage 11:** the published tables on a quiet machine (BenchmarkDotNet and the C++ bench);
-binary splitting for the functions at thousands of digits; `sqrt` and the division against MPFR; the
-small `decimal` gaps in .NET (the comparison of different scales, `Round`, the hash).
+**Next in stage 11** (added to the plan, §11): **11b** the functions at thousands of digits by
+binary splitting; **11c** `sqrt` and the division against MPFR; **11d** the small `decimal` gaps in
+.NET; **11e** `mul` of short values in C++; M8; the published tables on a quiet machine. For the
+FullInt session: long `ToString` / `Parse`.
