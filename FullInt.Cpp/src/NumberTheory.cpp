@@ -128,7 +128,15 @@ int Jacobi(const FullInt& a, const FullInt& n)   // n odd, positive
     if (x.IsNegative()) x += n;
     if (n.Length() == 1) return detail::JacobiWords(x.IsZero() ? 0 : LowWord(x), LowWord(n));
     if (n.GetBitLength() > int64_t(64) * JacobiHalfFrom) return detail::JacobiHalf(x, n);   // long: through the half gcd
-    return detail::JacobiLehmer(x.ToWords(WordOrder::LeastSignificantFirst), n.ToWords(WordOrder::LeastSignificantFirst), 1);
+    thread_local std::vector<uint64_t> xw, nw;   // the words low first, the buffers reused a thread
+    auto fill = [](std::vector<uint64_t>& w, const FullInt& v) {
+        auto m = v.Words();
+        w.resize(m.size());
+        for (size_t i = 0; i < m.size(); i++) w[i] = m[m.size() - 1 - i];
+    };
+    fill(xw, x);
+    fill(nw, n);
+    return detail::JacobiLehmer(xw, nw, 1);
 }
 
 // n odd > 1: the strong probable-prime test to base b

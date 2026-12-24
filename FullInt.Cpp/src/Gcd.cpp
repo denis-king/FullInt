@@ -575,7 +575,11 @@ int JacobiLehmer(const std::vector<uint64_t>& xw, const std::vector<uint64_t>& y
     if ((int)std::max(xw.size(), yw.size()) < JacobiEuclidFrom) return JacobiLinear(xw, yw, s);
     int ny = Length(yw, (int)yw.size());
     size_t n = (size_t)ny + 1;
-    Words u(n), v(n), t1(n), t2(n);
+    thread_local Words u, v, t1, t2;   // one set a thread, reused (no allocation once long enough)
+    u.assign(n, 0);
+    v.assign(n, 0);
+    t1.assign(n, 0);
+    t2.assign(n, 0);
     std::copy(yw.begin(), yw.begin() + ny, u.begin());
     int nu = ny, nv;
     if (Compare(xw, Length(xw, (int)xw.size()), yw, ny) >= 0)
