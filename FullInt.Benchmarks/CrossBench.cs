@@ -145,7 +145,11 @@ namespace FullNumerics.Benchmarks
                 string text = ba.ToString(CultureInfo.InvariantCulture);
                 var sinks = new Sinks();
                 keep.Add(sinks);
-                var ri = new FullInt(0);   // into an existing result (FullInt.Add(result, a, b))
+                // into an existing result (FullInt.Add(result, a, b)): one result object per operation,
+                // as a loop uses it - one object for all of them measured each op after the array the
+                // op before left in it (a longer one cost the next ops its length)
+                FullInt riAdd = new FullInt(0), riSub = new FullInt(0), riMul = new FullInt(0), riDiv = new FullInt(0),
+                        riMod = new FullInt(0), riShl = new FullInt(0), riShr = new FullInt(0), riAnd = new FullInt(0);
 
                 void Row(string op, Action ours, Action big)
                 {
@@ -157,21 +161,21 @@ namespace FullNumerics.Benchmarks
                 // (FullInt.Add(result, a, b) ...) - BigInteger has no such form, its side is the
                 // same new-value operation, so the pair shows what the into-API saves
                 Row("add", () => sinks.r = a + b, () => sinks.br = ba + bb);
-                Row("addto", () => FullInt.Add(ri, a, b), () => sinks.br = ba + bb);
+                Row("addto", () => FullInt.Add(riAdd, a, b), () => sinks.br = ba + bb);
                 Row("sub", () => sinks.r = a - b, () => sinks.br = ba - bb);
-                Row("subto", () => FullInt.Subtract(ri, a, b), () => sinks.br = ba - bb);
+                Row("subto", () => FullInt.Subtract(riSub, a, b), () => sinks.br = ba - bb);
                 Row("mul", () => sinks.r = a * b, () => sinks.br = ba * bb);
-                Row("multo", () => FullInt.Multiply(ri, a, b), () => sinks.br = ba * bb);
+                Row("multo", () => FullInt.Multiply(riMul, a, b), () => sinks.br = ba * bb);
                 Row("div", () => sinks.r = c / b, () => sinks.br = bc / bb);
-                Row("divto", () => FullInt.Divide(ri, c, b), () => sinks.br = bc / bb);
+                Row("divto", () => FullInt.Divide(riDiv, c, b), () => sinks.br = bc / bb);
                 Row("mod", () => sinks.r = c % b, () => sinks.br = bc % bb);
-                Row("modto", () => FullInt.Remainder(ri, c, b), () => sinks.br = bc % bb);
+                Row("modto", () => FullInt.Remainder(riMod, c, b), () => sinks.br = bc % bb);
                 Row("shl", () => sinks.r = a << 13, () => sinks.br = ba << 13);
-                Row("shlto", () => FullInt.ShiftLeft(ri, a, 13), () => sinks.br = ba << 13);
+                Row("shlto", () => FullInt.ShiftLeft(riShl, a, 13), () => sinks.br = ba << 13);
                 Row("shr", () => sinks.r = a >> 13, () => sinks.br = ba >> 13);
-                Row("shrto", () => FullInt.ShiftRight(ri, a, 13), () => sinks.br = ba >> 13);
+                Row("shrto", () => FullInt.ShiftRight(riShr, a, 13), () => sinks.br = ba >> 13);
                 Row("and", () => sinks.r = a & b, () => sinks.br = ba & bb);
-                Row("andto", () => FullInt.And(ri, a, b), () => sinks.br = ba & bb);
+                Row("andto", () => FullInt.And(riAnd, a, b), () => sinks.br = ba & bb);
                 Row("cmp", () => sinks.i += a > a2 ? 1 : 0, () => sinks.i += BigInteger.Compare(ba, ba2));
                 Row("todec", () => sinks.s = a.ToString(10), () => sinks.s = ba.ToString(CultureInfo.InvariantCulture));
                 Row("parse", () => sinks.r = FullInt.Parse(text), () => sinks.br = BigInteger.Parse(text, CultureInfo.InvariantCulture));
