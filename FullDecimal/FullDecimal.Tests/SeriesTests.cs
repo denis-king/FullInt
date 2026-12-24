@@ -113,4 +113,47 @@ public class SeriesTests
             Assert.AreEqual(a.Scale, b.Scale);
         }
     }
+
+    // stage 11c: the division and the square root by two guard digits against the remainder paths,
+    // long operands, exact results and ties (the guard digits 00 and 50) included
+    private static void Both(string name, Func<FullDecimal> f, string what)
+    {
+        FullDecimal.t_guardOff = true;
+        FullDecimal a;
+        try { a = f(); }
+        finally { FullDecimal.t_guardOff = false; }
+        FullDecimal b = f();
+        Assert.AreEqual(a.Mantissa, b.Mantissa, $"{name} {what}");
+        Assert.AreEqual(a.Scale, b.Scale, $"{name} {what}");
+    }
+
+    [TestMethod]
+    public void GuardDigitsAgreeWithRemainder()
+    {
+        var rnd = new Random(1105);
+        string Digits(int n)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.Append((char)('1' + rnd.Next(9)));
+            for (int i = 1; i < n; i++) sb.Append((char)('0' + rnd.Next(10)));
+            return sb.ToString();
+        }
+        for (int i = 0; i < 50; i++)
+        {
+            int digits = rnd.Next(600, 2100);
+            var mode = Modes[rnd.Next(Modes.Length)];
+            var a = D(Digits(rnd.Next(10, 2000)) + "E-" + rnd.Next(900));
+            var b = D(Digits(rnd.Next(1, 1500)) + "E-" + rnd.Next(900));
+            string what = $"{i} to {digits} {mode}";
+            Both("div", () => FullDecimal.Divide(a, b, digits, mode), what);
+            Both("div/exact", () => FullDecimal.Divide(a * b, b, digits, mode), what);
+            Both("sqrt", () => FullDecimal.Sqrt(a, digits, mode), what);
+            Both("sqrt/exact", () => FullDecimal.Sqrt(a * a, digits, mode), what);
+            var h = D(Digits(digits) + "5E-" + digits);
+            Both("sqrt/tie", () => FullDecimal.Sqrt(h * h, digits, mode), what);
+            var c = D(Digits(digits) + "5");
+            var b2 = D(Digits(rnd.Next(5, 300)));
+            Both("div/tie", () => FullDecimal.Divide(c * b2, b2, digits, mode), what);
+        }
+    }
 }

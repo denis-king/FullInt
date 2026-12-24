@@ -89,11 +89,20 @@ namespace FullNumerics
             CheckDigits(Math.Max(pa + Math.Max(k, 0), pb + Math.Max(-k, 0)));
             FullInt n = k > 0 ? FullInt.MultiplyByPow10(ma, (int)k) : ma;
             FullInt d = k < 0 ? FullInt.MultiplyByPow10(mb, (int)-k) : mb;
-            var (q, r) = FullInt.DivRem(n, d);
-            bool exact = r.IsZero;
+            FullInt q;
+            int half = 0;
+            bool exact;
+            if (digits > 0 && !t_guardOff && n.GetBitLength() >= GuardQuotientBits && TryGuardQuotient(n, d, out q, out half))
+                exact = false;
+            else
+            {
+                FullInt r;
+                (q, r) = FullInt.DivRem(n, d);
+                exact = r.IsZero;
+                if (!exact) half = FullInt.Compare(r << 1, d);
+            }
             if (!exact)
             {
-                int half = FullInt.Compare(r << 1, d);
                 if (RoundAway(mode, negative, half, !q.IsEven))
                 {
                     q += FullInt.One;
@@ -111,6 +120,24 @@ namespace FullNumerics
                 StripZeros(ref q, ref scale, ideal);   // exact: toward the ideal scale
             }
             return FromMantissa(negative ? -q : q, CheckScale(scale), copy: false);
+        }
+
+        // from this length of the dividend the quotient comes without the remainder (stage 11c)
+        private const long GuardQuotientBits = 2048;
+
+        // for the tests: true turns the guard-digit paths of the division and the square root off
+        // (per thread)
+        [ThreadStatic] internal static bool t_guardOff;
+
+        // q = floor(n / d) and the remainder against half of d, from two more quotient digits instead
+        // of the remainder (a quotient alone is cheaper): they decide unless they are 00 or 50
+        private static bool TryGuardQuotient(FullInt n, FullInt d, out FullInt q, out int half)
+        {
+            FullInt g;
+            (q, g) = FullInt.DivRemByPow10(FullInt.MultiplyByPow10(n, 2) / d, 2);
+            int gv = (int)g;
+            half = gv > 50 ? 1 : -1;
+            return gv != 0 && gv != 50;
         }
 
         // |a| against |b| by their leading digits (as 0.ddd…): a·10^(pb − pa) against b

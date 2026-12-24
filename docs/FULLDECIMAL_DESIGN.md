@@ -1797,6 +1797,21 @@ the series: `sin` 2.7-3.2× at 10⁴ digits, 5× at 3·10⁴; `atan` 1.7× / 2.3
 0.82 at 3·10⁴; `atan` 0.62-0.63 from 3000 digits (was about 0.35). At 1000 digits (the series path)
 `sin` stays at 0.34 of MPFR: the small sizes are a later step. 11b is done.
 
+**11c, sqrt and the division (2026-12-24), first part:** the time at 10⁴ digits (C++) went to the
+power of ten (`MultiplyByPow10`, 27-35%), the remainder (`IntegerSqrtRem` 89 µs against `IntegerSqrt`
+61 µs, `DivRem` 79 against a quotient alone 58) and the integer core itself. With digits given, the
+quotient and the root now come without the remainder, with two guard digits (`TryGuardQuotient`,
+`TryGuardSqrt`, C# and C++): the floor is exact, so the guard digits decide the rounding unless they
+are 00 or 50 (about 2% of the values; then the remainder path as before; with a cut-off tail the
+root's 50 means above half). From 2048 bits of the dividend and 600 digits of the root. Tests in C#
+and C++ compare both paths on long operands, exact quotients and roots, and ties. At 10⁴ digits:
+C++ sqrt 128 → 107 µs, division 114 → 102 µs; .NET 13-21% faster. Against MPFR (C++): division 0.65
+at 10⁴ digits, 0.96 at 10⁵; sqrt 0.49 / 0.47 (were 0.56 / 0.37). **For the FullInt session:**
+`MultiplyByPow10(value, k)` for k > 19 computes `(value << k)·5^k` (C# and C++): a short value becomes
+long before the product (k = 20000: 40 µs against 0.84 µs for `(value·5^k) << k`; a long value 1.4×).
+With that fixed, about 37 µs less at 10⁴ digits: the division about 1.1 of MPFR, sqrt about 0.8; what
+remains of sqrt is FullInt's integer root (61 µs alone against MPFR's whole 55 µs).
+
 **Next in stage 11** (added to the plan, §11): ~~**11b** the functions at thousands of digits by
 binary splitting~~ (done, above); **11c** `sqrt` and the division against MPFR; **11d** the small `decimal` gaps in
 .NET; **11e** `mul` of short values in C++; the published tables on a quiet machine. For the

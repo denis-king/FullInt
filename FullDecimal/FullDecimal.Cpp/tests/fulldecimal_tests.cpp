@@ -53,6 +53,7 @@ FullInt PiFixedMachin(int64_t bits);
 FullDecimal ExpByPath(const FullDecimal& x, int32_t digits, fullnumerics::RoundingMode mode, int burst);
 FullDecimal LogByPath(const FullDecimal& x, int32_t digits, fullnumerics::RoundingMode mode, int newton);
 void SetTrigPath(int path);
+void SetGuardOff(bool off);
 }
 
 static FullDecimal Num(const std::string& token)
@@ -757,6 +758,39 @@ int main()
                     fullnumerics::detail::SetTrigPath(0);
                     Expect("trig bit-burst", Show(b), Show(t), std::string(fn.name) + "(" + a + ") to " + std::to_string(digits));
                 }
+    }
+    // stage 11c: the division and the square root by two guard digits against the remainder paths,
+    // long operands, exact results and ties (the guard digits 00 and 50) included
+    {
+        auto both = [](const char* name, auto f, const std::string& what) {
+            fullnumerics::detail::SetGuardOff(true);
+            FullDecimal t = f();
+            fullnumerics::detail::SetGuardOff(false);
+            FullDecimal b = f();
+            Expect(name, Show(b), Show(t), what);
+        };
+        uint64_t seed = 1105;
+        auto next = [&] { seed = seed * 6364136223846793005ull + 1442695040888963407ull; return seed >> 11; };
+        auto digitsOf = [&](int n) { std::string s; s += (char)('1' + next() % 9); for (int i = 1; i < n; i++) s += (char)('0' + next() % 10); return s; };
+        for (int i = 0; i < 70; i++)
+        {
+            int D = 600 + (int)(next() % 1500);
+            auto mode = (fullnumerics::RoundingMode)(next() % 7);
+            FullDecimal a = FullDecimal::Parse(digitsOf(10 + (int)(next() % 2000)) + "E-" + std::to_string(next() % 900));
+            FullDecimal b = FullDecimal::Parse(digitsOf(1 + (int)(next() % 1500)) + "E-" + std::to_string(next() % 900));
+            std::string what = std::to_string(i) + " to " + std::to_string(D);
+            both("div guard", [&] { return Divide(a, b, D, mode); }, what);
+            both("div guard/exact", [&] { return Divide(a * b, b, D, mode); }, what);
+            both("sqrt guard", [&] { return Sqrt(a, D, mode); }, what);
+            both("sqrt guard/exact", [&] { return Sqrt(a * a, D, mode); }, what);
+            // a root with D + 1 digits ending in 5: the tie
+            FullDecimal h = FullDecimal::Parse(digitsOf(D) + "5E-" + std::to_string(D));
+            both("sqrt guard/tie", [&] { return Sqrt(h * h, D, mode); }, what);
+            // a quotient with D + 1 digits ending in 5
+            FullDecimal c = FullDecimal::Parse(digitsOf(D) + "5");
+            FullDecimal b2 = FullDecimal::Parse(digitsOf(5 + (int)(next() % 300)));
+            both("div guard/tie", [&] { return Divide(c * b2, b2, D, mode); }, what);
+        }
     }
     // Q17: the binary form, fixed bytes in bytes.txt, read back too
     RunFile("bytes", [](auto& f, auto& line) {

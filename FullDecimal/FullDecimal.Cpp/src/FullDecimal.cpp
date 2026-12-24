@@ -544,6 +544,29 @@ int CompareLeading(const FullInt& a, int64_t pa, const FullInt& b, int64_t pb)
     return c < 0 ? -1 : c > 0 ? 1 : 0;
 }
 
+// from this length of the dividend the quotient comes without the remainder (C# GuardQuotientBits)
+constexpr int64_t GuardQuotientBits = 2048;
+
+}  // namespace
+namespace detail {
+// for the tests: true turns the guard-digit paths of the division and the square root off (per thread)
+thread_local bool t_guardOff = false;
+void SetGuardOff(bool off) { t_guardOff = off; }
+}  // namespace detail
+namespace {
+
+// q = floor(n / d) and the remainder against half of d, from two more quotient digits instead of the
+// remainder (a quotient alone is cheaper): they decide unless they are 00 or 50 (C# TryGuardQuotient)
+bool TryGuardQuotient(const FullInt& n, const FullInt& d, FullInt& q, int& half)
+{
+    FullInt g;
+    q = DivRemByPow10(MultiplyByPow10(n, 2) / d, 2, g);
+    int gv = static_cast<int>(g);
+    if (gv == 0 || gv == 50) return false;
+    half = gv > 50 ? 1 : -1;
+    return true;
+}
+
 // the general division (C# DivideCore); digits 0: the default path
 FullDecimal DivideCore(const FullDecimal& a, const FullDecimal& b, int32_t digits, RoundingMode mode)
 {
@@ -570,12 +593,23 @@ FullDecimal DivideCore(const FullDecimal& a, const FullDecimal& b, int32_t digit
     FullDecimal::CheckDigits(std::max(pa + std::max<int64_t>(k, 0), pb + std::max<int64_t>(-k, 0)));
     FullInt n = k > 0 ? MultiplyByPow10(ma, (int)k) : ma;
     FullInt d = k < 0 ? MultiplyByPow10(mb, (int)-k) : mb;
-    FullInt r;
-    FullInt q = DivRem(n, d, r);
-    if (!r.IsZero())
+    FullInt q, r;
+    int half = 0;
+    bool exact;
+    if (digits > 0 && !detail::t_guardOff && n.GetBitLength() >= GuardQuotientBits && TryGuardQuotient(n, d, q, half))
+        exact = false;
+    else
     {
-        auto c = (r << 1) <=> d;
-        int half = c < 0 ? -1 : c > 0 ? 1 : 0;
+        q = DivRem(n, d, r);
+        exact = r.IsZero();
+        if (!exact)
+        {
+            auto c = (r << 1) <=> d;
+            half = c < 0 ? -1 : c > 0 ? 1 : 0;
+        }
+    }
+    if (!exact)
+    {
         if (RoundAway(mode, negative, half, !q.IsEven()))
         {
             q += FullInt(1);
@@ -903,6 +937,48 @@ bool TryExactRootExplicit(const FullInt& m, int64_t s, int n, int32_t digits, Ro
 
 FullDecimal RootByLog(const FullDecimal& ax, int n, int32_t digits, RoundingMode mode, bool negative);
 
+// from this many digits of the root the square root comes without the remainder (C# GuardRootDigits)
+constexpr int64_t GuardRootDigits = 600;
+
+// the explicit square root from floor(sqrt(m 10^(e+2))): two guard digits instead of the remainder
+// (an integer root alone is cheaper); they decide unless they are 00 or 50 with nothing cut off
+// (C# TryGuardSqrt)
+bool TryGuardSqrt(const FullInt& m, int64_t e, int64_t t, int32_t digits, RoundingMode mode, bool negative, FullDecimal& result)
+{
+    int64_t e2 = e + 2;
+    FullInt N;
+    bool sticky = false;
+    if (e2 >= 0)
+    {
+        FullDecimal::CheckDigits(m.GetDecimalDigitCount() + e2);
+        N = MultiplyByPow10(m, (int)e2);
+    }
+    else
+    {
+        FullInt tail;
+        N = DivRemByPow10(m, (int)-e2, tail);
+        sticky = !tail.IsZero();
+    }
+    FullInt g;
+    FullInt q1 = DivRemByPow10(IntegerSqrt(N), 2, g);
+    int gv = static_cast<int>(g);
+    if (!sticky && (gv == 0 || gv == 50)) return false;
+    int half = gv > 50 ? 1 : gv < 50 ? -1 : 1;   // 50 here only with a cut-off tail: above half
+    int64_t scale = t - 1;
+    if (RoundAway(mode, negative, half, !q1.IsEven()))
+    {
+        q1 += FullInt(1);
+        if (q1.GetDecimalDigitCount() > digits)
+        {
+            FullInt rem;
+            q1 = DivRemByPow10(q1, 1, rem);
+            scale--;
+        }
+    }
+    result = FullDecimal(negative ? -q1 : q1, FullDecimal::CheckScale(scale));
+    return true;
+}
+
 // the n-th root (C# RootCore); digits 0: the default path. q = floor(root · 10^t) with one guard digit:
 // that digit and the remainder decide the rounding, no tie ambiguity.
 FullDecimal RootCore(const FullDecimal& x, int n, int32_t digits, RoundingMode mode)
@@ -929,6 +1005,8 @@ FullDecimal RootCore(const FullDecimal& x, int n, int32_t digits, RoundingMode m
     FullDecimal::CheckDigits(w + 1);
     int64_t t = w - ar;
     int64_t e = n * t - s;
+    FullDecimal guarded;
+    if (n == 2 && digits > 0 && !detail::t_guardOff && d + e >= 2 * GuardRootDigits && TryGuardSqrt(m, e, t, digits, mode, negative, guarded)) return guarded;
     FullInt N;
     bool sticky = false;
     if (e >= 0)

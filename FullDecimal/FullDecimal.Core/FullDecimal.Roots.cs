@@ -114,6 +114,8 @@ namespace FullNumerics
             // q = floor(root · 10^t) with w + 1 digits: N = |x| · 10^(n·t), cut to an integer
             long t = w - ar;
             long e = n * t - s;
+            if (n == 2 && digits > 0 && !t_guardOff && d + e >= 2 * GuardRootDigits &&
+                TryGuardSqrt(m, e, t, digits, mode, negative, out FullDecimal guarded)) return guarded;
             FullInt N;
             bool sticky = false;
             if (e >= 0)
@@ -158,6 +160,48 @@ namespace FullNumerics
                 }
             }
             return FromMantissa(negative ? -q1 : q1, CheckScale(scale), copy: false);
+        }
+
+        // from this many digits of the root the square root comes without the remainder (stage 11c)
+        private const long GuardRootDigits = 600;
+
+        // the explicit square root from floor(√(m·10^(e+2))): two guard digits instead of the remainder
+        // (an integer root alone is cheaper); they decide unless they are 00 or 50 with nothing cut
+        // off (the floor of the root of floor(y) is the floor of y's root, so a cut tail only adds
+        // "above")
+        private static bool TryGuardSqrt(FullInt m, long e, long t, int digits, RoundingMode mode, bool negative, out FullDecimal result)
+        {
+            result = default;
+            long e2 = e + 2;
+            FullInt N;
+            bool sticky = false;
+            if (e2 >= 0)
+            {
+                CheckDigits(m.GetDecimalDigitCount() + e2);
+                N = FullInt.MultiplyByPow10(m, (int)e2);
+            }
+            else
+            {
+                FullInt tail;
+                (N, tail) = FullInt.DivRemByPow10(m, (int)-e2);
+                sticky = !tail.IsZero;
+            }
+            var (q1, g) = FullInt.DivRemByPow10(FullInt.IntegerSqrt(N), 2);
+            int gv = (int)g;
+            if (!sticky && (gv == 0 || gv == 50)) return false;
+            int half = gv >= 50 ? 1 : -1;                          // 50 here only with a cut tail: above half
+            long scale = t - 1;
+            if (RoundAway(mode, negative, half, !q1.IsEven))
+            {
+                q1 += FullInt.One;
+                if (q1.GetDecimalDigitCount() > digits)
+                {
+                    q1 = FullInt.DivRemByPow10(q1, 1).Quotient;
+                    scale--;
+                }
+            }
+            result = FromMantissa(negative ? -q1 : q1, CheckScale(scale), copy: false);
+            return true;
         }
 
         // The default path's exact root, if any: the value without trailing zeros m0 · 10^(−s0) is
