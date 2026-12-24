@@ -92,6 +92,37 @@ namespace FullNumerics.Tests
         }
 
         [TestMethod]
+        public void DivideByPow2_AsReference()
+        {
+            var rnd = new Random(1230);
+            int[] ks = { 0, 1, 2, 3, 31, 63, 64, 65, 127, 128, 129, 200, 1000, 5000 };
+            foreach (int k in ks)
+            {
+                var p = BigInteger.One << k;
+                for (int i = 0; i < 40; i++)
+                {
+                    var v = RandomBig(rnd, i % 10 == 0 ? 120 : 4);
+                    if (i == 1) v = 0;
+                    if (i == 2) v = p * 7 + p / 2;        // a tie (k > 0)
+                    if (i == 3) v = -(p * 8 + p / 2);
+                    if (i == 4) v = p - 1;
+                    if (i == 5) v = -p * 3;               // exact
+                    if (i == 6) v = p / 2;                // 0.5
+                    if (i == 7) v = -(p / 2) - 1;
+                    foreach (var mode in Modes)
+                    {
+                        var want = Reference(v, p, mode);
+                        Assert.AreEqual(want, (BigInteger)FullInt.DivideByPow2((FullInt)v, k, mode), $"{v} / 2^{k} {mode}");
+                        var x = (FullInt)v;
+                        FullInt.DivideByPow2(x, x, k, mode);
+                        Assert.AreEqual(want, (BigInteger)x, "in place");
+                    }
+                }
+            }
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => FullInt.DivideByPow2((FullInt)5, -1, RoundingMode.HalfEven));
+        }
+
+        [TestMethod]
         public void Pow10_AsReference()
         {
             var rnd = new Random(1222);

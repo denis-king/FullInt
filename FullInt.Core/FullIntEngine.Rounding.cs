@@ -10,7 +10,7 @@ namespace FullNumerics
     {
         private const int Pow10Cached = 1024;
         private static readonly FullInt?[] _pow10 = new FullInt?[Pow10Cached];
-        private static readonly FullInt One = new FullInt(1), MinusOne = new FullInt(-1);
+        private static readonly FullInt One = new FullInt(1), MinusOne = new FullInt(-1), Zero0 = new FullInt(0);
 
         [ThreadStatic] private static FullInt? _remainderScratch;   // a remainder or a shifted operand, briefly
 
@@ -129,6 +129,38 @@ namespace FullNumerics
             ulong rest = p - rem;   // 2·rem may not fit a word
             int half = rem > rest ? 1 : rem == rest ? 0 : -1;
             if (RoundAway(mode, negative, half, !result.IsEven)) StepAway(result, negative);
+        }
+
+        // value / 2^exponent rounded by mode: |value| >> exponent with value's sign; the round decided
+        // by bit exponent - 1 (the half) and any bit below it (more than half), without a division
+        internal void divideByPow2Into(FullInt result, FullInt value, int exponent, RoundingMode mode)
+        {
+            CheckMode(mode);
+            CheckExponent(exponent);
+            bool negative = value.IsNegative;
+            ulong[] w = value.value;   // the magnitude, most significant first (leading zeros allowed)
+            bool Bit(long j)
+            {
+                long wi = w.Length - 1 - (j >> 6);
+                return wi >= 0 && ((w[wi] >> (int)(j & 63)) & 1) != 0;
+            }
+            bool Below(long j)   // any bit in [0, j)
+            {
+                long full = j >> 6;
+                for (long i = 0; i < full && i < w.Length; i++) if (w[w.Length - 1 - i] != 0) return true;
+                int part = (int)(j & 63);
+                return full < w.Length && part != 0 && (w[w.Length - 1 - full] & ((1UL << part) - 1)) != 0;
+            }
+            bool inexact = exponent > 0 && Below(exponent);
+            int half = !inexact ? 0 : Bit(exponent - 1) ? (Below(exponent - 1) ? 1 : 0) : -1;
+            bool odd = Bit(exponent);
+            if (negative)
+            {
+                shiftRightInto(result, FullInt.Abs(value), exponent);
+                addInto(result, Zero0, result, negate2: true);   // 0 - |value| >> exponent
+            }
+            else shiftRightInto(result, value, exponent);
+            if (inexact && RoundAway(mode, negative, half, odd)) StepAway(result, negative);
         }
 
         internal void divRemByPow10Into(FullInt quotient, FullInt remainder, FullInt value, int exponent)

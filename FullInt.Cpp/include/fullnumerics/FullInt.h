@@ -783,6 +783,9 @@ FullInt MultiplyByPow10(const FullInt& value, int exponent);
 void MultiplyByPow10(FullInt& result, const FullInt& value, int exponent);
 FullInt DivideByPow10(const FullInt& value, int exponent, RoundingMode mode);
 void DivideByPow10(FullInt& result, const FullInt& value, int exponent, RoundingMode mode);
+// value / 2^exponent rounded by mode (a float mantissa's binary scaling; >> floors, as Floor)
+FullInt DivideByPow2(const FullInt& value, int exponent, RoundingMode mode);
+void DivideByPow2(FullInt& result, const FullInt& value, int exponent, RoundingMode mode);
 // truncated, as DivRem: the quotient returned, the remainder (the sign of value) into remainder
 FullInt DivRemByPow10(const FullInt& value, int exponent, FullInt& remainder);
 void DivRemByPow10(FullInt& quotient, FullInt& remainder, const FullInt& value, int exponent);

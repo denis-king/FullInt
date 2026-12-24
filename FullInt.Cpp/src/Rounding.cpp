@@ -184,6 +184,40 @@ FullInt DivideByPow10(const FullInt& value, int exponent, RoundingMode mode)
     return r;
 }
 
+// |value| >> exponent with value's sign; the round decided by bit exponent - 1 (the half) and any
+// bit below it (more than half), without a division
+void DivideByPow2(FullInt& result, const FullInt& value, int exponent, RoundingMode mode)
+{
+    CheckMode(mode);
+    CheckExponent(exponent);
+    bool negative = value.IsNegative();
+    CSpan w = value.Words();   // the magnitude, most significant first
+    auto bit = [&](int64_t j) {
+        int64_t wi = (int64_t)w.size() - 1 - (j >> 6);
+        return wi >= 0 && ((w[(size_t)wi] >> (j & 63)) & 1) != 0;
+    };
+    auto below = [&](int64_t j) {   // any bit in [0, j)
+        int64_t full = j >> 6;
+        for (int64_t i = 0; i < full && i < (int64_t)w.size(); i++)
+            if (w[w.size() - 1 - (size_t)i] != 0) return true;
+        int part = (int)(j & 63);
+        return full < (int64_t)w.size() && part != 0 && (w[w.size() - 1 - (size_t)full] & ((uint64_t(1) << part) - 1)) != 0;
+    };
+    bool inexact = exponent > 0 && below(exponent);
+    int half = !inexact ? 0 : bit(exponent - 1) ? (below(exponent - 1) ? 1 : 0) : -1;
+    bool odd = bit(exponent);
+    FullInt m = Abs(value) >> exponent;
+    result = negative ? -m : std::move(m);
+    if (inexact && RoundAway(mode, negative, half, odd)) StepAway(result, negative);
+}
+
+FullInt DivideByPow2(const FullInt& value, int exponent, RoundingMode mode)
+{
+    FullInt r;
+    DivideByPow2(r, value, exponent, mode);
+    return r;
+}
+
 void DivRemByPow10(FullInt& quotient, FullInt& remainder, const FullInt& value, int exponent)
 {
     if (&quotient == &remainder) throw std::invalid_argument("The quotient and the remainder must be different numbers.");

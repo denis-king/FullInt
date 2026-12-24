@@ -70,6 +70,23 @@ namespace FullNumerics
             { ThrowIfNull(result, nameof(result)); ThrowIfNull(value, nameof(value)); _engine.divideByPow10Into(result, value, exponent, mode); }
 
         /// <summary>
+        /// value / 2^exponent rounded by mode (the binary scaling of a float's mantissa; the shift
+        /// &gt;&gt; floors, as <see cref="RoundingMode.Floor"/>); ArgumentOutOfRangeException for a
+        /// negative exponent.
+        /// </summary>
+        public static FullInt DivideByPow2(FullInt value, int exponent, RoundingMode mode)
+        {
+            ThrowIfNull(value, nameof(value));
+            var r = new FullInt(0);
+            _engine.divideByPow2Into(r, value, exponent, mode);
+            return r;
+        }
+
+        /// <summary>result = value / 2^exponent rounded by mode; result may be value.</summary>
+        public static void DivideByPow2(FullInt result, FullInt value, int exponent, RoundingMode mode)
+            { ThrowIfNull(result, nameof(result)); ThrowIfNull(value, nameof(value)); _engine.divideByPow2Into(result, value, exponent, mode); }
+
+        /// <summary>
         /// The quotient by 10^exponent truncated toward zero and the remainder (the sign of value),
         /// as <see cref="DivRem(FullInt, FullInt)"/>; ArgumentOutOfRangeException for a negative exponent.
         /// </summary>

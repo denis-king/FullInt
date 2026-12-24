@@ -57,7 +57,7 @@ Console.WriteLine(p.ToString("X"));          // BigInteger's formats: D, X, B, N
   - System.Text.Json.
 - **Generic math (.NET 7+).** `IBinaryInteger<FullInt>` and `ISignedNumber<FullInt>`.
 - **Number theory.** `GreatestCommonDivisor`, `LeastCommonMultiple`, `ExtendedGcd`, `ModPow`, `ModInverse` / `TryModInverse`, `IntegerSqrt` / `IntegerSqrtRem`, `IntegerRoot`, `IsPerfectSquare`, `IsPerfectPower`, `JacobiSymbol`, `IsProbablePrime` (Baillie–PSW), `NextProbablePrime`, `Factorial`, `Binomial`.
-- **Decimal scaling.** `RoundingMode`, `Divide(a, b, mode)`, `MultiplyByPow10`, `DivideByPow10`, `DivRemByPow10`, `GetDecimalDigitCount`, and the one-word `Multiply` / `DivRem` (the primitives of FullDecimal).
+- **Decimal scaling.** `RoundingMode`, `Divide(a, b, mode)`, `MultiplyByPow10`, `DivideByPow10`, `DivRemByPow10`, `DivideByPow2`, `GetDecimalDigitCount`, and the one-word `Multiply` / `DivRem` (the primitives of FullDecimal).
 - **In-place arithmetic.** `FullInt.Add(result, a, b)` and its siblings reuse the result's storage, so a loop does not allocate.
 
 ## Platforms

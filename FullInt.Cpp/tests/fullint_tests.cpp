@@ -438,6 +438,31 @@ void RoundingAgainstGmp()
                 DivideByPow10(x, x, k, mode);
                 CHECK(Same(x, want.v), "DivideByPow10 in place");
             }
+            if (k < 400)   // the binary scaling the same way: against the rounded division by 2^k
+            {
+                FullInt p2 = FullInt(1) << k;
+                Mpz m2;
+                ToMpz(p2, m2.v);
+                for (RoundingMode mode : modes)
+                {
+                    RoundedReference(want.v, mv.v, m2.v, mode);
+                    CHECK(Same(DivideByPow2(v, k, mode), want.v), "DivideByPow2");
+                    x = v;
+                    DivideByPow2(x, x, k, mode);
+                    CHECK(Same(x, want.v), "DivideByPow2 in place");
+                }
+                FullInt t = p2 * 5 + (p2 >> 1);   // a tie (k > 0), and its negative
+                for (const FullInt& tv : {t, -t})
+                {
+                    Mpz mt;
+                    ToMpz(tv, mt.v);
+                    for (RoundingMode mode : modes)
+                    {
+                        RoundedReference(want.v, mt.v, m2.v, mode);
+                        CHECK(Same(DivideByPow2(tv, k, mode), want.v), "DivideByPow2 tie");
+                    }
+                }
+            }
             mpz_tdiv_qr(q.v, r.v, mv.v, mp.v);
             FullInt fr, fq = DivRemByPow10(v, k, fr);
             CHECK(Same(fq, q.v) && Same(fr, r.v), "DivRemByPow10");
