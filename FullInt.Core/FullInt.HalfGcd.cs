@@ -21,7 +21,7 @@ namespace FullNumerics
     internal static partial class Gcd
     {
         internal static int HalfFrom = 384;         // words: the gcd goes through the half gcd from here (tests move it)
-        internal static int ExtendedHalfFrom = 112; // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
+        internal static int ExtendedHalfFrom = 192; // the extended gcd likewise (below, the Lehmer passes with the cofactors carried are faster)
         internal static int LeafBits = 64 * 64;  // the recursion's base: Lehmer's passes with the matrix
 
         private const int Margin = 64;          // bits kept above half by every reduction

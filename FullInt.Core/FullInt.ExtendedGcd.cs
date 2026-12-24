@@ -62,11 +62,14 @@ namespace FullNumerics
                 (u, v) = (v, r);
                 (xu, xv) = (xv, xu - q * xv);
             }
-            if (!v.IsZero)
+            if (!v.IsZero)   // the tail: the gcd's Lehmer passes with the cofactors carried
             {
-                // the tail: the half gcd's leaf to the end, only the columns x needs
-                var m = Gcd.Leaf(ref u, ref v, 0, (xu.IsZero ? 0 : 1) | (xv.IsZero ? 0 : 2));
-                xu = m.M00 * xu + m.M01 * xv;
+                if (u < v)
+                {
+                    (u, v) = (v, u);
+                    (xu, xv) = (xv, xu);
+                }
+                return Gcd.ExtendedLehmer(u, v, xu, xv, out x);
             }
             x = xu;
             return u;

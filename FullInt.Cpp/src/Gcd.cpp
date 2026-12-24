@@ -182,10 +182,10 @@ void Cofactors2x(const Words& u, int nu, const Words& v, int nv, uint64_t& a, ui
     a = na; b = nb; c = nc; d = nd;
 }
 
-// a negative result (two's complement over n + 1 words) negated
-void Finish(Words& r, int n)
+// a negative result (two's complement over n + 1 words) negated; whether it was
+bool Finish(Words& r, int n)
 {
-    if ((int64_t)r[n] >= 0) return;
+    if ((int64_t)r[n] >= 0) return false;
     uint64_t carry = 1;
     for (int i = 0; i <= n; i++)
     {
@@ -193,6 +193,7 @@ void Finish(Words& r, int n)
         carry = carry == 1 && w == 0 ? 1 : 0;
         r[i] = w;
     }
+    return true;
 }
 
 // x - y - borrow, the borrow out in borrow (0 / 1)
@@ -212,8 +213,9 @@ inline uint64_t SubB(uint64_t x, uint64_t y, unsigned char& borrow)
 // r1 = |a·x - b·y|, r2 = |d·y - c·x| over n words and a top word; a, b, c, d < 2^62. One loop
 // for both, unsigned: each product's low word plus the carry word of the one below (a carry
 // chain a product), the two rows' sums subtracted with a borrow chain; a negative result (the
-// signs of the step count, or a top quotient off) negated at the end
-void Combine(const Words& x, const Words& y, int n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, Words& r1, Words& r2)
+// signs of the step count, or a top quotient off) negated at the end. Returns which were (bit 0
+// r1, bit 1 r2).
+int Combine(const Words& x, const Words& y, int n, uint64_t a, uint64_t b, uint64_t c, uint64_t d, Words& r1, Words& r2)
 {
     uint64_t ka = 0, kb = 0, kc = 0, kd = 0;
     unsigned char b1 = 0, b2 = 0;
@@ -234,8 +236,7 @@ void Combine(const Words& x, const Words& y, int n, uint64_t a, uint64_t b, uint
     }
     r1[n] = SubB(ka, kb, b1);
     r2[n] = SubB(kd, kc, b2);
-    Finish(r1, n);
-    Finish(r2, n);
+    return (Finish(r1, n) ? 1 : 0) | (Finish(r2, n) ? 2 : 0);
 }
 
 // One Lehmer pass (u >= v, v of two words or more); false when the top bits give no quotient or
@@ -261,6 +262,16 @@ bool LehmerStep(Words& u, int& nu, Words& v, int& nv, Words& t1, Words& t2)
     nu = n1;
     nv = n2;
     return true;
+}
+
+// w = |v| low word first over size words (the buffer reused: no allocation once it is long enough)
+void Fill(Words& w, size_t size, const FullInt& v, int& n)
+{
+    w.assign(size, 0);
+    auto m = v.Words();
+    size_t k = m.size();
+    for (size_t i = 0; i < k; i++) w[i] = m[k - 1 - i];
+    n = Length(w, (int)k);
 }
 
 FullInt FromLsf(const Words& x, int n)
@@ -673,7 +684,7 @@ int GcdHalfFrom = 384;           // words: the gcd goes through the half gcd fro
                                  // 62-bit cofactors are as fast; tests move it)
 int GcdLeafBits = 64 * 64;       // the recursion's base: Lehmer's passes with the matrix
 int JacobiHalfFrom = 384;        // words: the Jacobi symbol through the half gcd from here (tests move it)
-int ExtendedGcdHalfFrom = 112;   // the extended gcd likewise (below, its tail - the leaf to the gcd, one column - is faster)
+int ExtendedGcdHalfFrom = 192;   // the extended gcd likewise (below, the Lehmer passes with the cofactors carried are faster)
 }  // namespace detail
 
 namespace detail
@@ -1035,6 +1046,198 @@ void HalfDown(FullInt& a, FullInt& b)
 
 }  // namespace
 
+// The extended gcd below the half gcd: the gcd's Lehmer passes (62-bit cofactors, two halves
+// from GcdDoubleFrom words), each applied to the cofactors as well - xu·A ≡ u, xv·A ≡ v (mod B)
+// hold through any unimodular step, so a pass need not be an exact Euclidean one (as the half
+// gcd's leaf must): u' = ±(a·u - b·v) gives xu' = ±(a·xu - b·xv), the same sign. A large
+// quotient: one division. v of one word: one division by it, then Euclid on words, its
+// cofactors (m0, m1) with m0·u + m1·v = g combined into x. u >= v > 0; returns g, x its cofactor.
+namespace
+{
+// r = a·x + b·y, or a·x - b·y (sub; negated when negative - the return), over n words of x and y
+// (zero above their lengths) and a top word r[n]; a, b < 2^62
+bool RowW(const uint64_t* x, const uint64_t* y, int n, uint64_t a, uint64_t b, bool sub, uint64_t* r)
+{
+    uint64_t ka = 0, kb = 0;
+    unsigned char c = 0;
+    for (int i = 0; i < n; i++)
+    {
+        uint64_t la, lb;
+        unsigned char k = 0;
+        uint64_t ha = FullHelper::BigMul(x[i], a, &la);
+        uint64_t s = FullHelper::AddC(la, ka, k); ka = ha + k; k = 0;
+        uint64_t hb = FullHelper::BigMul(y[i], b, &lb);
+        uint64_t t = FullHelper::AddC(lb, kb, k); kb = hb + k;
+        r[i] = sub ? SubB(s, t, c) : FullHelper::AddC(s, t, c);
+    }
+    r[n] = sub ? SubB(ka, kb, c) : FullHelper::AddC(ka, kb, c);
+    if (!sub || (int64_t)r[n] >= 0) return false;
+    uint64_t carry = 1;
+    for (int i = 0; i <= n; i++)
+    {
+        uint64_t w = ~r[i] + carry;
+        carry = carry == 1 && w == 0 ? 1 : 0;
+        r[i] = w;
+    }
+    return true;
+}
+
+// a signed cofactor on words: the magnitude low word first (zero above n), the sign
+struct Cof
+{
+    Words w;
+    int n = 1;
+    bool neg = false;
+    int ext = 1;   // words that may be non-zero (cleared up to it before a longer use)
+
+    void From(const FullInt& v, size_t size)
+    {
+        Fill(w, size, v, n);
+        ext = (int)v.Length();
+        neg = v.IsNegative() && !v.IsZero();
+    }
+    FullInt Value() const
+    {
+        FullInt m = FullInt::FromWords(std::span<const uint64_t>(w.data(), (size_t)n), WordOrder::LeastSignificantFirst);
+        return neg ? -m : m;
+    }
+};
+
+// r = s·(p·x - q·y) for signed x, y (s = -1 when flip): opposite signs add the magnitudes
+void CofRow(const Cof& x, const Cof& y, uint64_t p, uint64_t q, bool flip, Cof& r)
+{
+    int n = std::max(x.n, y.n);
+    if (r.ext > n + 1) std::fill(r.w.begin() + n + 1, r.w.begin() + r.ext, 0);
+    bool same = x.neg == y.neg;
+    bool turned = RowW(x.w.data(), y.w.data(), n, p, q, same, r.w.data());
+    r.ext = n + 1;
+    r.n = Length(r.w, n + 1);
+    r.neg = (x.neg != turned) != flip;
+    if (r.n == 1 && r.w[0] == 0) r.neg = false;
+}
+}  // namespace
+
+// The extended gcd below the half gcd: the gcd's Lehmer passes (62-bit cofactors, two halves
+// from GcdDoubleFrom words), each applied to the cofactors as well - xu·A ≡ u, xv·A ≡ v (mod B)
+// hold through any unimodular step, so a pass need not be an exact Euclidean one (as the half
+// gcd's leaf must): u' = ±(a·u - b·v) gives xu' = ±(a·xu - b·xv), the same sign - on words, a pass
+// over both cofactors (the signs usually opposite: the magnitudes add). A large quotient: one
+// division. v of one word: one division by it, then Euclid on words, its cofactors combined into
+// x. u >= v > 0; returns g, x its cofactor.
+FullInt detail::ExtendedLehmer(const FullInt& U, const FullInt& V, FullInt xu0, FullInt xv0, FullInt& x)
+{
+    // the buffers: one set a thread, reused (no allocation once long enough)
+    thread_local Words u, v, t1, t2;
+    thread_local Cof xu, xv, c1, c2;
+    int nu, nv;
+    size_t n = std::max(U.Length(), V.Length()) + 1;
+    Fill(u, n, U, nu);
+    Fill(v, n, V, nv);
+    t1.assign(n, 0);
+    t2.assign(n, 0);
+    // the cofactors grow to at most |B| / g: their words now plus u's
+    size_t m = std::max(xu0.Length(), xv0.Length()) + (size_t)nu + 3;
+    xu.From(xu0, m);
+    xv.From(xv0, m);
+    c1.w.assign(m, 0);
+    c2.w.assign(m, 0);
+    c1.ext = c2.ext = (int)m;
+    FullInt p, qq, rr;
+    while (nv > 1)
+    {
+        bool stepped = false;
+        if (nu - nv < 2)
+        {
+            uint64_t a, b, c, d;
+            if (nu >= GcdDoubleFrom && nu >= 3) Cofactors2x(u, nu, v, nv, a, b, c, d);
+            else Cofactors62(u, nu, v, nv, a, b, c, d);
+            if (b != 0)
+            {
+                int neg = Combine(u, v, nu, a, b, c, d, t1, t2);
+                int n1 = Length(t1, nu + 1), n2 = Length(t2, nu + 1);
+                bool swap = Compare(t1, n1, t2, n2) < 0;
+                if (swap ? Compare(t2, n2, u, nu) < 0 : Compare(t1, n1, u, nu) < 0)   // progress
+                {
+                    CofRow(xu, xv, a, b, (neg & 1) != 0, c1);   // ±(a·xu - b·xv)
+                    CofRow(xv, xu, d, c, (neg & 2) != 0, c2);   // ±(d·xv - c·xu)
+                    if (swap)
+                    {
+                        std::swap(t1, t2);
+                        std::swap(n1, n2);
+                        std::swap(c1, c2);
+                    }
+                    std::swap(u, t1);
+                    std::swap(v, t2);
+                    nu = n1;
+                    nv = n2;
+                    std::swap(xu, c1);
+                    std::swap(xv, c2);
+                    stepped = true;
+                }
+            }
+        }
+        if (!stepped)   // a large quotient: (u, v) = (v, u mod v), xu - q·xv
+        {
+            DivRem(qq, rr, FromLsf(u, nu), FromLsf(v, nv));
+            FullInt nx = xu.Value() - qq * xv.Value();
+            std::swap(u, v);
+            nu = nv;
+            std::swap(xu, xv);
+            xv.From(nx, m);
+            if (rr.IsZero())
+            {
+                x = xu.Value();
+                return FromLsf(u, nu);
+            }
+            Words rw = rr.ToWords(WordOrder::LeastSignificantFirst);
+            std::fill(v.begin(), v.end(), 0);
+            std::copy(rw.begin(), rw.end(), v.begin());
+            nv = Length(v, (int)rw.size());
+        }
+    }
+    FullInt fxu = xu.Value(), fxv = xv.Value(), x1, q;
+    if (v[0] == 0)
+    {
+        x = std::move(fxu);
+        return FromLsf(u, nu);
+    }
+    // v one word: r = u mod v, xr = xu - (u / v)·xv; then Euclid on the words (v, r)
+    uint64_t dv = v[0], rem = 0;
+    if (nu > 1 || u[0] >= dv)
+    {
+        DivRem(qq, rr, FromLsf(u, nu), FullInt(dv));
+        rem = rr.IsZero() ? 0 : rr.Words()[0];
+        Multiply(p, qq, fxv);
+        Subtract(x1, fxu, p);   // the cofactor of rem
+    }
+    else
+    {
+        rem = u[0];   // u < v: one word too (no division)
+        x1 = fxu;
+    }
+    // (dv, rem) with cofactors (xv, x1): Euclid's rows r_k = s_k·dv + t_k·rem; the signs alternate
+    // (s_k: + for even k, t_k: + for odd k), so the magnitudes add: |row_(k+1)| = |row_(k-1)| +
+    // q·|row_k|, below 2^64. g = r_K: x = s_K·xv + t_K·x1.
+    uint64_t r0 = dv, r1w = rem, ms0 = 1, ms1 = 0, mt0 = 0, mt1 = 1;
+    int k = 0;
+    while (r1w != 0)
+    {
+        uint64_t qd = r0 / r1w, r2 = r0 - qd * r1w;
+        uint64_t ms2 = ms0 + qd * ms1, mt2 = mt0 + qd * mt1;
+        r0 = r1w;
+        r1w = r2;
+        ms0 = ms1; ms1 = ms2;
+        mt0 = mt1; mt1 = mt2;
+        k++;
+    }
+    Multiply(p, fxv, ms0);
+    if (k & 1) p = -p;
+    Multiply(q, x1, mt0);
+    if (!(k & 1)) q = -q;
+    Add(x, p, q);
+    return FullInt(r0);
+}
+
 FullInt GreatestCommonDivisor(const FullInt& left, const FullInt& right)
 {
     if (left.IsZero()) return Abs(right);
@@ -1048,19 +1251,20 @@ FullInt GreatestCommonDivisor(const FullInt& left, const FullInt& right)
         if (y.IsZero()) return x;
         return GreatestCommonDivisor(x, y);
     }
-    Words u = left.ToWords(WordOrder::LeastSignificantFirst);
-    Words v = right.ToWords(WordOrder::LeastSignificantFirst);
-    int nu = Length(u, (int)u.size()), nv = Length(v, (int)v.size());
-    if (nu == 1 && nv == 1) return FullInt(GcdWords(u[0], v[0]));
-    size_t n = std::max(u.size(), v.size()) + 1;   // u, v, t1, t2 trade places: one length (a word to spare)
-    u.resize(n);
-    v.resize(n);
+    if (left.Length() == 1 && right.Length() == 1) return FullInt(GcdWords(left.Words()[0], right.Words()[0]));
+    // u, v, t1, t2 trade places: one length (a word to spare); the buffers one set a thread, reused
+    thread_local Words u, v, t1, t2;
+    int nu, nv;
+    size_t n = std::max(left.Length(), right.Length()) + 1;
+    Fill(u, n, left, nu);
+    Fill(v, n, right, nv);
     if (Compare(u, nu, v, nv) < 0)
     {
         std::swap(u, v);
         std::swap(nu, nv);
     }
-    Words t1(n), t2(n);
+    t1.assign(n, 0);
+    t2.assign(n, 0);
     while (nv > 1)
     {
         if (nu - nv >= 2 || !LehmerStep(u, nu, v, nv, t1, t2))

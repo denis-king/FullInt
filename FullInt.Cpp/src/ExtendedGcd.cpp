@@ -1,7 +1,8 @@
 // The extended gcd and the modular inverse, as FullInt.Core/FullInt.ExtendedGcd.cs. Long numbers go
 // through the half gcd (Gcd.cpp), its matrices applied to the cofactor pair (xu, xv) as well; the
-// tail is the half gcd's leaf run to the gcd - Lehmer's passes on words, Euclid on words at the end,
-// the column of the matrix x needs kept as magnitudes - and x from it. One word: Euclid on words.
+// tail is the gcd's own Lehmer passes with the cofactors carried (detail::ExtendedLehmer: any
+// unimodular step keeps the cofactors' relations, so the passes need not be exact Euclidean ones).
+// One word: Euclid on words.
 // y = (g - a·x) / b exactly at the end; x canonical in (-m/2, m/2], m = |b| / g.
 #include <fullnumerics/FullInt.h>
 #include "HalfGcd.h"
@@ -77,12 +78,14 @@ FullInt Core(const FullInt& a, const FullInt& b, FullInt& x)
         std::swap(xu, xv);
         std::swap(xv, nxv);
     }
-    if (!v.IsZero())
+    if (!v.IsZero())   // the tail: the gcd's Lehmer passes with the cofactors carried (Gcd.cpp)
     {
-        // the tail: the half gcd's leaf to the end - Lehmer's passes on words with the matrix kept
-        // as magnitudes - then x from its first row
-        detail::GcdMatrix m = detail::GcdLeaf(u, v, 0, (xu.IsZero() ? 0 : 1) | (xv.IsZero() ? 0 : 2));   // only the columns x needs
-        xu = m.M00 * xu + m.M01 * xv;
+        if (u < v)
+        {
+            std::swap(u, v);
+            std::swap(xu, xv);
+        }
+        return detail::ExtendedLehmer(u, v, std::move(xu), std::move(xv), x);
     }
     x = std::move(xu);
     return u;

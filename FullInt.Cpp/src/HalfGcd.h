@@ -48,6 +48,8 @@ GcdMatrix GcdReduce(FullInt& a, FullInt& b, JacobiTrack* track = nullptr, bool m
 // Lehmer's passes with the matrix until b has at most stop bits (0: to the gcd, which a then holds);
 // columns: which of the matrix's columns are kept (1, 2 or 3; the others left 0)
 GcdMatrix GcdLeaf(FullInt& a, FullInt& b, int64_t stop, int columns = 3);
+// the extended gcd below the half gcd (Gcd.cpp): u >= v > 0 with their cofactors; g and its cofactor x
+FullInt ExtendedLehmer(const FullInt& u, const FullInt& v, FullInt xu, FullInt xv, FullInt& x);
 }  // namespace detail
 
 }  // namespace fullnumerics

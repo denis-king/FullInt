@@ -458,6 +458,180 @@ namespace FullNumerics
             return true;
         }
 
+        // r = a·x + b·y, or a·x - b·y (sub; negated when negative - the return), over n words of x
+        // and y (zero above their lengths) and a top word r[n]; a, b < 2^62
+        private static bool RowW(ulong[] x, ulong[] y, int n, ulong a, ulong b, bool sub, ulong[] r)
+        {
+            ulong ka = 0, kb = 0, c = 0;
+            for (int i = 0; i < n; i++)
+            {
+                ulong ha = FullHelper.BigMul(x[i], a, out ulong la);
+                ulong s = la + ka; ka = ha + (s < la ? 1UL : 0UL);
+                ulong hb = FullHelper.BigMul(y[i], b, out ulong lb);
+                ulong t = lb + kb; kb = hb + (t < lb ? 1UL : 0UL);
+                if (sub)
+                {
+                    ulong w = s - t, nb = s < t ? 1UL : 0UL;
+                    r[i] = w - c; c = nb | (w < c ? 1UL : 0UL);
+                }
+                else
+                {
+                    ulong w = s + t, nc = w < s ? 1UL : 0UL;
+                    r[i] = w + c; c = nc | (r[i] < w ? 1UL : 0UL);
+                }
+            }
+            r[n] = sub ? ka - kb - c : ka + kb + c;
+            return sub && Finish(r, n);
+        }
+
+        // a signed cofactor on words: the magnitude low word first (zero above n), the sign
+        private sealed class Cof
+        {
+            public ulong[] W;
+            public int N = 1, Ext;
+            public bool Neg;
+
+            public Cof(FullInt v, int size)
+            {
+                W = new ulong[size];
+                var m = FullInt.Abs(v).ToWords(WordOrder.LeastSignificantFirst);
+                m.AsSpan().CopyTo(W);
+                N = Length(W, m.Length);
+                Ext = m.Length;
+                Neg = v.IsNegative;
+            }
+
+            public FullInt Value()
+            {
+                var m = FullInt.FromWords(W.AsSpan(0, N), WordOrder.LeastSignificantFirst);
+                return Neg ? -m : m;
+            }
+
+            // this = s·(p·x - q·y) for signed x, y (s = -1 when flip): opposite signs add the magnitudes
+            public void Row(Cof x, Cof y, ulong p, ulong q, bool flip)
+            {
+                int n = Math.Max(x.N, y.N);
+                if (Ext > n + 1) Array.Clear(W, n + 1, Ext - n - 1);
+                bool turned = RowW(x.W, y.W, n, p, q, x.Neg == y.Neg, W);
+                Ext = n + 1;
+                N = Length(W, n + 1);
+                Neg = (x.Neg != turned) != flip && !(N == 1 && W[0] == 0);
+            }
+        }
+
+        // The extended gcd below the half gcd: the gcd's Lehmer passes (62-bit cofactors, two halves
+        // from DoubleFrom words), each applied to the cofactors as well - xu·A ≡ u, xv·A ≡ v (mod B)
+        // hold through any unimodular step, so a pass need not be an exact Euclidean one (as the half
+        // gcd's leaf must): u' = ±(a·u - b·v) gives xu' = ±(a·xu - b·xv), the same sign - on words, a
+        // pass over both cofactors (the signs usually opposite: the magnitudes add). A large quotient:
+        // one division. v of one word: one division by it, then Euclid on words, its cofactors
+        // combined into x. u >= v > 0; returns g, x its cofactor.
+        internal static FullInt ExtendedLehmer(FullInt U, FullInt V, FullInt xu0, FullInt xv0, out FullInt x)
+        {
+            var u = U.ToWords(WordOrder.LeastSignificantFirst);
+            var v = V.ToWords(WordOrder.LeastSignificantFirst);
+            int nu = Length(u, u.Length), nv = Length(v, v.Length);
+            int n = Math.Max(u.Length, v.Length) + 1;
+            Array.Resize(ref u, n);
+            Array.Resize(ref v, n);
+            var t1 = new ulong[n];
+            var t2 = new ulong[n];
+            // the cofactors grow to at most |B| / g: their words now plus u's
+            int m = Math.Max(xu0.GetWordCount(), xv0.GetWordCount()) + nu + 3;
+            Cof xu = new Cof(xu0, m), xv = new Cof(xv0, m), c1 = new Cof(new FullInt(0), m), c2 = new Cof(new FullInt(0), m);
+            while (nv > 1)
+            {
+                bool stepped = false;
+                if (nu - nv < 2)
+                {
+                    ulong a, b, c, d;
+                    if (nu >= DoubleFrom && nu >= 3) Cofactors2x(u, nu, v, nv, out a, out b, out c, out d);
+                    else Cofactors62(u, nu, v, nv, out a, out b, out c, out d);
+                    if (b != 0)
+                    {
+                        int neg = Combine(u, v, nu, a, b, c, d, t1, t2);
+                        int n1 = Length(t1, nu + 1), n2 = Length(t2, nu + 1);
+                        bool swap = Compare(t1, n1, t2, n2) < 0;
+                        if (swap ? Compare(t2, n2, u, nu) < 0 : Compare(t1, n1, u, nu) < 0)   // progress
+                        {
+                            c1.Row(xu, xv, a, b, (neg & 1) != 0);   // ±(a·xu - b·xv)
+                            c2.Row(xv, xu, d, c, (neg & 2) != 0);   // ±(d·xv - c·xu)
+                            if (swap)
+                            {
+                                Swap(ref t1, ref t2);
+                                Swap(ref n1, ref n2);
+                                (c1, c2) = (c2, c1);
+                            }
+                            Swap(ref u, ref t1);
+                            Swap(ref v, ref t2);
+                            nu = n1;
+                            nv = n2;
+                            (xu, c1) = (c1, xu);
+                            (xv, c2) = (c2, xv);
+                            stepped = true;
+                        }
+                    }
+                }
+                if (!stepped)   // a large quotient: (u, v) = (v, u mod v), xu - q·xv
+                {
+                    var qq = FullInt.DivRem(FullInt.FromWords(u.AsSpan(0, nu), WordOrder.LeastSignificantFirst),
+                        FullInt.FromWords(v.AsSpan(0, nv), WordOrder.LeastSignificantFirst), out var rr);
+                    var nx = xu.Value() - qq * xv.Value();
+                    Swap(ref u, ref v);
+                    nu = nv;
+                    (xu, xv) = (xv, new Cof(nx, m));
+                    if (rr.IsZero)
+                    {
+                        x = xu.Value();
+                        return FullInt.FromWords(u.AsSpan(0, nu), WordOrder.LeastSignificantFirst);
+                    }
+                    var rw = rr.ToWords(WordOrder.LeastSignificantFirst);
+                    Array.Clear(v, 0, v.Length);
+                    rw.AsSpan().CopyTo(v);
+                    nv = Length(v, rw.Length);
+                }
+            }
+            FullInt fxu = xu.Value(), fxv = xv.Value(), x1;
+            if (v[0] == 0)
+            {
+                x = fxu;
+                return FullInt.FromWords(u.AsSpan(0, nu), WordOrder.LeastSignificantFirst);
+            }
+            // v one word: r = u mod v, xr = xu - (u / v)·xv; then Euclid on the words (v, r)
+            ulong dv = v[0], rem;
+            if (nu > 1 || u[0] >= dv)
+            {
+                var q = new FullInt();
+                rem = FullInt.DivRem(q, FullInt.FromWords(u.AsSpan(0, nu), WordOrder.LeastSignificantFirst), dv);
+                x1 = fxu - q * fxv;   // the cofactor of rem
+            }
+            else
+            {
+                rem = u[0];   // u < v: one word too (no division)
+                x1 = fxu;
+            }
+            // (dv, rem) with cofactors (xv, x1): Euclid's rows r_k = s_k·dv + t_k·rem; the signs
+            // alternate (s_k: + for even k, t_k: + for odd k), so the magnitudes add:
+            // |row_(k+1)| = |row_(k-1)| + q·|row_k|, below 2^64. g = r_K: x = s_K·xv + t_K·x1.
+            ulong r0 = dv, r1w = rem, ms0 = 1, ms1 = 0, mt0 = 0, mt1 = 1;
+            int k = 0;
+            while (r1w != 0)
+            {
+                ulong qd = r0 / r1w, r2 = r0 - qd * r1w;
+                ulong ms2 = ms0 + qd * ms1, mt2 = mt0 + qd * mt1;
+                r0 = r1w; r1w = r2;
+                ms0 = ms1; ms1 = ms2;
+                mt0 = mt1; mt1 = mt2;
+                k++;
+            }
+            var p = fxv * ms0;
+            if ((k & 1) != 0) p = -p;
+            var pq = x1 * mt0;
+            if ((k & 1) == 0) pq = -pq;
+            x = p + pq;
+            return new FullInt(r0);
+        }
+
         // Knuth's algorithm L on two 62-bit values: the quotients that every pair in [uh, uh + 1) x
         // [vh, vh + 1) shares, the cofactors signed (up to about 31 bits)
         private static void KnuthL(ulong uh, ulong vh, out long sa, out long sb, out long sc, out long sd)
@@ -550,7 +724,7 @@ namespace FullNumerics
         // loop for both, unsigned: each product's low word plus the carry word of the one below (a
         // carry chain a product), the two rows' sums subtracted with a borrow chain; a negative
         // result (the signs of the step count, or a top quotient off) negated at the end
-        private static void Combine(ulong[] x, ulong[] y, int n, ulong a, ulong b, ulong c, ulong d, ulong[] r1, ulong[] r2)
+        private static int Combine(ulong[] x, ulong[] y, int n, ulong a, ulong b, ulong c, ulong d, ulong[] r1, ulong[] r2)
         {
             ulong ka = 0, kb = 0, kc = 0, kd = 0, b1 = 0, b2 = 0;
             for (int i = 0; i < n; i++)
@@ -571,14 +745,13 @@ namespace FullNumerics
             }
             r1[n] = ka - kb - b1;
             r2[n] = kd - kc - b2;
-            Finish(r1, n);
-            Finish(r2, n);
+            return (Finish(r1, n) ? 1 : 0) | (Finish(r2, n) ? 2 : 0);   // which were negated
         }
 
-        // a negative result (two's complement over n + 1 words) negated
-        private static void Finish(ulong[] r, int n)
+        // a negative result (two's complement over n + 1 words) negated; whether it was
+        private static bool Finish(ulong[] r, int n)
         {
-            if ((long)r[n] >= 0) return;
+            if ((long)r[n] >= 0) return false;
             ulong carry = 1;
             for (int i = 0; i <= n; i++)
             {
@@ -586,6 +759,7 @@ namespace FullNumerics
                 carry = carry == 1 && w == 0 ? 1UL : 0UL;
                 r[i] = w;
             }
+            return true;
         }
 
         // bits [shift, shift + 128) of x (zeros above n words)
