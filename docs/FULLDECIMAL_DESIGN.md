@@ -1812,6 +1812,13 @@ long before the product (k = 20000: 40 µs against 0.84 µs for `(value·5^k) <<
 With that fixed, about 37 µs less at 10⁴ digits: the division about 1.1 of MPFR, sqrt about 0.8; what
 remains of sqrt is FullInt's integer root (61 µs alone against MPFR's whole 55 µs).
 
+**11c, after FullInt's fix (66827e8, `(value·5^k) << k`):** at 10⁴ digits C++ sqrt 107 → 58 µs,
+the division 102 → 80 µs (the dividend here is long: its product by 10^k, 26 µs, stays a long
+product). Against MPFR (C++, a loaded machine): sqrt 0.56 at 1000 digits, 0.75 at 10⁴, 0.88 at 10⁵
+(were 0.39 / 0.49 / 0.47); the division 0.70 / 0.65 / 0.99. .NET at 10⁴ digits: sqrt 127 µs, the
+division 180 µs. What remains is FullInt's: the integer root and the long division (preview.4 plan
+of the FullInt session: `IntegerSqrt` against MPFR, the remainder from Newton's last step).
+
 **Next in stage 11** (added to the plan, §11): ~~**11b** the functions at thousands of digits by
 binary splitting~~ (done, above); **11c** `sqrt` and the division against MPFR; **11d** the small `decimal` gaps in
 .NET; **11e** `mul` of short values in C++; the published tables on a quiet machine. For the
