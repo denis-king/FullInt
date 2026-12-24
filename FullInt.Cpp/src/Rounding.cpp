@@ -136,11 +136,13 @@ void MultiplyByPow10(FullInt& result, const FullInt& value, int exponent)
         Multiply(result, value, SmallPow10[exponent]);
         return;
     }
-    // (value·2^k)·5^k: the multiplier a third shorter than 10^k
+    // (value·5^k)·2^k: the multiplier a third shorter than 10^k, the shift last (linear) - shifted
+    // first, value took k/64 zero low words into the product (2 words · 10^2000: 1.34 µs -> 0.13);
+    // the product into the scratch, so result may be value
     FullInt& s = scratch;
-    ShiftLeft(s, value, exponent);
-    if (exponent < detail::Pow5Cached) Multiply(result, s, detail::Pow5Small(exponent));
-    else Multiply(result, s, detail::Pow5Big(exponent));
+    if (exponent < detail::Pow5Cached) Multiply(s, value, detail::Pow5Small(exponent));
+    else Multiply(s, value, detail::Pow5Big(exponent));
+    ShiftLeft(result, s, exponent);
 }
 
 FullInt MultiplyByPow10(const FullInt& value, int exponent)

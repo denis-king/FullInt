@@ -438,6 +438,21 @@ void RoundingAgainstGmp()
                 DivideByPow10(x, x, k, mode);
                 CHECK(Same(x, want.v), "DivideByPow10 in place");
             }
+            if (i == 0 && (k == 20 || k == 64 || k == 1023 || k == 1024 || k == 1025))   // the 5^k caches' edges: short, long, negative, zero, in place
+                for (int words : {1, 2, 40, 1000})
+                {
+                    FullInt w = RandomValue(words);
+                    for (const FullInt& y : {w, -w, FullInt(0)})
+                    {
+                        Mpz my, wy;
+                        ToMpz(y, my.v);
+                        mpz_mul(wy.v, my.v, mp.v);
+                        CHECK(Same(MultiplyByPow10(y, k), wy.v), "MultiplyByPow10 edges");
+                        FullInt z = y;
+                        MultiplyByPow10(z, z, k);
+                        CHECK(Same(z, wy.v), "MultiplyByPow10 edges in place");
+                    }
+                }
             if (k < 400)   // the binary scaling the same way: against the rounded division by 2^k
             {
                 FullInt p2 = FullInt(1) << k;

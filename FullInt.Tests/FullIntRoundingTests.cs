@@ -123,6 +123,31 @@ namespace FullNumerics.Tests
         }
 
         [TestMethod]
+        public void MultiplyByPow10_Edges()
+        {
+            // the 5^k caches' edges, a value shorter and longer than 5^k, its sign, zero, in place
+            var rnd = new Random(1231);
+            foreach (int k in new[] { 20, 21, 64, 1023, 1024, 1025, 5000 })
+            {
+                var p = BigInteger.Pow(10, k);
+                foreach (int words in new[] { 1, 2, 3, 40, 200, 1000 })
+                {
+                    var v = RandomBig(rnd, words);
+                    foreach (var x in new[] { v, -v, BigInteger.Zero })
+                    {
+                        Assert.AreEqual(x * p, (BigInteger)FullInt.MultiplyByPow10((FullInt)x, k), $"{words} words · 10^{k}");
+                        var f = (FullInt)x;
+                        FullInt.MultiplyByPow10(f, f, k);
+                        Assert.AreEqual(x * p, (BigInteger)f, "in place");
+                        var r = (FullInt)12345;   // a result object holding something else
+                        FullInt.MultiplyByPow10(r, (FullInt)x, k);
+                        Assert.AreEqual(x * p, (BigInteger)r, "into another");
+                    }
+                }
+            }
+        }
+
+        [TestMethod]
         public void Pow10_AsReference()
         {
             var rnd = new Random(1222);

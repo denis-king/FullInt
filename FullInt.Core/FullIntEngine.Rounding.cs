@@ -101,11 +101,12 @@ namespace FullNumerics
         {
             CheckExponent(exponent);
             if (exponent <= 19) { multWordInto(result, value, FullInt.SmallPow10[exponent]); return; }
-            // (value·2^k)·5^k: the multiplier a third shorter than 10^k; the shift into the scratch
-            // (a shift onto itself takes a new buffer), the product into result (it may be value)
+            // (value·5^k)·2^k: the multiplier a third shorter than 10^k, the shift last (linear) -
+            // shifted first, value took k/64 zero low words into the product (2 words · 10^2000:
+            // 1.34 µs -> 0.13); the product into the scratch, the shift into result (it may be value)
             var s = _remainderScratch ??= new FullInt(0);
-            shiftLeftInto(s, value, exponent);
-            multInto(result, s, FullInt.Pow5(exponent));
+            multInto(s, value, FullInt.Pow5(exponent));
+            shiftLeftInto(result, s, exponent);
             if (s.value.Length > 64) _remainderScratch = null;
         }
 
