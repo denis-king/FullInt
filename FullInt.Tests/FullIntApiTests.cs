@@ -255,6 +255,20 @@ namespace FullNumerics.Tests
             Assert.ThrowsException<ArgumentNullException>(() => FullInt.Parse(null!));
             Assert.IsTrue(FullInt.TryParse("-77", out var ok));
             Assert.AreEqual(-77L, (long)ok);
+            Assert.IsFalse(FullInt.Parse("-0").IsNegative, "-0 is 0");
+            Assert.IsFalse(FullInt.TryParse("+-1", out _));
+            // the plain fast path takes each culture's own signs: against BigInteger in every culture
+            foreach (var culture in CultureInfo.GetCultures(CultureTypes.AllCultures))
+            {
+                var nfi = culture.NumberFormat;
+                foreach (var text in new[] { nfi.NegativeSign + "123", nfi.PositiveSign + "0042", " " + nfi.NegativeSign + "9" + new string('0', 40) + " ", "-5", "+5" })
+                {
+                    bool want = System.Numerics.BigInteger.TryParse(text, NumberStyles.Integer, culture, out var b);
+                    bool got = FullInt.TryParse(text, NumberStyles.Integer, culture, out var f);
+                    Assert.AreEqual(want, got, $"'{text}' in {culture.Name}");
+                    if (want) Assert.AreEqual(b, (System.Numerics.BigInteger)f, $"'{text}' in {culture.Name}");
+                }
+            }
         }
 
         [TestMethod]

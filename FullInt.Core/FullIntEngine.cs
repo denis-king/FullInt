@@ -919,6 +919,36 @@ namespace FullNumerics
             }
             return new FullInt(s, FullHelper.Trimmed(hex));
         }
+        // decimal digits ('0'..'9', checked by the caller) straight from the text: the bytes on the stack
+        // (from the pool when long), no string made for them (Parse's path; the decimal branch of ToFullInt)
+        internal FullInt FromDecimalDigits(ReadOnlySpan<char> digits, bool negative)
+        {
+            if (digits.Length == 0) return new FullInt(0);
+            byte[]? rentedBytes = null;
+            Span<byte> bytes = digits.Length <= 1024
+                ? stackalloc byte[digits.Length]
+                : (rentedBytes = System.Buffers.ArrayPool<byte>.Shared.Rent(digits.Length)).AsSpan(0, digits.Length);
+            for (int i = 0; i < digits.Length; i++) bytes[i] = (byte)digits[i];
+            try
+            {
+                var cfg = SettingsSnapshot.Current;
+                if (bytes.Length > cfg.Parse) return new FullInt(negative, ParseDecimal(bytes, cfg).value);   // long text: by halves
+                int resultWords = bytes.Length / 19 + 1;
+                ulong[]? rented = null;
+                Span<ulong> resultBuf = resultWords <= FullHelper.StackAllocLimitWords
+                    ? stackalloc ulong[resultWords]
+                    : FullHelper.RentZeroed(resultWords, out rented);
+                _core.FromDecString(bytes, resultBuf, out var startPosition);
+                var parsed = new FullInt(negative, resultBuf.Slice(startPosition).ToArray());
+                FullHelper.Return(rented);
+                return parsed;
+            }
+            finally
+            {
+                if (rentedBytes != null) System.Buffers.ArrayPool<byte>.Shared.Return(rentedBytes);
+            }
+        }
+
         // a short number by the fraction method (FullIntEngine.Decimal.cs); null: the core has no passes
 #if NET5_0_OR_GREATER
         [System.Runtime.CompilerServices.SkipLocalsInit]   // the text is written before it is read
