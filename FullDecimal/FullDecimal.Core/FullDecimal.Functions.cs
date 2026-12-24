@@ -304,14 +304,17 @@ namespace FullNumerics
 
         // ================================================================ logarithms
 
-        private static FullDecimal LogCore(in FullDecimal x, int digits, RoundingMode mode)
+        // for the tests: Log by one path (0 the series, 1 Newton on the bit-burst exp)
+        internal static FullDecimal LogByPath(FullDecimal x, int digits, RoundingMode mode, int newton) => LogCore(in x, digits, mode, newton);
+
+        private static FullDecimal LogCore(in FullDecimal x, int digits, RoundingMode mode, int newton = -1)
         {
             CheckLogArgument(in x, "value");
             if (IsOne(in x)) return Zero;
             long bits = StartBits(digits), extra = LnExtraBits(in x);
             while (true)
             {
-                LnFixed(in x, bits + extra, out FullInt a, out FullInt e, out long w);
+                LnFixed(in x, bits + extra, out FullInt a, out FullInt e, out long w, newton);
                 if (TryRoundInterval(a, e, w, digits, mode, 0, out FullDecimal r)) return r;
                 bits = NextBits(bits, digits);
             }
@@ -503,7 +506,7 @@ namespace FullNumerics
         // x = y · 2^k · 10^K with y in [0.5, 2) (k = K = 0 for x there, so no cancellation near 1),
         // otherwise y in [0.75, 1.5); y is taken to its 2^j-th root by square roots, then
         // ln y = 2^(j+1) · atanh((y − 1) / (y + 1)).
-        private static void LnFixed(in FullDecimal x, long babs, out FullInt a, out FullInt e, out long w)
+        private static void LnFixed(in FullDecimal x, long babs, out FullInt a, out FullInt e, out long w, int newton = -1)
         {
             FullInt m = FullInt.Abs(x.MantissaRef());
             long s = x.Scale, d = x.Precision;
@@ -527,7 +530,7 @@ namespace FullNumerics
             CheckBits(w + (long)x.Precision * 10 / 3);
             int W = (int)w;
             FullInt y = FullInt.DivRemByPow10(m << (W - k), (int)pow10).Quotient;   // error < 1
-            LnCore(y, W, jdef, out a, out e);
+            LnCore(y, W, jdef, newton, out a, out e);
             if (k != 0 || bigK != 0)
             {
                 LogConstants(w, out FullInt l2, out FullInt l10);
@@ -540,8 +543,20 @@ namespace FullNumerics
         // ln y for y = Y·2^(−W) in [0.5, 2), Y within 1 unit of y (or exact): about 2^(−W)·2^(j+1)·(2n + 8)
         // absolute. Square roots j times (not near 1), then 2^(j+1)·atanh((y − 1)/(y + 1)); the series
         // on |z| so that no floor of a negative term sticks at −1.
-        private static void LnCore(FullInt y, int W, int jdef, out FullInt a, out FullInt e)
+        private static void LnCore(FullInt y, int W, int jdef, out FullInt a, out FullInt e) =>
+            LnCore(y, W, jdef, -1, out a, out e);
+
+        // the Newton path on the bit-burst exp from this many bits; below it the atanh series
+        internal static long LnNewtonBits = 6000;
+
+        // newton: −1 by the threshold, 0 the series, 1 Newton (the tests compare both)
+        private static void LnCore(FullInt y, int W, int jdef, int newton, out FullInt a, out FullInt e)
         {
+            if (newton == 1 || (newton < 0 && W >= LnNewtonBits))
+            {
+                LnNewton(y, W, newton, out a, out e);
+                return;
+            }
             FullInt one = FullInt.One << W;
             int j = (FullInt.Abs(y - one) >> (W - 8)).IsZero ? 0 : jdef;          // near 1: no roots
             for (int i = 0; i < j; i++) y = FullInt.IntegerSqrt(y << W);           // error stays ≤ 4
@@ -564,6 +579,29 @@ namespace FullNumerics
             // atanh's error: z's 5 units · 1/(1 − z²) ≤ 5.7, about 2 units per term
             a = sum << (j + 1);
             e = (FullInt)(2 * n + 8) << (j + 1);
+        }
+
+        // ln y for y = Y·2^(−W) in [0.5, 2), Y within 1 unit, by one Newton step on e^x = y:
+        // a₀ = ln y to about W/2 + 32 bits (recursively), u = y·e^(−a₀) − 1, ln y = a₀ + ln(1 + u) ≈ a₀ + u.
+        // The error: e^(−a₀)'s (bit-burst) times y < 2, Y's unit times e^(−a₀) < 2, the floor, and
+        // |ln(1 + u) − u| ≤ u² (|u| tiny) with |u| ≤ a₀'s error (about E₀² · 2^(−W)).
+        private static void LnNewton(FullInt y, int W, int newton, out FullInt a, out FullInt e)
+        {
+            int W0 = W / 2 + 32;
+            if (W0 >= W - 16)
+            {
+                LnCore(y, W, Math.Max(0, (int)(Math.Sqrt(W) * 0.5)), 0, out a, out e);
+                return;
+            }
+            int sh = W - W0;
+            LnCore(y >> sh, W0, Math.Max(0, (int)(Math.Sqrt(W0) * 0.5)), newton == 1 ? 0 : -1, out FullInt a0, out FullInt e0);
+            // y >> sh is within 2 units of y at W0: e0 + 2·2 (1/y ≤ 2) covers it
+            FullInt e0w = (e0 + 4) << sh;                          // a₀'s error at W
+            FullInt a0w = a0 << sh;
+            FullInt t = BitBurst.Exp(-a0w, W, W, out long cerr);   // e^(−a₀)·2^W, |a₀| ≤ ln 2 + tiny
+            FullInt u = ((y * t) >> W) - (FullInt.One << W);
+            a = a0w + u;
+            e = (FullInt)(2 * cerr + 2 + 1 + 1) + ((e0w * e0w) >> (W - 1)) + 1;
         }
 
         // ln y for y = Y·2^(−W) > 0 known within EY units (Y > EY): normalized by 2^k into [1, 2) when

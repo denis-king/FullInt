@@ -1773,6 +1773,16 @@ mode (tests in C# and C++, 30 to 4000 digits). Against the former path: 1.8× at
 10⁴, 4.9× at 3·10⁴; against MPFR (C++): 1.21 at 3000 digits, 1.29 at 10⁴, 0.94 at 3·10⁴ (was 0.30 at
 10⁴). `pow` and `sinh` / `cosh` follow `exp`; `pow` (0.40-0.60) now waits for `ln`.
 
+**11b, ln (2026-12-24):** `ln` by one Newton step on e^x = y on top of the bit-burst `exp`
+(`LnNewton`, C# and C++): a₀ = ln y to W/2 + 32 bits (recursively, the series at the bottom),
+u = y·e^(−a₀) − 1, ln y ≈ a₀ + u; the error is exp's error times y < 2, y's unit times e^(−a₀) < 2,
+the floor, and |ln(1 + u) − u| ≤ u² with |u| within a₀'s error. From 6000 bits (the crossover in
+.NET is about 1500-2000 digits). Both paths agree digit for digit in every mode (tests in C# and
+C++). In .NET against the atanh series: 1.8-2× at 10⁴ digits, 4.7× at 10⁵. Against MPFR (C++,
+a loaded machine): `ln` 0.55 at 10⁴ digits, 0.50 at 3·10⁴ (was 0.23); `log10` 1.09 at 10⁴ (was
+0.42); `pow` 0.67-0.69 at 3000-10⁴ (was 0.40-0.60). Against libmpdec `ln` is 2000-2500× faster
+from 10⁴ digits. MPFR's remaining lead in `ln` is its own method (an AGM); a later step if needed.
+
 **Next in stage 11** (added to the plan, §11): **11b** the functions at thousands of digits by
 binary splitting; **11c** `sqrt` and the division against MPFR; **11d** the small `decimal` gaps in
 .NET; **11e** `mul` of short values in C++; the published tables on a quiet machine. For the

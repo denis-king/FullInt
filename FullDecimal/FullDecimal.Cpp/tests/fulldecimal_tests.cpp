@@ -51,6 +51,7 @@ namespace fullnumerics::detail {
 FullInt PiFixedChudnovsky(int64_t bits);
 FullInt PiFixedMachin(int64_t bits);
 FullDecimal ExpByPath(const FullDecimal& x, int32_t digits, fullnumerics::RoundingMode mode, int burst);
+FullDecimal LogByPath(const FullDecimal& x, int32_t digits, fullnumerics::RoundingMode mode, int newton);
 }
 
 static FullDecimal Num(const std::string& token)
@@ -710,6 +711,20 @@ int main()
                 auto mode = (fullnumerics::RoundingMode)(mi++ % 7);
                 FullDecimal t = fullnumerics::detail::ExpByPath(x, digits, mode, 0), b = fullnumerics::detail::ExpByPath(x, digits, mode, 1);
                 Expect("exp bit-burst", Show(b), Show(t), std::string(a) + " to " + std::to_string(digits));
+            }
+    }
+    // stage 11b: ln by Newton on the bit-burst exp against the atanh series, digit for digit
+    {
+        const char* args[] = {"1.2345678901234567890123", "0.7", "1.0001234", "0.9999", "100.5", "1E-30", "0.5", "2",
+                              "1.999", "123456.789", "1E+300", "2.718281828459045235360287471352662497757"};
+        int mi = 3;
+        for (int digits : {30, 400, 2000, 4000})
+            for (const char* a : args)
+            {
+                FullDecimal x = FullDecimal::Parse(a);
+                auto mode = (fullnumerics::RoundingMode)(mi++ % 7);
+                FullDecimal t = fullnumerics::detail::LogByPath(x, digits, mode, 0), b = fullnumerics::detail::LogByPath(x, digits, mode, 1);
+                Expect("ln newton", Show(b), Show(t), std::string(a) + " to " + std::to_string(digits));
             }
     }
     // Q17: the binary form, fixed bytes in bytes.txt, read back too

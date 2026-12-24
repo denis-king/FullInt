@@ -1421,8 +1421,19 @@ int64_t LnExtraBits(const FullDecimal& x)
 
 // ln y for y = Y * 2^-W in [0.5, 2), Y within 1 unit (C# LnCore): j square roots (not near 1), then
 // 2^(j+1) atanh((y - 1)/(y + 1)), the series on |z|
-void LnCore(FullInt y, int W, int jdef, FullInt& a, FullInt& e)
+void LnNewton(const FullInt& y, int W, int newton, FullInt& a, FullInt& e);
+
+// the Newton path on the bit-burst exp from this many bits (C# LnNewtonBits); below it the series
+constexpr int64_t LnNewtonBits = 6000;
+
+// newton: -1 by the threshold, 0 the series, 1 Newton (the tests compare both)
+void LnCore(FullInt y, int W, int jdef, FullInt& a, FullInt& e, int newton = -1)
 {
+    if (newton == 1 || (newton < 0 && W >= LnNewtonBits))
+    {
+        LnNewton(y, W, newton, a, e);
+        return;
+    }
     FullInt one = One() << W;
     int j = (Abs(y - one) >> (W - 8)).IsZero() ? 0 : jdef;
     for (int i = 0; i < j; i++) y = IntegerSqrt(y << W);
@@ -1444,6 +1455,28 @@ void LnCore(FullInt y, int W, int jdef, FullInt& a, FullInt& e)
     if (negative) sum = -sum;
     a = sum << (j + 1);
     e = FullInt(2 * n + 8) << (j + 1);
+}
+
+// ln y for y = Y * 2^-W in [0.5, 2), Y within 1 unit, by one Newton step on e^x = y (C# LnNewton):
+// a0 = ln y to about W/2 + 32 bits, ln y ~ a0 + (y e^-a0 - 1)
+void LnNewton(const FullInt& y, int W, int newton, FullInt& a, FullInt& e)
+{
+    int W0 = W / 2 + 32;
+    if (W0 >= W - 16)
+    {
+        LnCore(y, W, std::max(0, (int)(std::sqrt((double)W) * 0.5)), a, e, 0);
+        return;
+    }
+    int sh = W - W0;
+    FullInt a0, e0;
+    LnCore(y >> sh, W0, std::max(0, (int)(std::sqrt((double)W0) * 0.5)), a0, e0, newton == 1 ? 0 : -1);
+    FullInt e0w = (e0 + FullInt(4)) << sh;
+    FullInt a0w = a0 << sh;
+    int64_t cerr;
+    FullInt t = BurstExp(-a0w, W, W, cerr);
+    FullInt u = ((y * t) >> W) - (One() << W);
+    a = a0w + u;
+    e = FullInt(2 * cerr + 4) + ((e0w * e0w) >> (W - 1)) + One();
 }
 
 // ln y for y = Y * 2^-W > 0 within EY units (C# LnOfFixed)
@@ -1470,7 +1503,7 @@ void LnOfFixed(const FullInt& y, const FullInt& ey, int64_t w, FullInt& a, FullI
 }
 
 // ln x for x > 0 with about `babs` bits of absolute precision (C# LnFixed)
-void LnFixed(const FullDecimal& x, int64_t babs, FullInt& a, FullInt& e, int64_t& w)
+void LnFixed(const FullDecimal& x, int64_t babs, FullInt& a, FullInt& e, int64_t& w, int newton = -1)
 {
     FullInt m = Abs(x.Mantissa());
     int64_t s = x.Scale(), d = x.Precision();
@@ -1493,7 +1526,7 @@ void LnFixed(const FullDecimal& x, int64_t babs, FullInt& a, FullInt& e, int64_t
     int W = (int)w;
     FullInt rem;
     FullInt y = DivRemByPow10(m << (W - k), (int)pow10, rem);
-    LnCore(y, W, jdef, a, e);
+    LnCore(y, W, jdef, a, e, newton);
     if (k != 0 || bigK != 0)
     {
         FullInt l2, l10;
@@ -1533,7 +1566,7 @@ FullDecimal ExpCore(const FullDecimal& x, int32_t digits, RoundingMode mode, int
     }
 }
 
-FullDecimal LogCore(const FullDecimal& x, int32_t digits, RoundingMode mode)
+FullDecimal LogCore(const FullDecimal& x, int32_t digits, RoundingMode mode, int newton = -1)
 {
     CheckLogArgument(x);
     if (IsOneValue(x)) return FullDecimal();
@@ -1542,7 +1575,7 @@ FullDecimal LogCore(const FullDecimal& x, int32_t digits, RoundingMode mode)
     {
         FullInt a, e;
         int64_t w;
-        LnFixed(x, bits + extra, a, e, w);
+        LnFixed(x, bits + extra, a, e, w, newton);
         FullDecimal r;
         if (TryRoundInterval(a, e, w, digits, mode, 0, r)) return r;
         bits = NextBits(bits, digits);
@@ -2602,5 +2635,6 @@ namespace detail {
 FullInt PiFixedChudnovsky(int64_t bits) { return ChudnovskyPiFixed(bits); }
 FullInt PiFixedMachin(int64_t bits) { return MachinPiFixed(bits); }
 FullDecimal ExpByPath(const FullDecimal& x, int32_t digits, RoundingMode mode, int burst) { return ExpCore(x, digits, mode, burst); }
+FullDecimal LogByPath(const FullDecimal& x, int32_t digits, RoundingMode mode, int newton) { return LogCore(x, digits, mode, newton); }
 }  // namespace detail
 }  // namespace fullnumerics

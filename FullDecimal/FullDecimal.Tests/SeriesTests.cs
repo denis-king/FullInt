@@ -44,4 +44,30 @@ public class SeriesTests
             Assert.AreEqual(a.Scale, b.Scale);
         }
     }
+
+    [TestMethod]
+    public void LnNewtonAgreesWithSeries()
+    {
+        var rnd = new Random(1102);
+        string[] args = { "1.2345678901234567890123", "0.7", "1.0001234", "0.9999", "100.5", "1E-30", "0.5", "2",
+            "1.999", "123456.789", "1E+300", "2.718281828459045235360287471352662497757", "0.6931471805599453094172321214581765680755" };
+        foreach (int digits in new[] { 30, 400, 2000, 4000 })
+            foreach (string s in args)
+            {
+                var x = D(s);
+                var mode = Modes[rnd.Next(Modes.Length)];
+                FullDecimal a = FullDecimal.LogByPath(x, digits, mode, 0), b = FullDecimal.LogByPath(x, digits, mode, 1);
+                Assert.AreEqual(a.Mantissa, b.Mantissa, $"Log({s}) to {digits} {mode}");
+                Assert.AreEqual(a.Scale, b.Scale, $"Log({s}) to {digits} {mode}");
+            }
+        for (int i = 0; i < 60; i++)
+        {
+            var x = new FullDecimal((FullInt)rnd.Next(1, int.MaxValue) * rnd.Next(1, int.MaxValue), rnd.Next(0, 30));
+            int digits = rnd.Next(1, 3) == 1 ? rnd.Next(1, 200) : rnd.Next(1800, 3000);
+            var mode = Modes[rnd.Next(Modes.Length)];
+            FullDecimal a = FullDecimal.LogByPath(x, digits, mode, 0), b = FullDecimal.LogByPath(x, digits, mode, 1);
+            Assert.AreEqual(a, b, $"Log({x}) to {digits} {mode}");
+            Assert.AreEqual(a.Scale, b.Scale);
+        }
+    }
 }
