@@ -8,6 +8,12 @@
     <Nullable>enable</Nullable>
     <FullIntVersion Condition="'$(FullIntVersion)' == ''">1.0.0-preview.3</FullIntVersion>
   </PropertyGroup>
+  <!-- -p:Aot=true: the .NET 8 build published as NativeAOT (dotnet publish -r <rid>): the package in an
+       application compiled ahead of time - trimmed, no JIT, the native core beside the executable -->
+  <PropertyGroup Condition="'$(Aot)' == 'true' and '$(TargetFramework)' == 'net8.0'">
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="FullInt" Version="$(FullIntVersion)" />
   </ItemGroup>

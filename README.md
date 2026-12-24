@@ -115,7 +115,9 @@ In every case the project links `FullInt::FullInt`.
 | iOS | managed C# (.NET only) | ✅ same results, slower (CI: the package in an app on the iOS simulator) | — |
 | Windows ARM64, Android, others | managed C# (.NET only) | ✅ same results, slower | — |
 
-If the native library cannot be loaded, the .NET library switches to its managed core without a word. `FULLINT_FORCE_MANAGED=1` forces it. The details, including the ABIs and the ARM ports, are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
+If the native library cannot be loaded, the .NET library switches to its managed core without a word. `FULLINT_FORCE_MANAGED=1` forces it.
+
+The .NET library works in applications published as NativeAOT and with trimming (no warnings; CI publishes a test application with the package as NativeAOT on Windows x64 and Linux x64). NativeAOT starts in about 2 ms; a long-running process is faster on the JIT for short operations (or with `ReadyToRun`). The details, including the ABIs and the ARM ports, are in [docs/PLATFORMS.md](docs/PLATFORMS.md).
 
 ## Correctness
 
@@ -181,12 +183,11 @@ docs/                documentation
 ## Roadmap
 
 - **Done:** `1.0.0-preview.1` on NuGet, the C++ release archives, a vcpkg registry in this repository; `1.0.0-preview.2`: per-CPU tuning of the thresholds and kernel versions (in the background too), and the speed work of December (division, `Parse`, `ToString`, products; [docs/benchmarks/2026-12-18-preview2.md](docs/benchmarks/2026-12-18-preview2.md)).
-- **`1.0.0-preview.3` (in progress):** the API settled for 1.0 - number theory (`GreatestCommonDivisor`, `ModPow`, `ExtendedGcd`, `ModInverse`, roots, primes, Jacobi, the half gcd), the decimal-scaling primitives for FullDecimal, the fixes of the December audit.
+- **`1.0.0-preview.3` (in progress):** the API settled for 1.0 - number theory (`GreatestCommonDivisor`, `ModPow`, `ExtendedGcd`, `ModInverse`, roots, primes, Jacobi, the half gcd), the decimal-scaling primitives for FullDecimal, the fixes of the December audit; NativeAOT checked in CI.
 - **Next previews:**
   - opt-in multithreading of the long products, `ToString` / `Parse` and Newton (the race against GMP stays single-threaded);
   - kernels in several loop shapes per hot path, the tuner choosing among them on each CPU (what GMP built for one CPU still has over us);
   - closing the ARM64 gaps to GMP;
-  - NativeAOT for .NET;
   - .NET native kernels on macOS (Apple Silicon) and Windows ARM64.
 - **1.0:** the stable release; the port in vcpkg's own catalog after that.
 - **Later:** `FullDecimal`, a big float.

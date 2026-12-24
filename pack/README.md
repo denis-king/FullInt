@@ -76,6 +76,8 @@ The package has two builds:
 
 If the native library cannot be loaded, the managed core takes over silently. `FULLINT_FORCE_MANAGED=1` forces it.
 
+**NativeAOT and trimming.** The `net8.0` build is trim-safe and AOT-compatible (no trimming or AOT warnings). An application published with `PublishAot=true` takes the native library of its runtime identifier from the package, as any other build does; CI publishes a test application that way on `win-x64` and `linux-x64` and runs it. What to expect: NativeAOT starts in about 2 ms and is at full speed from the first call; in a long-running process the JIT is faster on short operations (it compiles for the CPU at hand and folds the settings picked at start-up into the code), so there `ReadyToRun` (fast start, the JIT later) is the better choice.
+
 Source, documentation and benchmarks: https://github.com/denis-king/FullInt
 
 License: MIT, Copyright (c) 2026 Denys Omelianenko.

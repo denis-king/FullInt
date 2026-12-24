@@ -16,9 +16,7 @@ void Check(string what, bool ok)
     if (!ok) { failed++; Console.WriteLine("FAIL: " + what); }
 }
 
-var engine = typeof(FullInt).Assembly.GetType("FullNumerics.FullIntEngine", throwOnError: true)!;
-var core = engine.GetField("_core", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
-string coreName = core.GetType().Name;
+string coreName = CoreName();
 Console.WriteLine($"{RuntimeInformation.FrameworkDescription}, {RuntimeInformation.OSDescription.Trim()}, " +
                   $"process {RuntimeInformation.ProcessArchitecture}: core {coreName}");
 
@@ -93,3 +91,17 @@ static double Best(Action f)
 
 Console.WriteLine(failed == 0 ? "OK" : $"{failed} failed");
 return failed == 0 ? 0 : 1;
+
+// the core the engine picked (an internal field, read by reflection; kept for a NativeAOT build,
+// whose trimming would drop it otherwise)
+#if NET5_0_OR_GREATER
+[System.Diagnostics.CodeAnalysis.DynamicDependency(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.NonPublicFields, "FullNumerics.FullIntEngine", "FullInt")]
+[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "the type is kept by DynamicDependency")]
+[System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "the field is kept by DynamicDependency")]
+#endif
+static string CoreName()
+{
+    var engine = typeof(FullInt).Assembly.GetType("FullNumerics.FullIntEngine", throwOnError: true)!;
+    var core = engine.GetField("_core", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+    return core.GetType().Name;
+}

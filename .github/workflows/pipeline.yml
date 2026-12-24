@@ -349,6 +349,9 @@ jobs:
           - { name: macOS Apple Silicon (managed), runner: macos-15, args: "-f net8.0", core: FullIntCoreManaged }
           - { name: macOS Intel (managed), runner: macos-15-intel, args: "-f net8.0", core: FullIntCoreManaged }
           - { name: Windows ARM64 (managed), runner: windows-11-arm, args: "-f net8.0", core: FullIntCoreManaged }
+          # an application published as NativeAOT (trimmed, no JIT) with the package in it
+          - { name: Windows x64 (NativeAOT), runner: windows-2025, aot: win-x64 }
+          - { name: Linux x64 (NativeAOT), runner: ubuntu-24.04, aot: linux-x64 }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -360,10 +363,19 @@ jobs:
           name: nuget-package
           path: out/nuget
       - name: Install the package into pack/test and run it
-        if: ${{ !matrix.arm32 }}
+        if: ${{ !matrix.arm32 && !matrix.aot }}
         env:
           EXPECT_CORE: ${{ matrix.core }}
         run: dotnet run --project pack/test -c Release ${{ matrix.args }} -p:FullIntVersion=${{ needs.pack.outputs.version }}
+      - name: NativeAOT's tools (Linux)
+        if: matrix.aot && runner.os == 'Linux'
+        run: sudo apt-get install -y -q clang zlib1g-dev > /dev/null
+      - name: Publish pack/test as NativeAOT with the package and run it
+        if: ${{ matrix.aot }}
+        shell: bash
+        run: |
+          dotnet publish pack/test -c Release -f net8.0 -r ${{ matrix.aot }} -p:Aot=true -p:FullIntVersion=${{ needs.pack.outputs.version }} -o out/aot
+          ./out/aot/PackageTest
       - name: The .NET SDK for linux-arm (cached)
         if: matrix.arm32 && needs.linux-arm32.outputs.native == 'true'
         uses: actions/cache@v4
