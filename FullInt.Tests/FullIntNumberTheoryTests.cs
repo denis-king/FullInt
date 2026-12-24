@@ -410,6 +410,21 @@ namespace FullNumerics.Tests
                 Assert.AreEqual(k - 1, (BigInteger)FullInt.IntegerRoot((FullInt)(p - 1), n % 40 + 2), "below a power");
                 Assert.IsTrue(FullInt.IsPerfectPower((FullInt)p), $"{k}^{n % 40 + 2}");
             }
+            // long roots next to exact powers (each level of the precision doubling) and the remainder
+            int[] near = { 3, 3, 4, 5, 7, 17 };
+            for (int i = 0; i < 240; i++)
+            {
+                int n = near[i % near.Length];
+                var k = BigInteger.Abs(RandomBig(rnd, 1 + i % 60)) + 2;
+                var p = BigInteger.Pow(k, n);
+                foreach (var x in new[] { p - 1, p, p + 1, p + k, p - k, p + BigInteger.Abs(RandomBig(rnd, 2)) % (n * BigInteger.Pow(k, n - 1)) })
+                {
+                    var (r, rem) = FullInt.IntegerRootRem((FullInt)x, n);
+                    var want = x >= p ? k : k - 1;   // (k + 1)^n - k^n > n·k^(n-1) > every offset
+                    Assert.AreEqual(want, (BigInteger)r, $"root degree {n} near {k}^{n}");
+                    Assert.AreEqual(x - BigInteger.Pow(want, n), (BigInteger)rem, "remainder near a power");
+                }
+            }
             // IsPerfectPower against the definition on small values
             var powers = new System.Collections.Generic.HashSet<int> { 0, 1, -1 };
             for (int a = 2; a <= 200; a++)

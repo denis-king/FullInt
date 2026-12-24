@@ -1,9 +1,11 @@
 // The n-th root truncated toward zero and the perfect-power test, as FullInt.Core/FullInt.Root.cs:
-// Newton's iteration r' = ((n - 1)·r + x / r^(n-1)) / n from above (precision doubling) falls to
-// the floor of the root and stops there. A perfect power a^k is a p-th power for each prime p
-// dividing k: p divides the multiplicity of 2 and of every prime below 1000 found by trial
-// division (once means no); without small factors p < bits / 9.96. The one candidate for each p
-// is the p-th root of the odd part modulo 2^k (2-adic Newton), checked modulo 2^61 - 1 first.
+// precision doubling with one Newton step r' = ((n - 1)·r + x / r^(n-1)) / n per level lands on the
+// floor or one above it (proved at Approx); long roots are taken of x·2^(32n), so the 32 extra bits
+// decide without a power to check. A perfect power a^k is a p-th power for each prime p dividing
+// k: p divides the multiplicity of 2 and of every prime below 1000 found by trial division (once
+// means no); without small factors p < bits / 9.96. A power-residue sieve drops almost every p;
+// for the rest the one candidate is the p-th root of the odd part modulo 2^k (2-adic Newton),
+// checked modulo 2^61 - 1 first.
 #include <fullnumerics/FullInt.h>
 #include <fullnumerics/FullHelper.h>
 
@@ -34,41 +36,92 @@ FullInt Estimate(const FullInt& x, int64_t bits, int n)
     return FullInt(static_cast<uint64_t>(std::ceil(std::exp2(log2 / n) * (1 + 1.0 / static_cast<double>(1ll << 40))))) + 1;
 }
 
-// x > 0, n >= 3. Precision doubling: the root of x's top part (half the root's bits), shifted up
-// and raised by one, is an overestimate good to about half the bits; Newton from above then needs
-// a step or two at full size.
-FullInt Magnitude(const FullInt& x, int n)
+constexpr int64_t EstimateBits = 32;   // roots this short: the double's estimate, a few units off
+
+// The floor of x^(1/n) or one above it. Short roots: the estimate, above the root by at most 3.
+// Else a = Approx(top) + 1 for top = x >> nk, r = a·2^k, and one Newton step
+// t = floor(((n - 1)·r + x / r^(n-1)) / n). r >= root (top's root < a) and e = r - root <= 4·2^k;
+// from above the step lands at most (n - 1)/2 · e²/r above the root (AM-GM: never below it), and
+// with k = rootBits/2 - g, root >= 2^(rootBits-2), 2^(2g) >= 64·(n - 1) that is below 1: t is the
+// floor or one above.
+FullInt Approx(const FullInt& x, int64_t bits, int n)
 {
-    int64_t bits = x.GetBitLength();
-    if (n >= bits) return FullInt(1);   // 2^n > x
+    if (n >= bits) return FullInt(1);
     int64_t rootBits = bits / n + 1;
-    FullInt r;
-    if (rootBits <= 52)
-    {
-        r = Estimate(x, bits, n);
-        while (Pow(r, n) <= x) r <<= 1;   // an overestimate for sure (small: cheap)
-    }
-    else
-    {
-        int k = static_cast<int>(rootBits / 2);
-        FullInt top = x >> static_cast<int>(std::min<int64_t>(INT32_MAX, static_cast<int64_t>(n) * k));
-        r = (Magnitude(top, n) + 1) << k;
-    }
-    FullInt n1(n - 1);
-    // from above the iteration falls to floor(x^(1/n)) and stops there (t >= r only at it)
-    for (;;)
-    {
-        FullInt t = (n1 * r + x / Pow(r, n - 1)) / n;
-        if (t >= r) return r;
-        r = std::move(t);
-    }
+    if (rootBits <= EstimateBits) return Estimate(x, bits, n);
+    int g = (65 - std::countl_zero(64ull * static_cast<uint64_t>(n - 1))) / 2;   // 2^(2g) >= 64·(n - 1)
+    int k = static_cast<int>(std::max<int64_t>(1, rootBits / 2 - g));
+    FullInt top = x >> static_cast<int>(std::min<int64_t>(INT32_MAX, static_cast<int64_t>(n) * k));
+    // r = a·2^k: r^(n-1) = a^(n-1)·2^((n-1)k), and floor(x / r^(n-1)) is exactly
+    // floor((x >> (n-1)k) / a^(n-1)) - half the words in the power and the division
+    FullInt a = Approx(top, top.GetBitLength(), n) + 1;
+    FullInt q = (x >> static_cast<int>(std::min<int64_t>(INT32_MAX, static_cast<int64_t>(n - 1) * k))) / Pow(a, n - 1);
+    return ((FullInt(n - 1) * a << k) + q) / n;
 }
 
-FullInt Root(const FullInt& x, int n)
+// x > 0, n >= 3: floor(x^(1/n)) and, when asked, the rest x - floor^n. Short roots: the double's
+// estimate, fixed by powers. Longer: Approx of x·2^(32n) gives T, the floor of root·2^32 or one
+// above it (proved at Approx), so T's low 32 bits not all zero means T >> 32 is the floor - one
+// less in T cannot reach the bits above them: no power to check it (one, with chance 2^-32, when
+// they are zero; the rest needs one anyway).
+FullInt Magnitude(const FullInt& x, int n, FullInt* rest)
 {
-    if (n == 1 || x.IsZero() || Abs(x).IsOne()) return x;
-    FullInt ax = Abs(x), r = n == 2 ? IntegerSqrt(ax) : Magnitude(ax, n);
-    return x.IsNegative() ? -r : r;
+    int64_t bits = x.GetBitLength();
+    if (n >= bits)   // 2^n > x
+    {
+        if (rest) *rest = x - 1;
+        return FullInt(1);
+    }
+    if (bits / n + 1 <= EstimateBits)   // the estimate: a few units off, maybe below
+    {
+        FullInt t = Estimate(x, bits, n), power = Pow(t, n);
+        while (power > x) power = Pow(t -= 1, n);
+        for (FullInt p; (p = Pow(t + 1, n)) <= x; power = std::move(p)) t += 1;
+        if (rest) *rest = x - power;
+        return t;
+    }
+    if (bits / n + 1 <= 128)   // short: 32 more bits would cost a level; one power checks
+    {
+        FullInt t = Approx(x, bits, n), power = Pow(t, n);
+        if (power > x) power = Pow(t -= 1, n);   // the floor or one above
+        if (rest) *rest = x - power;
+        return t;
+    }
+    constexpr int h = 32;
+    FullInt big = Approx(x << (n * h), bits + static_cast<int64_t>(n) * h, n);
+    FullInt t = big >> h, power;
+    bool have = false;
+    if (static_cast<uint32_t>(big.Words().back()) == 0 && (power = Pow(t, n), have = true, power > x))
+    {
+        t -= 1;   // the floor of root·2^32 was T - 1
+        have = false;
+    }
+    if (rest) *rest = x - (have ? power : Pow(t, n));
+    return t;
+}
+
+// the root and, when asked, x minus its n-th power (x >= 0 for an even n)
+FullInt Root(const FullInt& x, int n, FullInt* remainder)
+{
+    if (n == 1 || x.IsZero() || Abs(x).IsOne())
+    {
+        FullInt r = x;   // the remainder may be x itself
+        if (remainder) *remainder = FullInt(0);
+        return r;
+    }
+    if (n == 2)
+    {
+        if (!remainder) return IntegerSqrt(x);
+        return IntegerSqrtRem(x, *remainder);
+    }
+    FullInt rest, r = Magnitude(Abs(x), n, remainder ? &rest : nullptr);
+    if (x.IsNegative())   // n odd
+    {
+        r = -r;
+        rest = -rest;
+    }
+    if (remainder) *remainder = std::move(rest);
+    return r;
 }
 
 // a sieve up to at least upTo, made once and grown on demand
@@ -192,17 +245,30 @@ uint64_t Gcd64(uint64_t a, uint64_t b)
 }
 
 // g = gcd(g, the multiplicity of each prime below 1000 dividing x); stops at g = 1
+// a prime that divides x once (x mod q² != 0, one pass) ends it without a copy of x; the copy is
+// made only to divide out a repeated factor
 void SmallFactors(const FullInt& x, int64_t& g)
 {
-    FullInt rest = x;
+    FullInt rest;
+    const FullInt* cur = &x;
     for (const auto& group : SmallPrimeGroups())
     {
         uint64_t prod = 1;
         for (uint64_t q : group) prod *= q;
-        uint64_t m = DivRem(nullptr, rest, prod);
+        uint64_t m = DivRem(nullptr, *cur, prod);
         for (uint64_t q : group)
         {
             if (m % q != 0) continue;
+            if (DivRem(nullptr, *cur, q * q) != 0)   // once
+            {
+                g = 1;
+                return;
+            }
+            if (cur == &x)
+            {
+                rest = x;
+                cur = &rest;
+            }
             int64_t e = 0;
             while (DivRem(nullptr, rest, q) == 0)
             {
@@ -238,25 +304,81 @@ void CheckRoot(const FullInt& value, int degree)
 FullInt IntegerRoot(const FullInt& value, int degree)
 {
     CheckRoot(value, degree);
-    return Root(value, degree);
+    return Root(value, degree, nullptr);
 }
 
 FullInt IntegerRootRem(const FullInt& value, int degree, FullInt& remainder)
 {
     CheckRoot(value, degree);
-    FullInt r = Root(value, degree);
-    remainder = value - Pow(r, degree);
-    return r;
+    return Root(value, degree, &remainder);
 }
+
+namespace
+{
+constexpr int64_t MaxResidueQ = int64_t(1) << 24;   // the sieve for the q's goes no further
+
+uint32_t PowMod32(uint64_t b, uint32_t e, uint32_t m)
+{
+    uint64_t r = 1;
+    for (; e; e >>= 1, b = b * b % m)
+        if (e & 1) r = r * b % m;
+    return static_cast<uint32_t>(r);
+}
+
+// The p-th power residue sieve: for a prime q ≡ 1 (mod p) a p-th power is 0 modulo q or has
+// (x mod q)^((q-1)/p) ≡ 1, which a random x meets with chance about 1/p. Each candidate p gets
+// the first such q's until the chance is below 2^-12 (8 for p = 3, one from p = 4099); the
+// residues come from one pass over x for each product of q's below 2^64. Returns the p that pass
+// every q (a p with no q below the limit passes).
+std::vector<int> ResidueSieve(const FullInt& x, const std::vector<int>& candidates)
+{
+    auto composite = Sieve(std::min<int64_t>(MaxResidueQ, 64 * static_cast<int64_t>(candidates.back()) + 1024));
+    const auto& c = *composite;
+    std::vector<uint32_t> qs;
+    std::vector<size_t> first(candidates.size() + 1);
+    for (size_t i = 0; i < candidates.size(); i++)
+    {
+        int64_t p = candidates[i];
+        first[i] = qs.size();
+        double need = 12 / std::log2(static_cast<double>(p));
+        for (int64_t q = 2 * p + 1, found = 0; found < need && q < static_cast<int64_t>(c.size()); q += 2 * p)
+            if (!c[static_cast<size_t>(q)])
+            {
+                qs.push_back(static_cast<uint32_t>(q));
+                found++;
+            }
+    }
+    first[candidates.size()] = qs.size();
+    std::vector<uint32_t> residue(qs.size());
+    for (size_t i = 0; i < qs.size();)
+    {
+        size_t j = i;
+        uint64_t prod = 1;
+        while (j < qs.size() && prod <= UINT64_MAX / qs[j]) prod *= qs[j++];
+        uint64_t m = DivRem(nullptr, x, prod);
+        for (; i < j; i++) residue[i] = static_cast<uint32_t>(m % qs[i]);
+    }
+    std::vector<int> passing;
+    for (size_t i = 0; i < candidates.size(); i++)
+    {
+        bool pass = true;
+        for (size_t t = first[i]; t < first[i + 1] && pass; t++)
+            pass = residue[t] == 0 || PowMod32(residue[t], (qs[t] - 1) / static_cast<uint32_t>(candidates[i]), qs[t]) == 1;
+        if (pass) passing.push_back(candidates[i]);
+    }
+    return passing;
+}
+}  // namespace
 
 bool IsPerfectPower(const FullInt& value)
 {
-    if (value.IsZero() || Abs(value).IsOne()) return true;
+    if (value.IsZero() || (value.Length() == 1 && value.Words()[0] == 1)) return true;   // 0, 1, -1
     bool negative = value.IsNegative();
     int64_t tz = TrailingZeros(value);   // of the magnitude
     if (tz == 1) return false;           // 2 divides it once
-    FullInt ax = Abs(value);
-    FullInt odd = ax >> static_cast<int>(tz);
+    FullInt oddCopy;
+    if (negative || tz != 0) oddCopy = Abs(value) >> static_cast<int>(tz);
+    const FullInt& odd = negative || tz != 0 ? oddCopy : value;   // no copy for the common odd x > 0
     if (odd.IsOne())   // 2^tz: a power when tz has a prime factor (odd for a negative value)
     {
         if (!negative) return tz >= 2;
@@ -268,17 +390,19 @@ bool IsPerfectPower(const FullInt& value)
     int64_t g = tz;   // 0: no restriction yet
     SmallFactors(odd, g);
     if (g == 1) return false;
-    if (!negative && (g == 0 || (g & 1) == 0) && IsPerfectSquare(ax)) return true;
+    if (!negative && (g == 0 || (g & 1) == 0) && IsPerfectSquare(value)) return true;
     // no small factor: a root is above 1000 > 2^9.96, so p < bits / 9.96
     int64_t maxP = g != 0 ? std::min(g, bits) : bits / 9;
-    auto composite = Sieve(maxP);
-    uint64_t xMod = DivRem(nullptr, odd, M61);
-    for (int64_t p = 3; p <= maxP; p += 2)
+    std::vector<int> candidates;
     {
-        if ((*composite)[static_cast<size_t>(p)]) continue;
-        if (g != 0 && g % p != 0) continue;
-        if (IsPower(odd, bits, static_cast<int>(p), xMod)) return true;
+        auto composite = Sieve(maxP);
+        for (int64_t p = 3; p <= maxP; p += 2)
+            if (!(*composite)[static_cast<size_t>(p)] && (g == 0 || g % p == 0)) candidates.push_back(static_cast<int>(p));
     }
+    if (candidates.empty()) return false;
+    uint64_t xMod = DivRem(nullptr, odd, M61);
+    for (int p : ResidueSieve(odd, candidates))
+        if (IsPower(odd, bits, p, xMod)) return true;
     return false;
 }
 

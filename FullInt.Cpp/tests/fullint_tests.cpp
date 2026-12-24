@@ -622,6 +622,19 @@ void RootAgainstGmp()
         check(p - 1, e);
         CHECK(IsPerfectPower(p), "IsPerfectPower of a power");
     }
+    // long roots next to exact powers: each level of the precision doubling
+    const int near[] = {3, 3, 4, 5, 7, 17};
+    for (int i = 0; i < 240; i++)
+    {
+        int n = near[i % 6];
+        FullInt k = Abs(RandomValue(1 + i % 60)) + 2;
+        FullInt p = Pow(k, n);
+        for (const FullInt& x : {p - 1, p, p + 1, p + k, p - k, p + Abs(RandomValue(2)) % (FullInt(n) * Pow(k, n - 1))})
+        {
+            check(x, n);
+            if (n % 2) check(-x, n);
+        }
+    }
     for (int v = -40000; v <= 40000; v++)
     {
         Mpz mv;
