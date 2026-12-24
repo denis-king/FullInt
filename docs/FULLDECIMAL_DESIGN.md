@@ -1,9 +1,9 @@
 # FullDecimal: design
 
-Status: **stages 1a, 1b, 2, 4-10 done (§18-§28), stage 3 on FullInt's master (release
-pending). The audit of 2026-12-23 (§29) found hangs and resource-rule gaps on exact cases and at
-the scale limits, and a broken release pack: next is stage 10.1 (the audit fixes, §29.3); then 7.1
-(0.1-preview) once FullInt 1.0.0-preview.3 is on nuget.org; stage 11 after.** Generic math and JSON exist too. The arithmetic, the text (formats, NumberStyles, cultures), roots,
+Status: **stages 1a, 1b, 2, 4-10 and 10.1 (the audit fixes of 2026-12-23, §29) done; stage 3 on
+FullInt's master (version preview.3, release pending). A dry-run release is green on GitHub. Next is
+7.1 (0.1-preview) once FullInt 1.0.0-preview.3 is on nuget.org and the owner has set up Trusted
+Publishing; stage 11 after.** Generic math and JSON exist too. The arithmetic, the text (formats, NumberStyles, cultures), roots,
 powers, Exp, the logarithms, trigonometry and the constants, the reference ([FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md)) and
 the release tooling exist.
 General rule: the architecture is agreed; details not frozen by golden files may change during the
@@ -41,13 +41,17 @@ History:
 - 2026-12-23: the audit of FullInt preview.3 and FullDecimal 0.1-preview: no wrongly rounded
   result; hangs and resource-rule gaps at exact cases and scale limits, a broken release pack;
   stage 10.1 added before 7.1; Q16-Q20 opened ([§29](#29-audit-of-2026-12-23-and-the-revised-plan)).
+- 2026-12-23 / 24: stage 10.1, steps A-E: the hangs and resource gaps closed, one `double` rule,
+  the API before the preview, the release path (a green dry run), the docs; Q16, Q18 closed
+  ([§29.5-§29.9](#295-step-a-results-2026-12-23)).
 
 How to read this document:
 - §1-§8 describe the design as it stands, everything folded in.
 - [§9](#9-decisions) lists all decisions in one place.
 - [§10](#10-open-questions) lists what is still open, each with the stage that closes it.
 - [§11](#11-plan) is the plan, stage by stage, with entry and exit criteria.
-- §12-§17 are the notes and decisions as received; §18-§23 the results of stages 1a, 1b, 2, 4-7.
+- §12-§17 are the notes and decisions as received; §18-§28 the results of stages 1a-10; §29 the
+  audit and stage 10.1.
 
 FullDecimal is the second member of the FullNumerics family: arbitrary-precision decimal numbers on
 top of FullInt. The goal is FullInt's: a fast library with a familiar .NET API, plus a C++ version
@@ -539,8 +543,8 @@ Round; `gmpy2`; `allcr`).
 | Q12 | A convenience precision form in words | later |
 | Q13b | The function interfaces of generic math (`IRootFunctions`, `IPowerFunctions`, `IExponentialFunctions`, `ILogarithmicFunctions`, `ITrigonometricFunctions`, `IHyperbolicFunctions`): they also need `Hypot`, `ExpM1`, `Exp2`, `Exp10`, `LogP1`, `SinPi`, `SinCos`, … | later (extend-only) |
 | Q14 | The neutral sibling-conversion interface in FullInt | when FullFloat starts |
-| Q17 | JSON on the netstandard2.0 build (net48, .NET 6/7): today `JsonSerializer` writes the public properties and reads back 0 (audit I8). Proposed: document for 0.1 and decide together with FullInt, which has the same gap | 10.1 (doc), with FullInt 1.0 |
-| Q19 | Functions, formats and generic math in 0.1-preview (audit question 11). Proposed: yes, once 10.1 step A is done | 10.1 |
+| Q17 | JSON on the netstandard2.0 build (net48, .NET 6/7): `JsonSerializer` writes the public properties and reads back 0 (audit I8). Documented in "Coming from decimal" (10.1 step E); whether to add a converter there is decided together with FullInt, which has the same gap | with FullInt 1.0 |
+| Q19 | Functions, formats and generic math in 0.1-preview (audit question 11). Proposed: yes; its condition (10.1 step A) is met | the owner, before 7.1 |
 | Q20 | Remove `FullDecimal.Prototype`. Proposed: at stage 11, when `FullDecimal.Benchmarks` takes over its libmpdec / ExtendedNumerics benchmarks; history keeps it | 11 |
 
 Closed by 10.1 step C (§29.7): **Q18** (`DefaultDigits`, `MaxScale` are static properties in C#; C++
@@ -582,12 +586,12 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | **1b** ✅ done (§19) | C++ cost of the binary mantissa against libmpdec, 1 to 10^4 words: alignment with a large k, Round, printing; the benchmark harness stage 11 reuses | libmpdec built | a table in docs; a list of FullInt hotspots; Q2 closed | 1a, 2 |
 | **2** ✅ done (§19) | Reference tooling: the Python generator (`decimal`, `gmpy2`) in `FullDecimal/tools` with vectors for both division paths (default: prec = max(19, integer digits); explicit: prec = digits), vector files, the `decimal` differential harness (C#), the C++ harness (libmpdec, MPFR, `mpq`) | the rules of §3 (fixed) | generator committed; harnesses run a trivial suite in CI | 1a, 1b |
 | **3** | FullInt prerequisites, by the FullInt session, in FullInt 1.0 preview.3: `RoundingMode`, `Divide(a, b, mode)`, `MultiplyByPow10`, `DivideByPow10`, `DivRemByPow10`, `GetDecimalDigitCount`, `IntegerSqrt(Rem)` / `IntegerRoot(Rem)` / `IsPerfectPower`; the cache with a memory bound; C# and C++ | 1a feedback on signatures | released in preview.3, tested against BigInteger / GMP | 1, 2 |
-| | **Status 2026-12-22:** all on master and tested (f20a9af, 95b9da4, 41a6de6, 4dcaab1, 18a6c84; 10^k cached below 1024). Not yet released: the package is still 1.0.0-preview.2. Open for FullInt: the hotspots of §19 (a short quotient in `DivideByPow10`, large ToString / Parse). Stage 4 does not wait for the release: it builds against master | | | |
+| | **Status 2026-12-24:** all on master and tested (f20a9af, 95b9da4, 41a6de6, 4dcaab1, 18a6c84); the audit's I20 too (75c849b: a surely-zero quotient from the bit length, the last long 10^k and 5^k kept, `Round(x, 2)` of 100,000 digits 20 µs instead of 570 µs). The version is 1.0.0-preview.3 in the tree (c629777, audit B4), not yet on nuget.org. Still open for FullInt: large ToString / Parse (§19). FullDecimal builds against the tree until then, the release against the tag (§29.8) | | | |
 | **4** ✅ done (§20) | Skeleton core: the struct and invariants, `+ − ×`, compare / Equals / the hash, conversions from integers and FullInt, invariant Parse / ToString (scientific form for negative scale); the C++ mirror | 1a, 2, `GetDecimalDigitCount` | golden vectors and `decimal` differential tests pass in C# and C++; Q4, Q5 (margin) closed | — |
-| **5** ✅ done (§23) | Release tooling for two packages: NuGet id, `pack`, `publish.yml` / `pipeline.yml` per package, vcpkg port `fulldecimal`, `update-registry.sh` for two ports, prefixed tags, the `FULLINT_VERSION` check; binary serialization decided (Q6) | 4 | a dry-run release of both packages from CI (artifacts, no upload) | 6 |
+| **5** ✅ done (§23; the dry run green on GitHub, §29.8) | Release tooling for two packages: NuGet id, `pack`, `publish.yml` / `pipeline.yml` per package, vcpkg port `fulldecimal`, `update-registry.sh` for two ports, prefixed tags, the `FULLINT_VERSION` check; binary serialization decided (Q6) | 4 | a dry-run release of both packages from CI (artifacts, no upload) | 6 |
 | **6** ✅ done (§21) | Skeleton rest: Round / Truncate / Floor / Ceiling with `RoundingMode`, round-to-significant-digits, `%`, DivRem, conversions with `decimal` and `double` (D11, D12), mixed operators | 4 | references pass, all modes | 5 |
 | **7** ✅ done (§22) | Division and rounded arithmetic: the default path (A1), the explicit path (strict `digits`), D3, the ideal exponent; `Add` / `Subtract` / `Multiply(a, b, digits, mode)`; the resource rule's mechanism with a provisional limit | 6, FullInt preview.3 | references pass for both paths at precisions 1..10^4 in all modes; `x / 1 == x`, `x / 1.0 == x` properties | — |
-| **10.1** | **Audit fixes (§29.3)**: A termination and resources; B parity and platforms; C API before the preview; D the release path; E docs | the audit, 10 | every scenario of §29.2 answers in milliseconds or throws `OverflowException` before allocating, with tests and vectors for each class; a green dry-run release from GitHub CI | — |
+| **10.1** ✅ done (§29.5-§29.9; Trusted Publishing waits for the owner) | **Audit fixes (§29.3)**: A termination and resources; B parity and platforms; C API before the preview; D the release path; E docs | the audit, 10 | every scenario of §29.2 answers in milliseconds or throws `OverflowException` before allocating, with tests and vectors for each class; a green dry-run release from GitHub CI | — |
 | **7.1** | **0.1-preview** on FullInt 1.0.0-preview.3: NuGet + C++ archive + port in our registry; "Coming from decimal" page, OPERATIONS-style reference, CHANGELOG | 5, 7, **10.1**, FullInt preview.3 on nuget.org | published | 11 |
 | **8** ✅ done (§24) | Formats: `decimal`'s format strings and NumberStyles, cultures | 6 | every format in every culture against `decimal` within its range (the FullInt text-test approach) | 7.1 |
 | **9** | Functions, each sub-stage done when it matches the gmpy2 / libmpdec vectors in all modes: **9a** roots (Q8 decided first); **9b** Exp, Log family, Pow; **9c** trig, inverse, hyperbolic; **9d** constants. The resource limit's final value (Q7) | 7; `IntegerRoot`, `IsPerfectPower` | per sub-stage | 10 |
@@ -598,7 +602,7 @@ against the references from stage 2 on; a stage is done only when its exit crite
 | **12** | Stable FullDecimal after stable FullInt 1.0 | FullInt 1.0, 8-11 | released | — |
 | **13** | Later: Q10-Q14, fused kernels (×10^k + add), multithreading per the FullInt 1.x plans, FullFloat | — | — | — |
 
-Docs at the first preview: a **"Coming from decimal"** page (the default precision 19 instead of
+Docs at the first preview (written: [FULLDECIMAL_OPERATIONS.md](FULLDECIMAL_OPERATIONS.md), `FullDecimal/CHANGELOG.md`, `FullDecimal/pack/README.md`): a **"Coming from decimal"** page (the default precision 19 instead of
 28-29 and the explicit overloads; exact `+ − ×` and rounding in loops (`Multiply(a, b, digits,
 mode)`); no negative zero; no NaN; no 28-digit limit; `default(FullDecimal)` is zero, unlike
 FullInt's `null`), an OPERATIONS-style reference, README, CHANGELOG. CI matrix: 32-bit, ARM, net48,
@@ -1484,7 +1488,7 @@ Order A → B → C → E; D runs alongside. C# first, the C++ mirror in the sam
   version); CI: C++ Debug, clang and MSVC, .NET in 32 bits; the release checks FullInt in the tree
   against its tag; macOS deployment target. Then a dry run (`publish: false`) on GitHub and Trusted
   Publishing on nuget.org: both need the owner.
-- **E. Docs (I13, M9, M12, I15).** The scale rules of the quotient and `%` stated as they are (not
+- **E. Docs (I13, M9, M12, I15).** ✅ done (§29.9) The scale rules of the quotient and `%` stated as they are (not
   "as `decimal`"); "Coming from decimal" gains the netstandard2.0 JSON note (Q17) and the double
   rule (Q16); this document and `tools/README.md` refreshed; the second-reference gap of I15 noted.
 
@@ -1624,4 +1628,28 @@ Tests: C# 86 on net8, 78 on net48; C++ 673,959 checks under MSVC and GCC 13; all
   (`ShortestRoundTrip`, checked by `double.txt`), so the library needs nothing newer than FullInt.
   The worktree variable is `FULLINT_TREE` (CMake reads `FULLINT_ROOT` for `find_package(FullInt)`,
   policy CMP0144); `archive.sh` prints a failing step's output instead of discarding it.
+- **The second dry run** (run 51587013897, e3d1766): every job green: the checks, the package, all
+  test configurations, the C++ archives for Linux x64 / arm64, macOS arm64 and Windows x64 / x86,
+  each installed and consumed through `find_package` in Debug and Release. Skipped as designed: the
+  package on the runners (FullInt preview.3 is not on nuget.org), vcpkg, publish. The artifacts of
+  both dry runs were deleted afterwards (they never reach a GitHub release).
+
+### 29.9 Step E results (2026-12-24)
+
+- **I13:** OPERATIONS no longer says the quotient's scale is `decimal`'s. "Coming from decimal" says
+  they agree in the common cases (`10 / 4`, `1.00 / 1`, `7.50 % 2`) and states where they differ:
+  `100 / 2.5` is `4E+1` (`decimal` `40`), `5 % 7.00` is `5.00` (`decimal` `5`), checked against
+  `decimal` on .NET 8.
+- **Q17:** "Coming from decimal" notes that the JSON converter is in the net8.0 build only and what
+  the serializer does on netstandard2.0. The `double` rule (Q16) was already there (step B); the
+  5·10^8 limit and the mode literal (M9, M10) since step C.
+- **M12:** `tools/README.md`: every vector file in the table (20 files, about 5 MB) with the stage
+  that consumes it, the references named per file, the CI's gmpy2 2.1.5 and the 10-minute full run,
+  the notes on roots, functions and what is not generated brought to the current rules. `sqrt.txt`'s
+  header no longer says "not yet consumed" (regenerated, cases unchanged). This document: the stage 3
+  status (I20 done, version preview.3 in the tree), Q17 and Q19, the plan's statuses.
+- **I15:** the one-reference gap written down in `tools/README.md`: the scale rules are the design's
+  own, so the default root path, the exact fractional powers and logarithms have no second source
+  for the scale; `log2`, `logb`, the inexact `powf` and the trigonometry come from the MPFR Ziv loop
+  alone. A second reference stays a task for stage 11 or later.
 

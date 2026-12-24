@@ -4,10 +4,10 @@
 # produced by: exact integer square roots (gmpy2 isqrt_rem) with the mode, all modes; HalfEven cases also equal decimal Context(prec=digits).sqrt and lie within half an ulp of MPFR
 # rule: Sqrt(x, digits, mode): exactly `digits` significant digits; exact roots take the scale closest to
 # rule: ceil(scale(x) / 2) (the exponent floor(exponent / 2)) that fits `digits`; zero gives zero at that scale;
-# rule: ties exist (sqrt(2.25) to 1 digit); negative x not generated (the exception is not decided yet)
+# rule: ties exist (sqrt(2.25) to 1 digit); a negative x throws (not generated)
 # line: sqrt x digits mode result
 # numbers: <signed integer mantissa>e<exponent>, exponent = -scale; no sign on zero
-# status: NOT YET CONSUMED (stage 9a; the scale rule for roots, Q5 / Q8, may still change)
+# status: stage 9a
 # cases: 2443
 # section: hand-picked: exact roots at odd and even scales, zero, powers of ten
 sqrt 4e0 5 HalfEven 2e0

@@ -1527,11 +1527,11 @@ def gen_sqrt():
     rnd = random.Random(f"{SEED}:sqrt")
     rule = ["Sqrt(x, digits, mode): exactly `digits` significant digits; exact roots take the scale closest to",
             "ceil(scale(x) / 2) (the exponent floor(exponent / 2)) that fits `digits`; zero gives zero at that scale;",
-            "ties exist (sqrt(2.25) to 1 digit); negative x not generated (the exception is not decided yet)"]
+            "ties exist (sqrt(2.25) to 1 digit); a negative x throws (not generated)"]
     out = Out("sqrt", rule, "sqrt x digits mode result",
               "exact integer square roots (gmpy2 isqrt_rem) with the mode, all modes; HalfEven cases also equal "
               "decimal Context(prec=digits).sqrt and lie within half an ulp of MPFR",
-              "NOT YET CONSUMED (stage 9a; the scale rule for roots, Q5 / Q8, may still change)")
+              "stage 9a")
 
     def all_modes(x, d):
         for m in MODE_NAMES:

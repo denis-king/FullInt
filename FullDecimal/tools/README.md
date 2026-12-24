@@ -5,8 +5,8 @@ files are committed, so the harnesses need no Python:
 - C++: `FullDecimal.Cpp/tests/vectors_mpdec.cpp` (target `fulldecimal_vectors_mpdec`, CTest
   `vectors_mpdec`) recomputes every case with libmpdec from C++; `FullDecimal.Cpp/tests/
   fulldecimal_tests.cpp` (CTest `fulldecimal_tests`) checks C++ FullDecimal on the operations it has;
-- C#: `FullDecimal.Tests` (`VectorTests`) checks FullDecimal on the operations it has; the
-  prototype's mode `vectors` still runs its own.
+- C#: `FullDecimal.Tests` (`VectorTests`) checks FullDecimal on every file; the prototype's mode
+  `vectors` still runs its own on the files of stages 4-7.
 
 ## Running
 
@@ -16,17 +16,30 @@ python FullDecimal/tools/gen_vectors.py --check    # regenerate in memory, compa
 python FullDecimal/tools/gen_vectors.py --only div divd
 ```
 
-Needs Python 3.12+ (made with 3.14.2, whose `decimal` is libmpdec 4.0.0) and `gmpy2` (2.3.2).
-Takes a few seconds. The output is deterministic: fixed seeds, one random stream per file
+Needs Python 3.12+ (made with 3.14.2, whose `decimal` is libmpdec 4.0.0) and `gmpy2` (made with
+2.3.2). CI runs `--check` on Ubuntu 24.04 with its `python3-gmpy2`, which is 2.1.5: write new code
+for that version too (for one, its `gmpy2.context()` takes keyword arguments only), and check a new
+generator in a `ubuntu:24.04` container before pushing. A full run takes about 10 minutes, mostly
+the MPFR Ziv loops of the functions; `--only` regenerates single files in seconds. The output is deterministic: fixed seeds, one random stream per file
 (`random.Random("20261221:<op>")`), so adding cases to one file does not change the others. Only
 the third header line (the reference versions) depends on the installed Python and gmpy2.
 
 Every case is computed twice: by the reference (Python `decimal`; exact integer arithmetic on gmpy2
-for the square roots in directed modes) and by an independent naive implementation of the design's
-rules on Python integers (`ref_*` in the script; `ref_div` is a line-by-line port of
-`FullDecimal.Prototype/Reference.cs`). A disagreement is printed and the script exits with code 1;
-no case is dropped. `exp` and `ln` have no integer reference: each result is checked to lie within
-half an ulp of MPFR (gmpy2) with spare bits, plus MPFR's error bound.
+for the roots and the integer power; Python `fractions` for exact powers and logarithms; MPFR in a
+Ziv loop on exact rational bounds for the functions) and by a second, independent procedure where
+one exists: a naive implementation of the design's rules on Python integers (`ref_*` in the script;
+`ref_div` is a line-by-line port of `FullDecimal.Prototype/Reference.cs`), `decimal` for the
+half-even functions it has (`exp`, `ln`, `log10`, `sqrt`, `power`), or MPFR within half an ulp for
+the cases `decimal` decides. A disagreement is printed and the script exits with code 1; no case is
+dropped. The `produced by` header line of each file names its references.
+
+**Where there is one reference only** (audit 2026-12-23, I15): the scale rules are the design's
+own, so the files of operations `decimal` does not define the same way have no second source for
+the scale: the default path of the roots (A1 applied to roots), exact fractional powers (`powf`),
+exact logarithms (`log10`, `log2`, `logb`) and the exact cases of the functions. The values of
+`log2`, `logb`, the inexact `powf` and every trigonometric function come from the MPFR Ziv loop
+alone (no `decimal` counterpart). The stage 10.1 audit rechecked about 18,000 lines by a procedure
+of its own and found no error; a second reference in the repository is still missing.
 
 Clean room: libmpdec and MPFR are used through their outputs only.
 
@@ -46,23 +59,32 @@ Clean room: libmpdec and MPFR are used through their outputs only.
 
 ## Files
 
-| File | Line | Rule | Reference settings | Cases | Status |
-|---|---|---|---|---|---|
-| `add.txt` | `add a b r` | exact; scale = max | `decimal`, prec `MAX_PREC`, Inexact/Rounded checked clear | 3539 | stage 4 |
-| `sub.txt` | `sub a b r` | exact; scale = max | same | 3538 | stage 4 |
-| `mul.txt` | `mul a b r` | exact; scale = sum | same | 3546 | stage 4 |
-| `cmp.txt` | `cmp a b r` | −1 / 0 / 1 by value (1.5 == 1.50) | `compare` | 3904 | stage 4 |
-| `div.txt` | `div a b r` | default path (operator `/`), see below | see below | 4399 | stage 7 |
-| `divd.txt` | `divd a b digits mode r` | `Divide(a, b, digits, mode)`: exactly `digits` significant digits | `Context(prec=digits, rounding=mode).divide` | 4539 | stage 7 |
-| `round.txt` | `round x decimals mode r` | `Round(x, decimals, mode)`: scale = `decimals`, may be negative; more decimals append zeros | `quantize(x, 1e-decimals)`, prec `MAX_PREC` | 5565 | stage 6 |
-| `roundsig.txt` | `roundsig x digits mode r` | round to `digits` significant digits | `Context(prec=digits, rounding=mode).plus(x)` | 4928 | stage 6 |
-| `rem.txt` | `rem a b r` | remainder of the truncated integer quotient; sign of a; scale = max | `divmod`, prec `MAX_PREC` | 2855 | stage 6 |
-| `divrem.txt` | `divrem a b q r` | q: truncated integer quotient, scale 0; r as `rem` | same | 2856 | stage 6 |
-| `sqrt.txt` | `sqrt x digits mode r` | exactly `digits` digits, all modes | exact integer roots (gmpy2 `isqrt_rem`); HalfEven also equal to `Context(prec=digits).sqrt` and checked against MPFR | 2443 | not yet consumed (9a) |
-| `exp.txt` | `exp x digits HalfEven r` | correctly rounded, half-even only | `Context(prec=digits).exp` | 723 | not yet consumed (9b) |
-| `ln.txt` | `ln x digits HalfEven r` | correctly rounded, half-even only | `Context(prec=digits).ln` | 721 | not yet consumed (9b) |
+| File | Line | Rule | Cases | Consumed from |
+|---|---|---|---|---|
+| `add.txt`, `sub.txt` | `add a b r` | exact; scale = max | 3539, 3538 | stage 4 |
+| `mul.txt` | `mul a b r` | exact; scale = sum | 3546 | stage 4 |
+| `cmp.txt` | `cmp a b r` | −1 / 0 / 1 by value (1.5 == 1.50) | 3904 | stage 4 |
+| `div.txt` | `div a b r` | default path (operator `/`), see below | 4399 | stage 7 |
+| `divd.txt` | `divd a b digits mode r` | `Divide(a, b, digits, mode)`: exactly `digits` significant digits | 4539 | stage 7 |
+| `round.txt` | `round x decimals mode r` | `Round(x, decimals, mode)`: scale = `decimals`, may be negative; more decimals append zeros | 5565 | stage 6 |
+| `roundsig.txt` | `roundsig x digits mode r` | round to `digits` significant digits | 4928 | stage 6 |
+| `rem.txt`, `divrem.txt` | `rem a b r`, `divrem a b q r` | truncated integer quotient (scale 0); remainder with the sign of a, scale = max | 2855, 2856 | stage 6 |
+| `sqrt.txt` | `sqrt x digits mode r` | exactly `digits` digits, all modes; exact roots at the scale closest to ceil(scale / 2) | 2443 | stage 9a |
+| `root.txt` | `root x n digits mode r` | `RootN`, the same rule with ceil(scale / n); odd roots of negative values | 2012 | stage 9a |
+| `pow.txt` | `pow x n digits mode r` | integer power: exact for n ≥ 0, `1 / x^|n|` for n < 0; with digits rounded | 1047 | stage 9a |
+| `exp.txt`, `ln.txt` | `exp x digits mode r` | correctly rounded in every mode; exp(0) = 1, ln(1) = 0 | 1843, 1841 | stage 9b |
+| `log10.txt`, `log2.txt` | `log10 x digits mode r` | correctly rounded; exact for powers of 10 / of 2 | 1944, 1944 | stage 9b |
+| `logb.txt` | `logb x b digits mode r` | `Log(x, b)`: correctly rounded; exact when the value is a finite decimal | 1211 | stage 9b |
+| `powf.txt` | `powf x y digits mode r` | `Pow(x, y)` with a fractional exponent: exact when the power is a finite decimal, else correctly rounded | 1020 | stage 9b |
+| `trig.txt` | `<function> <arguments> digits mode r` | the trigonometric and hyperbolic functions, their inverses, `Atan2`, `Pi`, `E`: correctly rounded in every mode | 7385 | stage 9c |
+| `double.txt` | `double <bits> r` | `(FullDecimal)double`: the shortest round trip, the scale of .NET's round-trip text | 2834 | stage 10.1 |
 
-About 3.9 MB in all. All contexts use `Emax = MAX_EMAX`, `Emin = MIN_EMIN`, traps off; flags are
+The exact rule, the line shape and the references are in each file's header. Stage 10.1 added
+sections for the classes the audit found unreached (`# section: audit 2026-12-23: ...`): base 1,
+powers of ten with large exponents, tiny exponents, exact logarithms with q > 1000, `Atan2` with
+exponent gaps up to 10^5.
+
+About 5 MB in all. All contexts use `Emax = MAX_EMAX`, `Emin = MIN_EMIN`, traps off; flags are
 checked after each operation. A `-0` from `decimal` is written as `0` with the same exponent.
 
 ### Operand distributions (sections)
@@ -104,17 +126,22 @@ prototype did until this generator found it; fixed) is not equivalent: it gives
 - `divd`: an exact quotient takes the scale closest to the ideal one that fits `digits`
   (`1000 / 5` to 2 digits → `20e1`, not `2e2`).
 - `sqrt`: an exact root takes the scale closest to ceil(scale/2) (the exponent floor(exponent/2))
-  that fits `digits`; the odd-scale rule (Q5) is still open in the design. `decimal`'s `sqrt`
+  that fits `digits` (the General Decimal Arithmetic rule; `root` uses ceil(scale / n)). `decimal`'s `sqrt`
   ignores the context's rounding (always half-even), so the directed modes come from exact integer
   roots: the root of m·10^j at the chosen scale, exactness from the remainder, the half-way
-  comparison 4N against (2R + 1)², all in integers. Negative arguments are not generated.
-- `exp`, `ln`: `decimal` rounds them correctly with half-even only. Their exact cases (`exp(0) = 1`,
-  `ln(1) = 0` at scale 0) follow `decimal`; the design has not fixed the scales of functions (Q8).
-  Arguments of `ln` ≤ 0 are not generated.
+  comparison 4N against (2R + 1)², all in integers. Negative arguments throw and are not generated.
+- The functions: `decimal` rounds `exp`, `ln`, `log10` correctly with half-even only, so the other
+  modes come from MPFR in a Ziv loop on exact rational bounds (the inputs' rounding times each
+  function's condition number). The exact cases follow the design (§25-§27): `exp(0) = 1`,
+  `ln(1) = 0` at scale 0 as `decimal` gives them; an exact logarithm (10^k, 2^k, x^q = b^p) is the
+  finite decimal, rounded only when longer than `digits`; an exact fractional power keeps all its
+  digits. Arguments outside a domain throw and are not generated.
 - Division by zero is `!DivideByZero` for `div`, `divd`, `rem`, `divrem`, also for `0 / 0` and
   `x % 0` (in `decimal` these are InvalidOperation; the design throws on any zero divisor).
-- Not generated: overflow of the scale (the exact margin, Q5, is open), the resource rule (Q7), the
-  rounded `Add` / `Subtract` / `Multiply(a, b, digits, mode)` (O15; a later version of the script).
+- Not generated: overflow of the scale and the resource rule (`OverflowException`: covered by the
+  tests, `AuditScenarioTests` in C# and `AuditScenarios()` in C++, each under a time limit), and the
+  rounded `Add` / `Subtract` / `Multiply(a, b, digits, mode)` (O15; the tests check them against the
+  exact result rounded by `RoundToPrecision`).
 
 ## libmpdec for the C++ harness and the benchmark
 

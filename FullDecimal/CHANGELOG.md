@@ -5,7 +5,8 @@ The FullDecimal package (NuGet `FullDecimal`, C++ `FullDecimal::FullDecimal`, vc
 
 ## 0.1.0-preview.1
 
-The first preview: the arithmetic of the type, C# and C++.
+The first preview, C# and C++: the arithmetic, rounding, the text of `decimal`, roots, powers, the
+exponential, logarithms and trigonometry correctly rounded, generic math and JSON on .NET 8.
 
 - The type: an integer mantissa and a decimal scale (±(2^30 − 64)); values up to 96 bits inside the
   struct, longer ones in FullInt; trailing zeros kept, equality and the hash by value; no NaN,
@@ -34,7 +35,7 @@ The first preview: the arithmetic of the type, C# and C++.
 - Generic math on .NET 8: `INumber`, `ISignedNumber`, `IFloatingPoint` (constants at 19 digits),
   `CreateChecked` / `CreateSaturating` / `CreateTruncating`; `++` / `--`.
 - System.Text.Json on .NET 8: written as a string of the invariant text, read from a string or a
-  number, the scale kept.
+  number, the scale kept. The netstandard2.0 build (.NET Framework, .NET 6 and 7) has no converter.
 - Conversions: implicit from the integer types, FullInt and `decimal`; explicit to them; to
   `double` / `float` correctly rounded; from them the shortest round-trip decimal, and
   `FromDoubleExact`.
@@ -44,6 +45,6 @@ The first preview: the arithmetic of the type, C# and C++.
   exponent). The stable form is the invariant culture's: plain down to 28 zeros after the point,
   scientific otherwise; `Parse` gives back value and scale. C++: the invariant form.
 - A resource limit: a result estimated above 10^9 digits throws before any memory is taken.
-- Checked against golden vectors computed with Python's `decimal` (libmpdec) and an independent
-  integer reference, against `System.Decimal`, and against the correctly rounded parsers of .NET and
-  C++.
+- Checked against golden vectors computed with Python's `decimal` (libmpdec), MPFR (gmpy2) and an
+  independent integer reference, against `System.Decimal`, and against the correctly rounded parsers
+  of .NET and C++; C++ under MSVC (x64, x86), GCC and clang, .NET in 64 and 32 bits.

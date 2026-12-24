@@ -4,7 +4,7 @@ The public surface of `FullNumerics.FullDecimal` (C#, assembly and package `Full
 
 ## Coming from `decimal`
 
-What stays the same: `FullDecimal` is an immutable struct with value semantics; `default(FullDecimal)` is 0; equality, ordering and the hash go by value (`1.5 == 1.50`, the same hash); trailing zeros are kept (`1.50 + 1` is `2.50`); the scale of a quotient follows `decimal`'s rule (`10 / 4` is `2.5`, `1.00 / 1` is `1.00`); integers convert implicitly, `double` and `float` explicitly; the text follows `decimal`'s formats, `NumberStyles` and cultures. Where they differ:
+What stays the same: `FullDecimal` is an immutable struct with value semantics; `default(FullDecimal)` is 0; equality, ordering and the hash go by value (`1.5 == 1.50`, the same hash); trailing zeros are kept (`1.50 + 1` is `2.50`); in the common cases a quotient and a remainder have `decimal`'s scale (`10 / 4` is `2.5`, `1.00 / 1` is `1.00`, `7.50 % 2` is `1.50`); integers convert implicitly, `double` and `float` explicitly; the text follows `decimal`'s formats, `NumberStyles` and cultures. Where they differ:
 
 - **`+ − ×` are exact.** `decimal` rounds every result to 28–29 digits; `FullDecimal` never does, so repeated multiplication grows the mantissa (`x *= 1.05` n times: about 2n digits). Round in loops: `Round`, `RoundToPrecision`, or the rounded `Multiply(a, b, digits, mode)`.
 - **The default division gives 19 significant digits** (one word), not 28–29: `1 / 3` is `0.3333333333333333333`. It never rounds left of the point (more digits when the quotient has more integer digits). Pass `digits` for more: `FullDecimal.Divide(1, 3, 28)`.
@@ -12,6 +12,7 @@ What stays the same: `FullDecimal` is an immutable struct with value semantics; 
 - **No range limit.** No 7.9 × 10^28, no 28 decimals: the scale ranges over ±(2^30 − 64) (`FullDecimal.MaxScale`) and may be negative (`1E+3` is 1 with scale −3). Only the [resource rule](#resource-rule) bounds the length.
 - **A product's scale is the sum of the scales, zero included.** `decimal` caps it at 28 (rounding the product) and loses it on a zero product in places (`0.0000000000000000000000000000m * 0.0000000000000000000000000001m` is `0`).
 - **`Round(x, decimals)` gives exactly `decimals` digits after the point**, appending zeros: `Round(1.5, 2)` is `1.50` (`Math.Round(1.5m, 2)` is `1.5`). Negative `decimals` round left of the point (`decimal` throws for `decimals` outside 0..28).
+- **The scale of a quotient and of `%` follows the General Decimal Arithmetic rules, not `decimal`'s.** A quotient takes the scale closest to scale(a) − scale(b) that holds it exactly, so a whole quotient may get a negative scale: `100 / 2.5` is `4E+1` (`decimal`: `40`). A remainder has the larger of the two scales even when the dividend is smaller than the divisor: `5 % 7.00` is `5.00` (`decimal`: `5`). The values are equal, only the scale (and so the text) differs; `Round(x, 0)` or `Round(x, decimals)` gives a fixed scale.
 - **`%` is exact.** `decimal %` rounds when its intermediate overflows, and on .NET Framework is wrong in the last digits at times.
 - **Conversion to `decimal` rounds** half to even to the largest scale ≤ 28 that fits; `OverflowException` above `decimal.MaxValue`.
 - **Conversion from `double` gives the shortest decimal that converts back** (`(FullDecimal)(1.0 / 3)` is `0.3333333333333333`, 16 digits; `(decimal)` keeps 15). `FromDoubleExact` gives the exact binary value.
@@ -19,6 +20,7 @@ What stays the same: `FullDecimal` is an immutable struct with value semantics; 
 - **`Parse` accepts an exponent by default** (`NumberStyles.Number | NumberStyles.AllowExponent`; `decimal.Parse(string)` uses `NumberStyles.Number` and rejects `"1E+3"`). The scale is as written: `"1.50"` has scale 2, `"1E+3"` scale −3 (`decimal.Parse("1E+3", NumberStyles.Float)` is 1000 with scale 0).
 - **Text with more than 28–29 digits is exact** (`decimal.Parse` rounds it).
 - **Values outside `decimal`'s range print in scientific form:** a negative scale, or more than 28 zeros after the point (`"1E+3"`, `"1E-29"`). Every value `decimal` can hold prints as `decimal` prints it.
+- **JSON:** the `System.Text.Json` converter (`FullDecimalJsonConverter`, on the type: a string with the invariant text; reads a string or a number) is in the net8.0 build only. On the netstandard2.0 build (.NET Framework, .NET 6 and 7) the serializer writes the public properties (`Scale`, `Sign`, …) and reads such an object back as 0: register a converter of your own there, or serialize `ToString(CultureInfo.InvariantCulture)`.
 - **`Equals(object)` is true only for a `FullDecimal`** (a boxed `decimal` is not equal); `x == 1.5m`, `x < 2` work through the implicit conversions.
 
 ## Construction
