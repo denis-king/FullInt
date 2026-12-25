@@ -1,0 +1,111 @@
+# Measures this commit against an earlier version (a release tag by default) on GitHub's runners,
+# by hand (Actions > Bench > Run workflow): C++ against GMP (fullint_bench_api, each version's own
+# bench) and .NET 10 against BigInteger (FullInt.Benchmarks cross, this commit's CrossBench on both),
+# the two versions built in one job and run interleaved on the same machine. A check for
+# regressions before a release: the runners are shared virtual machines (noisy neighbours, the CPU
+# model may differ between runs), so compare the two versions inside one run, not runs with each
+# other or with docs/benchmarks (measured on a quiet machine of ours). The CSVs and the CPU's name in
+# the artifact bench-<os>.
+name: Bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: The version to compare with (a tag or a commit)
+        default: v1.0.0-preview.2
+      rounds:
+        description: Interleaved rounds (baseline, this commit, ...)
+        default: '2'
+      max:
+        description: The longest operands in words
+        default: '16384'
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2025, ubuntu-24.04 ]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nasm ninja-build libgmp-dev
+      - name: The baseline's tree (with this commit's CrossBench)
+        shell: bash
+        run: |
+          git worktree add ../base "${{ inputs.baseline }}"
+          cp FullInt.Benchmarks/CrossBench.cs ../base/FullInt.Benchmarks/CrossBench.cs
+          mkdir -p out/bench
+      - name: GMP (vcpkg binary cache)
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/vcpkg/archives
+          key: vcpkg-x64-${{ hashFiles('FullInt.Cpp/vcpkg.json') }}
+      - name: C++ benches (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:VCPKG_ROOT = $env:VCPKG_INSTALLATION_ROOT
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=amd64 -host_arch=amd64"
+          foreach ($t in 'FullInt.Cpp', '../base/FullInt.Cpp') {
+            cmake --preset x64-bench -S $t
+            if ($LASTEXITCODE) { exit 1 }
+            cmake --build "$t/out/build/x64-bench" --target fullint_bench_api
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          Copy-Item FullInt.Cpp/out/build/x64-bench/fullint_bench_api.exe out/bench/head_bench.exe
+          Copy-Item ../base/FullInt.Cpp/out/build/x64-bench/fullint_bench_api.exe out/bench/base_bench.exe
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List | Out-File out/bench/cpu.txt
+      - name: C++ benches (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          for t in FullInt.Cpp ../base/FullInt.Cpp; do
+            cmake -S $t -B $t/build-bench -G Ninja -DCMAKE_BUILD_TYPE=Release -DFULLINT_WITH_GMP=ON > /dev/null
+            cmake --build $t/build-bench --target fullint_bench_api
+          done
+          cp FullInt.Cpp/build-bench/fullint_bench_api out/bench/head_bench
+          cp ../base/FullInt.Cpp/build-bench/fullint_bench_api out/bench/base_bench
+          lscpu | head -20 > out/bench/cpu.txt
+      - name: .NET benches
+        shell: bash
+        run: |
+          dotnet build FullInt.Benchmarks -c Release -p:BenchTfm=net10.0 -v q -nologo
+          (cd ../base && dotnet build FullInt.Benchmarks -c Release -p:BenchTfm=net10.0 -v q -nologo)
+      - name: Run, interleaved
+        shell: bash
+        run: |
+          ext=""; [ "$RUNNER_OS" = Windows ] && ext=".exe"
+          for r in $(seq 1 ${{ inputs.rounds }}); do
+            for v in base head; do
+              ./out/bench/${v}_bench$ext --max ${{ inputs.max }} --csv out/bench/cpp_${v}_$r.csv > /dev/null
+            done
+          done
+          for r in $(seq 1 ${{ inputs.rounds }}); do
+            (cd ../base/FullInt.Benchmarks/bin/Release/net10.0 && dotnet FullInt.Benchmarks.dll cross --max ${{ inputs.max }} --csv "$GITHUB_WORKSPACE/out/bench/net_base_$r.csv" > /dev/null)
+            (cd FullInt.Benchmarks/bin/Release/net10.0 && dotnet FullInt.Benchmarks.dll cross --max ${{ inputs.max }} --csv "$GITHUB_WORKSPACE/out/bench/net_head_$r.csv" > /dev/null)
+          done
+          ls out/bench
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.os }}
+          path: |
+            out/bench/*.csv
+            out/bench/cpu.txt
+          if-no-files-found: error
