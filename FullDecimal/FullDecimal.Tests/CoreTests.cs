@@ -204,4 +204,44 @@ public class CoreTests
         Assert.ThrowsException<ArgumentException>(() => P("1.5").CompareTo((object)1.5m));
         Assert.IsFalse(P("1.5").Equals((object)1.5m));
     }
+
+    // stage 11d: compact values whose scales differ by at most 9 are aligned in 128 bits directly;
+    // against the sign of the exact difference, near 2^96 and with equal values of different scales
+    [TestMethod]
+    public void CompareCompactNearScales()
+    {
+        var rnd = new Random(1104);
+        FullInt Mantissa()
+        {
+            switch (rnd.Next(4))
+            {
+                case 0: return rnd.Next(0, 1000);
+                case 1: return (((FullInt)rnd.Next() << 31) + rnd.Next());
+                case 2: return Two96 - 1 - rnd.Next(0, 1000);
+                default: return ((((FullInt)rnd.Next() << 31) + rnd.Next()) << 32) + rnd.Next();
+            }
+        }
+        for (int i = 0; i < 20000; i++)
+        {
+            int sa = rnd.Next(-30, 30), sb = sa + rnd.Next(-10, 11);
+            FullInt ma = Mantissa(), mb;
+            if (rnd.Next(4) == 0 && sb >= sa && sb - sa <= 9)
+            {
+                mb = ma * FullInt.Pow(10, sb - sa);            // the same value, more digits
+                if (mb >= Two96) mb = ma;
+            }
+            else mb = Mantissa();
+            if (rnd.Next(2) == 0) ma = -ma;
+            if (rnd.Next(2) == 0) mb = -mb;
+            var a = new FullDecimal(ma, sa);
+            var b = new FullDecimal(mb, sb);
+            int expected = (a - b).Sign;
+            Assert.AreEqual(expected, FullDecimal.Compare(a, b), $"{Show(a)} vs {Show(b)}");
+            Assert.AreEqual(-expected, FullDecimal.Compare(b, a), $"{Show(b)} vs {Show(a)}");
+            Assert.AreEqual(expected == 0, a.Equals(b));
+            int mag = FullDecimal.CompareMagnitudes(in a, in b);
+            Assert.AreEqual((FullDecimal.Abs(a) - FullDecimal.Abs(b)).Sign, mag);
+            if (expected == 0) Assert.AreEqual(a.GetHashCode(), b.GetHashCode());
+        }
+    }
 }

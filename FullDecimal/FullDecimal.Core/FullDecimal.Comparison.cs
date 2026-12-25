@@ -14,11 +14,22 @@ namespace FullNumerics
             if (sl != sr) return sl < sr ? -1 : 1;
             if (sl == 0) return 0;
             int scl = left.Scale, scr = right.Scale;
-            if (left._big is null && right._big is null && scl == scr)
-                return sl * Compact96.CompareMagnitude(left._hi, left._lo, right._hi, right._lo);
+            if (left._big is null && right._big is null && scl - (long)scr is >= -9 and <= 9)
+                return sl * CompareCompactNear(in left, in right, scl - scr);
             long el = left.Precision - scl, er = right.Precision - scr;
             if (el != er) return el < er ? -sl : sl;
             return sl * CompareAligned(in left, in right);
+        }
+
+        // two compact magnitudes whose scales differ by d (|d| ≤ 9, stage 11d): the one with the
+        // smaller scale times 10^|d| stays below 2^96·10^9 < 2^126, so the alignment fits 128 bits
+        // and no digit counts are needed (2.50 against 2.5000)
+        private static int CompareCompactNear(in FullDecimal a, in FullDecimal b, int d)
+        {
+            ulong ah = a._hi, al = a._lo, bh = b._hi, bl = b._lo;
+            if (d < 0) Compact96.Mul128By64(ref ah, ref al, Compact96.Pow10[-d]);
+            else if (d > 0) Compact96.Mul128By64(ref bh, ref bl, Compact96.Pow10[d]);
+            return Compact96.CompareMagnitude(ah, al, bh, bl);
         }
 
         // |left| against |right|
@@ -27,8 +38,8 @@ namespace FullNumerics
             bool zl = left.IsZero, zr = right.IsZero;
             if (zl || zr) return zl == zr ? 0 : zl ? -1 : 1;
             int scl = left.Scale, scr = right.Scale;
-            if (left._big is null && right._big is null && scl == scr)
-                return Compact96.CompareMagnitude(left._hi, left._lo, right._hi, right._lo);
+            if (left._big is null && right._big is null && scl - (long)scr is >= -9 and <= 9)
+                return CompareCompactNear(in left, in right, scl - scr);
             long el = left.Precision - scl, er = right.Precision - scr;
             if (el != er) return el < er ? -1 : 1;
             return CompareAligned(in left, in right);

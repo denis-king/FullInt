@@ -1819,6 +1819,14 @@ product). Against MPFR (C++, a loaded machine): sqrt 0.56 at 1000 digits, 0.75 a
 division 180 µs. What remains is FullInt's: the integer root and the long division (preview.4 plan
 of the FullInt session: `IntegerSqrt` against MPFR, the remainder from Newton's last step).
 
+**11d, first part (2026-12-25, not measured yet: on battery):** `Compare` and `CompareMagnitudes` of
+two compact values whose scales differ by at most 9 align them in 128 bits directly (2^96·10^9 <
+2^126) instead of counting both values' digits first (2.50 against 2.5000; `Equals` of different
+scales goes there too). Test: 20 000 random pairs near 2^96, equal values of different scales,
+against the sign of the exact difference. Still open in 11d: `Round` and the hash need a profile on
+a quiet machine (their compact paths are already a division a word and a product mod 2^61 − 1;
+what costs there is not known without one), then the measured table.
+
 **Next in stage 11** (added to the plan, §11): ~~**11b** the functions at thousands of digits by
 binary splitting~~ (done, above); **11c** `sqrt` and the division against MPFR; **11d** the small `decimal` gaps in
 .NET; **11e** `mul` of short values in C++; the published tables on a quiet machine. For the
