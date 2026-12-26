@@ -4,7 +4,7 @@
 
 Fast arbitrary-precision integers for .NET and C++. In .NET, `FullInt` is an alternative to `System.Numerics.BigInteger` with the same API and a faster engine: 64-bit limbs, hand-written assembly kernels for x64, x86, ARM64 and ARMv7, and sub-quadratic algorithms. In C++, `fullnumerics::FullInt` runs on the same kernels.
 
-> **Status: preview before 1.0.** The current preview is `1.0.0-preview.2` ([what changed since the first](docs/benchmarks/2026-12-18-preview2.md)): the [NuGet package](https://www.nuget.org/packages/FullInt) and the C++ library ([release archives](https://github.com/denis-king/FullNumerics/releases), a vcpkg registry). The API is settled and tested against `BigInteger` and GMP; previews may still change it. For C++ start at [FullInt.Cpp](FullInt.Cpp/README.md).
+> **Status: preview before 1.0.** The current preview is `1.0.0-preview.3` ([what changed](CHANGELOG.md), [speed against preview.2 and GMP](docs/benchmarks/2026-12-26-preview3.md)): the [NuGet package](https://www.nuget.org/packages/FullInt) and the C++ library ([release archives](https://github.com/denis-king/FullNumerics/releases), a vcpkg registry). The API is settled for 1.0: this preview made the breaking changes planned before 1.0 (see the CHANGELOG's "Breaking changes"). It is tested against `BigInteger` and, in C++, against GMP. For C++ start at [FullInt.Cpp](FullInt.Cpp/README.md).
 
 ## Why not BigInteger
 
@@ -24,7 +24,7 @@ FullInt keeps the API and replaces the engine:
 | Decimal text | divide and conquer, both ways |
 | Loops without allocation | `FullInt.Add(result, a, b)` and its siblings |
 
-How many times faster than `BigInteger` on .NET 10 (Windows x64, Ryzen 7 7730U, `1.0.0-preview.2`; a word is 64 bits; above 1 means FullInt is faster):
+How many times faster than `BigInteger` on .NET 10 (Windows x64, Ryzen 7 7730U, measured on `1.0.0-preview.2`, preview.3 runs at the same speed with `Parse` 1.1-1.2x faster on 1-256 words; a word is 64 bits; above 1 means FullInt is faster):
 
 | Operation | 1 word | 4 | 16 | 64 | 256 | 1024 | 4096 | 16384 |
 |---|---|---|---|---|---|---|---|---|
@@ -39,11 +39,13 @@ FullInt is faster in every measured cell but `ToString` of 2–4 words, which is
 For values that fit in 64 or 128 bits, `long` and `Int128` beat both.
 
 The C++ library on the same kernels is compared with GMP 6.3, and the result depends on how GMP was built (`1.0.0-preview.2`, 1–16384 words, December 2026):
-- **a generic build** (vcpkg's, compiled by MSVC; Ubuntu's `libgmp`): at or ahead of it in all but a few cells (Windows x64: 15 of 228, Linux x64: 9), none by more than 8% (add / subtract into an existing result, `a % b` into one at 4 words);
+- **a generic build** (vcpkg's, compiled by MSVC; Ubuntu's `libgmp`): at or ahead of it in all but a few cells (Windows x64: 15 of 228, Linux x64: 9; AMD Zen 3), none by more than 8% (add / subtract into an existing result, `a % b` into one at 4 words);
 - **a fat build** (MSYS2's: Zen 3 kernels picked at run time): at or ahead in every operation at every size but add / subtract into an existing result at 4096 words (1.02–1.06×);
 - **GMP built for this CPU** (its Zen 3 assembly and thresholds, GCC): at or ahead in most cells up to 128 words and from 4096; behind in products at 256 words (1.08–1.09×), `a % b` at 256 (1.06×), division at 1024 (1.11–1.14×) and `a % b` into a result at 4 words (1.11×).
 
-On ARM64 (Neoverse-N1, against Ubuntu's GMP) it is at or ahead in most cells, ahead from 1024 words in products, division and `ToString`; behind in the into-a-result shifts, AND and subtraction at 4–64 words (up to 1.18×), products at 128–256 words (1.04–1.07×) and division at 8–256 (1.02–1.07×). On ARMv7 it was ahead in most operations in November. Every table, preview.1 against preview.2: [docs/benchmarks/2026-12-18-preview2.md](docs/benchmarks/2026-12-18-preview2.md); the November tables (every platform): [docs/benchmarks/2026-11-27-all-platforms.md](docs/benchmarks/2026-11-27-all-platforms.md); the way there: [docs/HISTORY.md](docs/HISTORY.md).
+`1.0.0-preview.3` keeps these results (checked on four machines against preview.2: no row below 0.92, the lowest cells following the build's layout, `Parse` up to 1.4× faster: [docs/benchmarks/2026-12-26-preview3.md](docs/benchmarks/2026-12-26-preview3.md)); on an Intel Xeon 6975P runner (Ubuntu's `libgmp`) it is behind in 23 of 228 cells, up to 1.31× (mostly compare, AND and add into a result on 1–128 words, `a % b` at 4 words). It adds number theory: against GMP on x64, `IsPerfectPower` (up to 256 words), `NextProbablePrime` (up to 16 words), `ModPow` (up to 64 words) and `IsProbablePrime` on short numbers take 0.3–1.0× its time; GCD, the extended GCD, Jacobi and the integer roots 1.2–1.6× at 16–256 words (the next previews' work).
+
+On ARM64 (Neoverse-N1, against Ubuntu's GMP) it is at or ahead in most cells, ahead from 1024 words in products, division and `ToString`; behind in the into-a-result shifts from 8 words (up to 1.2× at 16–32, 1.01–1.05× from 1024), AND into a result at 1–32 words (up to 1.18×) and subtraction into a result at 8–32 (up to 1.04×), products at 128–256 words (1.03–1.06×) and division at 4–256 (1.02–1.09×); 61 of 228 cells behind (preview.3). On ARMv7 it was ahead in most operations in November. Every table, preview.2 against preview.3 and the new functions against GMP: [docs/benchmarks/2026-12-26-preview3.md](docs/benchmarks/2026-12-26-preview3.md); preview.1 against preview.2: [docs/benchmarks/2026-12-18-preview2.md](docs/benchmarks/2026-12-18-preview2.md); the November tables (every platform): [docs/benchmarks/2026-11-27-all-platforms.md](docs/benchmarks/2026-11-27-all-platforms.md); the way there: [docs/HISTORY.md](docs/HISTORY.md).
 
 ## Quick start
 
@@ -98,7 +100,7 @@ Every CI run packs the package from all five native libraries and installs it on
 - a ready-built archive from a [GitHub Release](https://github.com/denis-king/FullNumerics/releases) (Windows x64 / x86, Linux x64 / ARM64 / ARMv7, macOS Apple Silicon) and `find_package(FullInt)`;
 - `cmake --install` and then `find_package(FullInt)`;
 - `add_subdirectory`;
-- `FetchContent` from this repository at a release tag (`v1.0.0-preview.2`).
+- `FetchContent` from this repository at a release tag (`v1.0.0-preview.3`).
 
 In every case the project links `FullInt::FullInt`.
 
@@ -183,14 +185,17 @@ docs/                documentation
 ## Roadmap
 
 - **Done:** `1.0.0-preview.1` on NuGet, the C++ release archives, a vcpkg registry in this repository; `1.0.0-preview.2`: per-CPU tuning of the thresholds and kernel versions (in the background too), and the speed work of December (division, `Parse`, `ToString`, products; [docs/benchmarks/2026-12-18-preview2.md](docs/benchmarks/2026-12-18-preview2.md)).
-- **`1.0.0-preview.3` (in progress):** the API settled for 1.0 - number theory (`GreatestCommonDivisor`, `ModPow`, `ExtendedGcd`, `ModInverse`, roots, primes, Jacobi, the half gcd), the decimal-scaling primitives for FullDecimal, the fixes of the December audit; NativeAOT checked in CI.
+- **`1.0.0-preview.3`:** the API settled for 1.0 - number theory (`GreatestCommonDivisor`, `ExtendedGcd`, `ModInverse`, `ModPow` with an assembly Montgomery kernel, integer roots, Baillie-PSW primality, Jacobi, the half gcd), GMP's other integer functions, the bit operations, the decimal-scaling primitives for FullDecimal, the fixes of the December audit; NativeAOT checked in CI; the repository renamed FullNumerics ([docs/benchmarks/2026-12-26-preview3.md](docs/benchmarks/2026-12-26-preview3.md)).
 - **Next previews:**
-  - opt-in multithreading of the long products, `ToString` / `Parse` and Newton (the race against GMP stays single-threaded);
+  - the new functions at GMP's speed: GCD, the extended GCD, Jacobi and the roots at 16-256 words, the remainder by a word on long numbers, `IsPerfectPower` on long numbers, `ModPow` at 32-64 words, `Factorial`; and on ARM64;
+  - opt-in multithreading of long numbers - the NTT product, `ToString` / `Parse`, product trees, the prime search (an experiment: it pays from about 4096 words; the race against GMP stays single-threaded);
+  - primitives for a big float (designed first, with FullFloat);
   - kernels in several loop shapes per hot path, the tuner choosing among them on each CPU (what GMP built for one CPU still has over us);
   - closing the ARM64 gaps to GMP;
   - .NET native kernels on macOS (Apple Silicon) and Windows ARM64.
 - **1.0:** the stable release; the port in vcpkg's own catalog after that.
-- **Later:** `FullDecimal`, a big float.
+- **FullDecimal** (in this repository): its first preview right after FullInt's `1.0.0-preview.3`.
+- **Later:** FullFloat, the big float on those primitives.
 
 ## License
 

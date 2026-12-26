@@ -42,7 +42,7 @@ files, the license) and was checked before upload: a consumer built against it i
 configurations and run. Unpack it anywhere and point `CMAKE_PREFIX_PATH` at the folder:
 
 ```sh
-cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/FullInt-cpp-1.0.0-preview.2-linux-x64
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/path/to/FullInt-cpp-1.0.0-preview.3-linux-x64
 ```
 
 ```cmake
@@ -71,7 +71,7 @@ Linux x64 / ARM64 and macOS Apple Silicon. In a manifest-mode project, next to `
       "kind": "git",
       "repository": "https://github.com/denis-king/FullNumerics",
       "reference": "vcpkg-registry",
-      "baseline": "f316963553b46fe9704602e6585444a74377b71d",
+      "baseline": "e535e4ed87b94d83eff9c91622b8503a154d085a",
       "packages": [ "fullint" ]
     }
   ]
@@ -81,7 +81,7 @@ Linux x64 / ARM64 and macOS Apple Silicon. In a manifest-mode project, next to `
 The two baselines are full 40-character commit hashes:
 - `default-registry`: the commit of the vcpkg you use, `git -C <vcpkg> rev-parse HEAD`;
 - this registry: the newest commit of the branch, `git ls-remote https://github.com/denis-king/FullNumerics vcpkg-registry`
-  (`f316963…` above is the one with 1.0.0-preview.2).
+  (`e535e4e…` above has 1.0.0-preview.2#1, the port after the repository's rename; for 1.0.0-preview.3 and later take the branch's newest commit, as above).
 
 `vcpkg x-update-baseline` moves both to the newest commits later, when a new version is out. Run on
 placeholders instead of hashes, it fills them in too, but then reports an error about the old value; the
@@ -142,7 +142,7 @@ add_subdirectory(third_party/FullInt/FullInt.Cpp)
 include(FetchContent)
 FetchContent_Declare(FullInt
     GIT_REPOSITORY https://github.com/denis-king/FullNumerics
-    GIT_TAG        v1.0.0-preview.2  # a release tag (master: the newest)
+    GIT_TAG        v1.0.0-preview.3  # a release tag (master: the newest)
     GIT_SHALLOW    TRUE
     SOURCE_SUBDIR  FullInt.Cpp)
 FetchContent_MakeAvailable(FullInt)
@@ -178,6 +178,6 @@ bash FullInt.Cpp/tests/package/run.sh                                    # Linux
 
 The release archives are built and checked by `.github/workflows/cpp-release.yml` (`tests/package/archive.sh`).
 
-Results on 2026-11-26, version 1.0.0:
+Results on 2026-11-26, version 1.0.0-preview.1 (the checks run on every release since, in `cpp-release.yml`):
 - Windows x64 and x86 (MSVC): `find_package` in Debug and Release, and `add_subdirectory`, all passed.
 - Linux x64 (GCC 13, Docker) and Linux ARM64 (Neoverse-N1, GCC): the same, all passed.

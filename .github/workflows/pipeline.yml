@@ -281,12 +281,12 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "the package version: $v"
       - name: The release notes (the version's CHANGELOG.md section, when it has one)
-        # the section up to its "### Added and changed (in detail)" (the summary and the breaking
+        # the section up to its first "### Added..." heading (the summary and the breaking
         # changes; the details stay in CHANGELOG.md and the GitHub Release - nuget.org shows the
         # notes on the package's page)
         run: |
           V="${{ steps.version.outputs.version }}"
-          awk -v h="## $V" '$0 == h {f=1; next} /^## / || /^### Added and changed \(in detail\)/ {f=0} f' CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          awk -v h="## $V" '$0 == h {f=1; next} /^## / || /^### Added/ {f=0} f' CHANGELOG.md | sed -e '/./,$!d' > notes.md
           if [ -s notes.md ]; then
             printf '\nAll changes, in detail: https://github.com/denis-king/FullNumerics/blob/master/CHANGELOG.md\n' >> notes.md
             echo "FULLINT_NOTES=$PWD/notes.md" >> "$GITHUB_ENV"; cat notes.md
