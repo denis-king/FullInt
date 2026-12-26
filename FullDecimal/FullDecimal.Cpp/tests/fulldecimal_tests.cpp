@@ -677,6 +677,48 @@ static void AuditScenarios()
     Expect("RootN exact", Timed("M8b", [&] { return fullnumerics::RootN(fullnumerics::Pow(FullDecimal(2), 100000), 100000, 5, RoundingMode::HalfEven); }), "2", "M8");
 }
 
+// stage 11e: Add / Subtract (equal scales) and Multiply write into result's buffer: a fresh result,
+// one that held a longer value, and result aliasing a, b or both, against the mantissas' arithmetic
+static void InPlace()
+{
+    std::mt19937_64 rnd(11005);
+    auto expect = [](const FullInt& m, int64_t scale) { return m.ToString() + "e" + std::to_string(-scale); };
+    for (int i = 0; i < 3000; i++)
+    {
+        FullDecimal a = RandomValue(rnd, i % 3 == 0 ? 80 : 40, -30, 30), b = RandomValue(rnd, i % 5 == 0 ? 80 : 40, -30, 30);
+        if (i % 7 == 0) b = -a;                                                    // the sum is zero
+        FullDecimal bs(b.Mantissa(), a.Scale());                                   // b at a's scale
+        std::string w = a.ToString() + " " + b.ToString();
+        std::string add = expect(a.Mantissa() + bs.Mantissa(), a.Scale()), sub = expect(a.Mantissa() - bs.Mantissa(), a.Scale());
+        std::string mul = expect(a.Mantissa() * b.Mantissa(), (int64_t)a.Scale() + b.Scale());
+        std::string sqr = expect(a.Mantissa() * a.Mantissa(), 2 * (int64_t)a.Scale()), dbl = expect(a.Mantissa() + a.Mantissa(), a.Scale());
+        FullDecimal stale = RandomValue(rnd, 300, -5, 5);
+        for (int k = 0; k < 2; k++)
+        {
+            FullDecimal r = k ? stale : FullDecimal();
+            Add(r, a, bs);       Expect("Add into", Show(r), add, w);
+            r = k ? stale : FullDecimal();
+            Subtract(r, a, bs);  Expect("Subtract into", Show(r), sub, w);
+            r = k ? stale : FullDecimal();
+            Multiply(r, a, b);   Expect("Multiply into", Show(r), mul, w);
+        }
+        FullDecimal x = a; x += bs;              Expect("+= (result is a)", Show(x), add, w);
+        x = a; x -= bs;                          Expect("-= (result is a)", Show(x), sub, w);
+        x = a; x *= b;                           Expect("*= (result is a)", Show(x), mul, w);
+        x = bs; Add(x, a, x);                    Expect("Add (result is b)", Show(x), add, w);
+        x = bs; Subtract(x, a, x);               Expect("Subtract (result is b)", Show(x), sub, w);
+        x = b; Multiply(x, a, x);                Expect("Multiply (result is b)", Show(x), mul, w);
+        x = a; x *= x;                           Expect("x *= x", Show(x), sqr, w);
+        x = a; x += x;                           Expect("x += x", Show(x), dbl, w);
+        x = a; x -= x;                           Expect("x -= x", Show(x), expect(FullInt(), a.Scale()), w);
+        Expect("operator* scale", std::to_string((a * b).Scale()), std::to_string((int64_t)a.Scale() + b.Scale()), w);
+    }
+    // the scale check before any write: an aliased result keeps its value when the scale overflows
+    FullDecimal big(FullInt(7), FullDecimal::MaxScale - 1);
+    Throws<std::overflow_error>([&] { big *= big; }, "*= scale overflow");
+    Expect("*= scale overflow keeps", Show(big), "7e" + std::to_string(-(int64_t)(FullDecimal::MaxScale - 1)), "big");
+}
+
 int main()
 {
     Core();
@@ -691,6 +733,7 @@ int main()
     Functions();
     Vectors9c();
     AuditScenarios();
+    InPlace();
     RunFile("double", [](auto& f, auto& line) {
         double d = std::bit_cast<double>(std::stoull(f[1], nullptr, 16));
         Expect("double", Show(FullDecimal::FromDouble(d)), f[2], line);

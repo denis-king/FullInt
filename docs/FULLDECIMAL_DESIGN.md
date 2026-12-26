@@ -1827,7 +1827,16 @@ against the sign of the exact difference. Still open in 11d: `Round` and the has
 a quiet machine (their compact paths are already a division a word and a product mod 2^61 − 1;
 what costs there is not known without one), then the measured table.
 
+**11e, code (2026-12-26, not measured yet: on battery):** in C++ `Multiply(result, a, b)` (and so
+`*=`, `operator*`) writes the product into result's mantissa buffer by FullInt's `Multiply` into
+(a short product takes no new number; aliasing is FullInt's), and `Add` / `Subtract` of equal scales
+the same by FullInt's `Add` / `Subtract` into; the scale is checked before any write, so an aliased
+result keeps its value when the scale overflows. Different scales still build the aligned operand.
+Test: 3000 random pairs (up to 80 digits), a fresh result, one that held a 300-digit value, result
+aliasing a, b or both, against the mantissas' arithmetic (48 002 checks). To measure on the laptop:
+`mul` / `add` at 19-40 digits against the commit before (A/B, interleaved).
+
 **Next in stage 11** (added to the plan, §11): ~~**11b** the functions at thousands of digits by
 binary splitting~~ (done, above); **11c** `sqrt` and the division against MPFR; **11d** the small `decimal` gaps in
-.NET; **11e** `mul` of short values in C++; the published tables on a quiet machine. For the
+.NET; **11e** `mul` of short values in C++ (code done, above); the published tables on a quiet machine. For the
 FullInt session: long `ToString` / `Parse`.

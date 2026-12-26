@@ -120,6 +120,11 @@ public:
     static constexpr int32_t DefaultDigits = 19;
 
 private:
+    // the in-place forms write into result's mantissa buffer (FullInt's Add / Multiply into)
+    friend void Add(FullDecimal& result, const FullDecimal& a, const FullDecimal& b);
+    friend void Subtract(FullDecimal& result, const FullDecimal& a, const FullDecimal& b);
+    friend void Multiply(FullDecimal& result, const FullDecimal& a, const FullDecimal& b);
+
     FullInt mantissa_;
     int32_t scale_ = 0;
 };

@@ -103,7 +103,13 @@ void CheckAddDigits(const FullDecimal& a, const FullDecimal& b, int32_t s)
 void Add(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 {
     int32_t sa = a.Scale(), sb = b.Scale(), s = sa > sb ? sa : sb;
-    if (sa != sb) CheckAddDigits(a, b, s);
+    if (sa == sb)   // into result's buffer: no new number per call (result may be an operand)
+    {
+        Add(result.mantissa_, a.mantissa_, b.mantissa_);
+        result.scale_ = s;
+        return;
+    }
+    CheckAddDigits(a, b, s);
     // a zero needs no alignment (and must not build 10^k for a far scale)
     FullInt m;
     if (sa < sb && !a.IsZero()) m = MultiplyByPow10(a.Mantissa(), sb - sa) + b.Mantissa();
@@ -115,7 +121,13 @@ void Add(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 void Subtract(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 {
     int32_t sa = a.Scale(), sb = b.Scale(), s = sa > sb ? sa : sb;
-    if (sa != sb) CheckAddDigits(a, b, s);
+    if (sa == sb)
+    {
+        Subtract(result.mantissa_, a.mantissa_, b.mantissa_);
+        result.scale_ = s;
+        return;
+    }
+    CheckAddDigits(a, b, s);
     FullInt m;
     if (sa < sb && !a.IsZero()) m = MultiplyByPow10(a.Mantissa(), sb - sa) - b.Mantissa();
     else if (sb < sa && !b.IsZero()) m = a.Mantissa() - MultiplyByPow10(b.Mantissa(), sa - sb);
@@ -127,7 +139,10 @@ void Multiply(FullDecimal& result, const FullDecimal& a, const FullDecimal& b)
 {
     int32_t s = FullDecimal::CheckScale((int64_t)a.Scale() + b.Scale());
     if (DigitsAtMost(a) + DigitsAtMost(b) > FullDecimal::ResourceDigits) FullDecimal::CheckDigits(a.Precision() + b.Precision());
-    result = FullDecimal(a.Mantissa() * b.Mantissa(), s);
+    // into result's buffer (short products without a new number; result may be an operand, FullInt
+    // handles that); the scale after, so an aliased operand's scale is read above
+    Multiply(result.mantissa_, a.mantissa_, b.mantissa_);
+    result.scale_ = s;
 }
 
 FullDecimal operator+(const FullDecimal& a, const FullDecimal& b) { FullDecimal r; Add(r, a, b); return r; }
