@@ -77,7 +77,7 @@ from 4 words; against
 The second preview (2026-12-18): faster than preview.1 in most operations on every platform, and
 the library now tunes its thresholds and kernel versions to the CPU it runs on - by hand, on the
 first run, or in the background. Both previews measured side by side on the same machines, every
-table: [docs/benchmarks/2026-12-18-preview2.md](https://github.com/denis-king/FullInt/blob/master/docs/benchmarks/2026-12-18-preview2.md).
+table: [docs/benchmarks/2026-12-18-preview2.md](https://github.com/denis-king/FullNumerics/blob/master/docs/benchmarks/2026-12-18-preview2.md).
 
 ### In short
 

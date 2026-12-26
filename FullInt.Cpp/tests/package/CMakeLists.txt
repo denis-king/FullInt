@@ -16,7 +16,7 @@ elseif(FULLINT_CONSUME STREQUAL "subdirectory")
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../.." fullint)
 elseif(FULLINT_CONSUME STREQUAL "fetchcontent")
     include(FetchContent)
-    set(FULLINT_GIT_REPOSITORY "https://github.com/denis-king/FullInt" CACHE STRING "")
+    set(FULLINT_GIT_REPOSITORY "https://github.com/denis-king/FullNumerics" CACHE STRING "")
     set(FULLINT_GIT_TAG "master" CACHE STRING "")
     FetchContent_Declare(FullInt
         GIT_REPOSITORY "${FULLINT_GIT_REPOSITORY}"

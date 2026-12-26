@@ -17,7 +17,7 @@ esac
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SRC/.." && pwd)"
 WT="${2:-$REPO/out/vcpkg-registry}"
-URL="https://github.com/denis-king/FullInt/archive/$TAG.tar.gz"
+URL="https://github.com/denis-king/FullNumerics/archive/$TAG.tar.gz"
 
 sha=""
 for i in 1 2 3 4 5; do
@@ -36,7 +36,7 @@ if [ ! -d "$WT/.git" ] && [ ! -f "$WT/.git" ]; then
         git -C "$REPO" worktree add -q "$WT" vcpkg-registry
     else
         git -C "$REPO" worktree add -q --orphan -b vcpkg-registry "$WT"
-        printf '# FullInt vcpkg registry\n\nThe vcpkg port of FullInt (https://github.com/denis-king/FullInt),\nupdated by its publish workflow; usage: docs/CPP_INSTALL.md there.\n' > "$WT/README.md"
+        printf '# FullInt vcpkg registry\n\nThe vcpkg port of FullInt (https://github.com/denis-king/FullNumerics),\nupdated by its publish workflow; usage: docs/CPP_INSTALL.md there.\n' > "$WT/README.md"
     fi
 fi
 cd "$WT"

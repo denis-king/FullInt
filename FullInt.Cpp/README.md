@@ -75,7 +75,7 @@ Every platform and operation, with the raw times:
 | Way | |
 |---|---|
 | **vcpkg** | the port `fullint` from this repository's registry: a `vcpkg-configuration.json` and `"fullint"` in `vcpkg.json` |
-| **Ready-built archives** | [GitHub Releases](https://github.com/denis-king/FullInt/releases): Windows x64 / x86 (MSVC), Linux x64 / ARM64 / ARMv7, macOS Apple Silicon; unpack, `CMAKE_PREFIX_PATH`, `find_package` |
+| **Ready-built archives** | [GitHub Releases](https://github.com/denis-king/FullNumerics/releases): Windows x64 / x86 (MSVC), Linux x64 / ARM64 / ARMv7, macOS Apple Silicon; unpack, `CMAKE_PREFIX_PATH`, `find_package` |
 | **FetchContent** | this repository at a release tag, `SOURCE_SUBDIR FullInt.Cpp` |
 | **`add_subdirectory`**, **`cmake --install`** | from the sources |
 

@@ -28,7 +28,7 @@ std::cout << x.ToString() << "\n";
 
 ## 0. Ready-built: the release archives
 
-Every GitHub Release (https://github.com/denis-king/FullInt/releases) carries the library built and
+Every GitHub Release (https://github.com/denis-king/FullNumerics/releases) carries the library built and
 installed, one archive per platform, with their SHA-256 sums:
 
 | Archive | Built with | Link with |
@@ -69,7 +69,7 @@ Linux x64 / ARM64 and macOS Apple Silicon. In a manifest-mode project, next to `
   "registries": [
     {
       "kind": "git",
-      "repository": "https://github.com/denis-king/FullInt",
+      "repository": "https://github.com/denis-king/FullNumerics",
       "reference": "vcpkg-registry",
       "baseline": "f316963553b46fe9704602e6585444a74377b71d",
       "packages": [ "fullint" ]
@@ -80,7 +80,7 @@ Linux x64 / ARM64 and macOS Apple Silicon. In a manifest-mode project, next to `
 
 The two baselines are full 40-character commit hashes:
 - `default-registry`: the commit of the vcpkg you use, `git -C <vcpkg> rev-parse HEAD`;
-- this registry: the newest commit of the branch, `git ls-remote https://github.com/denis-king/FullInt vcpkg-registry`
+- this registry: the newest commit of the branch, `git ls-remote https://github.com/denis-king/FullNumerics vcpkg-registry`
   (`f316963…` above is the one with 1.0.0-preview.2).
 
 `vcpkg x-update-baseline` moves both to the newest commits later, when a new version is out. Run on
@@ -141,7 +141,7 @@ add_subdirectory(third_party/FullInt/FullInt.Cpp)
 ```cmake
 include(FetchContent)
 FetchContent_Declare(FullInt
-    GIT_REPOSITORY https://github.com/denis-king/FullInt
+    GIT_REPOSITORY https://github.com/denis-king/FullNumerics
     GIT_TAG        v1.0.0-preview.2  # a release tag (master: the newest)
     GIT_SHALLOW    TRUE
     SOURCE_SUBDIR  FullInt.Cpp)

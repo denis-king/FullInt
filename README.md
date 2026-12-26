@@ -1,10 +1,10 @@
 # FullInt
 
-[![CI](https://github.com/denis-king/FullInt/actions/workflows/ci.yml/badge.svg)](https://github.com/denis-king/FullInt/actions/workflows/ci.yml)
+[![CI](https://github.com/denis-king/FullNumerics/actions/workflows/ci.yml/badge.svg)](https://github.com/denis-king/FullNumerics/actions/workflows/ci.yml)
 
 Fast arbitrary-precision integers for .NET and C++. In .NET, `FullInt` is an alternative to `System.Numerics.BigInteger` with the same API and a faster engine: 64-bit limbs, hand-written assembly kernels for x64, x86, ARM64 and ARMv7, and sub-quadratic algorithms. In C++, `fullnumerics::FullInt` runs on the same kernels.
 
-> **Status: preview before 1.0.** The current preview is `1.0.0-preview.2` ([what changed since the first](docs/benchmarks/2026-12-18-preview2.md)): the [NuGet package](https://www.nuget.org/packages/FullInt) and the C++ library ([release archives](https://github.com/denis-king/FullInt/releases), a vcpkg registry). The API is settled and tested against `BigInteger` and GMP; previews may still change it. For C++ start at [FullInt.Cpp](FullInt.Cpp/README.md).
+> **Status: preview before 1.0.** The current preview is `1.0.0-preview.2` ([what changed since the first](docs/benchmarks/2026-12-18-preview2.md)): the [NuGet package](https://www.nuget.org/packages/FullInt) and the C++ library ([release archives](https://github.com/denis-king/FullNumerics/releases), a vcpkg registry). The API is settled and tested against `BigInteger` and GMP; previews may still change it. For C++ start at [FullInt.Cpp](FullInt.Cpp/README.md).
 
 ## Why not BigInteger
 
@@ -95,7 +95,7 @@ Every CI run packs the package from all five native libraries and installs it on
 
 **C++.** CMake; five ways, described in [docs/CPP_INSTALL.md](docs/CPP_INSTALL.md):
 - vcpkg: the port `fullint` from this repository's vcpkg registry;
-- a ready-built archive from a [GitHub Release](https://github.com/denis-king/FullInt/releases) (Windows x64 / x86, Linux x64 / ARM64 / ARMv7, macOS Apple Silicon) and `find_package(FullInt)`;
+- a ready-built archive from a [GitHub Release](https://github.com/denis-king/FullNumerics/releases) (Windows x64 / x86, Linux x64 / ARM64 / ARMv7, macOS Apple Silicon) and `find_package(FullInt)`;
 - `cmake --install` and then `find_package(FullInt)`;
 - `add_subdirectory`;
 - `FetchContent` from this repository at a release tag (`v1.0.0-preview.2`).
@@ -125,7 +125,7 @@ Every operation is checked differentially, on random and edge-case numbers from 
 - **.NET:** against `BigInteger`, on the native and the managed core, on .NET 8 and .NET Framework 4.8, x64 and x86;
 - **C++:** against GMP, with every kernel variant: the CPU's own and `FULLINT_CPU=baseline`.
 
-The suites run on Windows x64 and x86, Linux x64, Linux ARM64 and Linux ARMv7 on our machines; CI (GitHub Actions, on every push) runs the suites on Windows x64, x86 and ARM64, Linux x64, ARM64 and ARMv7, and macOS (Apple Silicon and Intel); the NuGet package itself is packed from the five native libraries and installed and checked on every one of them, and in an iOS app on the iOS simulator. The runs: https://github.com/denis-king/FullInt/actions
+The suites run on Windows x64 and x86, Linux x64, Linux ARM64 and Linux ARMv7 on our machines; CI (GitHub Actions, on every push) runs the suites on Windows x64, x86 and ARM64, Linux x64, ARM64 and ARMv7, and macOS (Apple Silicon and Intel); the NuGet package itself is packed from the five native libraries and installed and checked on every one of them, and in an iOS app on the iOS simulator. The runs: https://github.com/denis-king/FullNumerics/actions
 
 ## Building from source
 

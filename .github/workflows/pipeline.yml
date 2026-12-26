@@ -288,7 +288,7 @@ jobs:
           V="${{ steps.version.outputs.version }}"
           awk -v h="## $V" '$0 == h {f=1; next} /^## / || /^### Added and changed \(in detail\)/ {f=0} f' CHANGELOG.md | sed -e '/./,$!d' > notes.md
           if [ -s notes.md ]; then
-            printf '\nAll changes, in detail: https://github.com/denis-king/FullInt/blob/master/CHANGELOG.md\n' >> notes.md
+            printf '\nAll changes, in detail: https://github.com/denis-king/FullNumerics/blob/master/CHANGELOG.md\n' >> notes.md
             echo "FULLINT_NOTES=$PWD/notes.md" >> "$GITHUB_ENV"; cat notes.md
           else
             echo "no CHANGELOG section for $V: the project's release notes"
@@ -319,7 +319,7 @@ jobs:
           unzip -p "$pkg" FullInt.nuspec > FullInt.nuspec
           for p in "<id>FullInt</id>" "<version>$v</version>" "<authors>Denys Omelianenko</authors>" \
                    '<license type="expression">MIT</license>' "<readme>README.md</readme>" \
-                   'url="https://github.com/denis-king/FullInt' ; do
+                   'url="https://github.com/denis-king/FullNumerics' ; do
             grep -qF "$p" FullInt.nuspec || { echo "::error::the nuspec lacks: $p"; cat FullInt.nuspec; exit 1; }
           done
           echo "the package is complete"

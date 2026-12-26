@@ -2,7 +2,7 @@
   "name": "fulldecimal",
   "version-semver": "@VERSION@",
   "description": "Arbitrary-precision decimal numbers on FullInt: exact + - x, division to any number of digits with every rounding mode, correctly rounded conversions.",
-  "homepage": "https://github.com/denis-king/FullInt",
+  "homepage": "https://github.com/denis-king/FullNumerics",
   "license": "MIT",
   "supports": "!uwp & !mingw & ((windows & (x64 | x86)) | (linux & (x64 | arm64 | arm)) | (osx & arm64))",
   "dependencies": [

@@ -26,11 +26,11 @@
     <Description>Arbitrary-precision decimal numbers for .NET on FullInt: exact + - x, division to a chosen number of digits with every rounding mode, no 28-digit limit. A struct that keeps values up to 96 bits inside itself (on par with System.Decimal there, no allocation) and longer ones in FullInt, whose kernels make large numbers fast (multiplication and division several times faster than libmpdec, the library of Python's decimal). The text and the rules of System.Decimal where they overlap.</Description>
     <PackageTags>decimal;bigdecimal;arbitrary-precision;bignum;money;math;numerics</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <RepositoryUrl>https://github.com/denis-king/FullInt</RepositoryUrl>
+    <RepositoryUrl>https://github.com/denis-king/FullNumerics</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageProjectUrl>https://github.com/denis-king/FullInt</PackageProjectUrl>
+    <PackageProjectUrl>https://github.com/denis-king/FullNumerics</PackageProjectUrl>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageReleaseNotes>A first preview. Changes: https://github.com/denis-king/FullInt/blob/master/FullDecimal/CHANGELOG.md</PackageReleaseNotes>
+    <PackageReleaseNotes>A first preview. Changes: https://github.com/denis-king/FullNumerics/blob/master/FullDecimal/CHANGELOG.md</PackageReleaseNotes>
     <Copyright>Copyright (c) 2026 Denys Omelianenko</Copyright>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>

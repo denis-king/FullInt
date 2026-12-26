@@ -1,6 +1,6 @@
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
-    REPO denis-king/FullInt
+    REPO denis-king/FullNumerics
     REF "v${VERSION}"
     SHA512 @SHA512@
     HEAD_REF master

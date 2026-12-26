@@ -36,7 +36,7 @@ FullDecimal third = FullDecimal.Divide(1, 3, 50, RoundingMode.Down);   // 50 dig
   and `float` (correctly rounded; from `double` the shortest decimal that converts back).
 - Text as `decimal`'s: every standard and custom format, `NumberStyles`, cultures, for every value.
   The stable form is `x.ToString(CultureInfo.InvariantCulture)`: `Parse` with the same culture gives
-  back the value and the scale. Reference: [docs/FULLDECIMAL_OPERATIONS.md](https://github.com/denis-king/FullInt/blob/master/docs/FULLDECIMAL_OPERATIONS.md).
+  back the value and the scale. Reference: [docs/FULLDECIMAL_OPERATIONS.md](https://github.com/denis-king/FullNumerics/blob/master/docs/FULLDECIMAL_OPERATIONS.md).
 
 ## Coming from `decimal`
 
@@ -70,5 +70,5 @@ Checked against ExtendedNumerics.BigDecimal 3004.0.1.330 on .NET 8:
   modes; `decimal`'s formats and cultures; generic math, JSON and a binary form.
 
 A preview: the API may still change before 1.0. Design and changes:
-https://github.com/denis-king/FullInt/blob/master/docs/FULLDECIMAL_DESIGN.md,
-https://github.com/denis-king/FullInt/blob/master/FullDecimal/CHANGELOG.md
+https://github.com/denis-king/FullNumerics/blob/master/docs/FULLDECIMAL_DESIGN.md,
+https://github.com/denis-king/FullNumerics/blob/master/FullDecimal/CHANGELOG.md

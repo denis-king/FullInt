@@ -115,7 +115,7 @@ jobs:
         run: |
           V="${{ inputs.version }}"
           awk -v h="## $V" '$0 == h {f=1; next} /^## /{f=0} f' FullDecimal/CHANGELOG.md | sed -e '/./,$!d' > notes.md
-          printf '\nAll changes: https://github.com/denis-king/FullInt/blob/master/FullDecimal/CHANGELOG.md\n' >> notes.md
+          printf '\nAll changes: https://github.com/denis-king/FullNumerics/blob/master/FullDecimal/CHANGELOG.md\n' >> notes.md
           cat notes.md
       - name: FullInt at its tag
         run: bash .github/scripts/fullint-at-tag.sh "${{ needs.check.outputs.fullint }}" "${{ needs.check.outputs.fullint_tag }}"
